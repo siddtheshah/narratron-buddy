@@ -12,7 +12,13 @@ from urllib.parse import urlencode
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from playwright.async_api import Browser, JSHandle, async_playwright
 
-from api_server.shared import app, _require_canvas_access_async, can_control_agent_websocket, get_current_user_async
+from api_server.shared import (
+    app,
+    _require_canvas_access_async,
+    bearer_token_from_request,
+    can_control_agent_websocket,
+    get_current_user_async,
+)
 from object_registry import FLAGS
 
 logger = logging.getLogger(__name__)
@@ -55,8 +61,17 @@ def _encode_mp4(ffmpeg: str, webm: bytes) -> bytes:
 async def record_mobile_clip(websocket: WebSocket, theater_id: str) -> None:
     origin = websocket.headers.get("origin")
     host = websocket.headers.get("host")
-    token = websocket.cookies.get("auth_token")
-    if not host or origin not in {f"http://{host}", f"https://{host}"} or not token:
+    bearer_token = bearer_token_from_request(websocket)
+    cookie_token = websocket.cookies.get("auth_token")
+    token = bearer_token or cookie_token
+    if not host or not token:
+        await websocket.close(code=1008)
+        return
+    if origin is not None:
+        if origin not in {f"http://{host}", f"https://{host}"}:
+            await websocket.close(code=1008)
+            return
+    elif bearer_token is None:
         await websocket.close(code=1008)
         return
 

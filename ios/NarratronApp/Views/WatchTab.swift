@@ -1,0 +1,352 @@
+import NarratronKit
+import SwiftUI
+
+struct WatchTabView: View {
+    @Bindable var store: TheaterRemoteStore
+    @Bindable var voiceController: LiveVoiceController
+    @Bindable var watchAudio: WatchAudioPlayer
+    @Bindable var pipController: CanvasPictureInPictureController
+    let onOpenCommand: () -> Void
+
+    @State private var chatDraft = ""
+    @State private var bearerToken: String?
+    @State private var serverEnv: ServerEnvironment = .production
+
+    var body: some View {
+        VStack(spacing: 8) {
+            previewFrame
+            subtabPicker
+            activeSubtabView
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        .task {
+            bearerToken = await store.apiClient.currentToken()
+            serverEnv = await store.apiClient.environment
+            await store.refreshChat()
+        }
+    }
+
+    private var previewFrame: some View {
+        ZStack(alignment: .topTrailing) {
+            ZStack {
+                Color.black
+                if let previewURL = serverEnv.resolveMediaURL(store.status?.previewURL) {
+                    AuthenticatedImageView(
+                        url: previewURL,
+                        apiClient: store.apiClient,
+                        contentMode: .fit
+                    ) { image in
+                        pipController.updateSceneImage(image)
+                    }
+                } else {
+                    Text(store.isConnected ? "No scene on the canvas yet." : "Waiting for the canvas…")
+                        .font(.caption)
+                        .foregroundStyle(NarratronTheme.textMuted)
+                }
+
+                if let flash = watchAudio.lastMuteFlashText {
+                    Text(flash)
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(NarratronTheme.border, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                watchAudio.toggleMute()
+            }
+
+            HStack(spacing: 6) {
+                Label(watchAudio.isMuted ? "Muted" : "Audio", systemImage: watchAudio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.65), in: Capsule())
+                    .foregroundStyle(watchAudio.isMuted ? NarratronTheme.textMuted : NarratronTheme.musicAccent)
+            }
+            .padding(8)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private var subtabPicker: some View {
+        Picker("Watch Section", selection: $store.selectedWatchSubtab) {
+            ForEach(store.visibleWatchSubtabs) { subtab in
+                Text(subtab.title).tag(subtab)
+            }
+        }
+        .pickerStyle(.segmented)
+        .onChange(of: store.selectedWatchSubtab) { _, next in
+            if next == .story {
+                Task { await store.refreshStoryLog() }
+            } else if next == .chat {
+                Task { await store.refreshChat() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var activeSubtabView: some View {
+        switch store.selectedWatchSubtab {
+        case .chat:
+            chatSubtab
+        case .agent:
+            agentSubtab
+        case .story:
+            storySubtab
+        case .game:
+            gameSubtab
+        }
+    }
+
+    private var chatSubtab: some View {
+        VStack(spacing: 8) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(store.chatMessages) { msg in
+                            chatRow(msg)
+                                .id(msg.id)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .onChange(of: store.chatMessages.count) { _, _ in
+                    if let last = store.chatMessages.last {
+                        withAnimation {
+                            proxy.scrollTo(last.id, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                TextField("Type an idea…", text: $chatDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.send)
+                    .onSubmit { sendChat(asSuggestion: false) }
+
+                Button {
+                    sendChat(asSuggestion: true)
+                } label: {
+                    Image(systemName: "lightbulb.fill")
+                        .foregroundStyle(NarratronTheme.goldAccent)
+                }
+                .buttonStyle(.bordered)
+                .disabled(chatDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                .accessibilityLabel("Send as suggestion")
+
+                Button {
+                    sendChat(asSuggestion: false)
+                } label: {
+                    Image(systemName: "paperplane.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(NarratronTheme.goldAccent)
+                .foregroundStyle(.black)
+                .disabled(chatDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .narratronCard()
+    }
+
+    private func chatRow(_ msg: ChatMessageItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if msg.type == "suggestion" {
+                HStack(alignment: .top) {
+                    Text("💡 \(msg.author) suggests: ")
+                        .font(.caption.bold())
+                        .foregroundStyle(NarratronTheme.goldAccent)
+                        + Text(msg.text)
+                        .font(.caption)
+                        .foregroundStyle(NarratronTheme.textPrimary)
+                }
+                HStack(spacing: 8) {
+                    if msg.status == "accepted" {
+                        Text("✓ Accepted")
+                            .font(.caption2.bold())
+                            .foregroundStyle(NarratronTheme.collabAccent)
+                    } else {
+                        if msg.author != store.currentUser?.username {
+                            Button("👍 +1") {
+                                Task { await store.upvoteSuggestion(author: msg.author) }
+                            }
+                            .font(.caption2.bold())
+                            .buttonStyle(.bordered)
+                        } else {
+                            Button("Withdraw") {
+                                Task { await store.withdrawMySuggestion() }
+                            }
+                            .font(.caption2)
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+            } else {
+                Text("\(msg.author): ")
+                    .font(.caption.bold())
+                    .foregroundStyle(msg.author.lowercased() == "narratron" || msg.author.lowercased() == "agent" ? .white : NarratronTheme.musicAccent)
+                    + Text(msg.text)
+                    .font(.caption)
+                    .foregroundStyle(NarratronTheme.textPrimary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var agentSubtab: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                let thought = store.status?.agentThought ?? RemoteAgentThought()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("Narratron Thought", systemImage: "brain.head.profile")
+                            .font(.caption.bold())
+                            .foregroundStyle(thought.highlighted ? NarratronTheme.goldAccent : NarratronTheme.textMuted)
+                        Spacer()
+                        if store.status?.agentRunning == true {
+                            Text("ACTIVE")
+                                .font(.caption2.bold())
+                                .foregroundStyle(NarratronTheme.collabAccent)
+                        }
+                    }
+                    Text(thought.displayText)
+                        .font(.body)
+                        .foregroundStyle(thought.isWandering ? NarratronTheme.goldAccent : NarratronTheme.textPrimary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .narratronCard(borderColor: thought.highlighted ? NarratronTheme.goldAccent.opacity(0.75) : NarratronTheme.border)
+
+                if let avatar = store.status?.avatar, avatar.hasValidPackage, store.status?.agentRunning == true {
+                    let posterPath = "/theaters/\(store.theaterID)/avatars/\(avatar.package)/preview.webp"
+                    VStack(spacing: 8) {
+                        AuthenticatedImageView(
+                            url: serverEnv.resolveMediaURL(posterPath),
+                            apiClient: store.apiClient,
+                            contentMode: .fit
+                        )
+                        .frame(maxHeight: 240)
+                        if let action = avatar.action, !action.isEmpty {
+                            Text("Action: \(action)")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(NarratronTheme.textMuted)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .narratronCard()
+                }
+            }
+        }
+    }
+
+    private var storySubtab: some View {
+        VStack(spacing: 8) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if store.storyTurns.isEmpty {
+                        Text("No story actions have been recorded yet.")
+                            .font(.caption)
+                            .foregroundStyle(NarratronTheme.textMuted)
+                            .padding(.top, 12)
+                    } else {
+                        ForEach(store.storyTurns) { turn in
+                            VStack(alignment: .leading, spacing: 6) {
+                                if let action = turn.action {
+                                    Text("Player action")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(NarratronTheme.goldAccent)
+                                    Text(action.action ?? "")
+                                        .font(.subheadline)
+                                        .foregroundStyle(NarratronTheme.textPrimary)
+                                }
+                                if let plan = turn.plan?.output {
+                                    ForEach(Array(plan.dieRolls.enumerated()), id: \.offset) { _, roll in
+                                        Text(roll.formattedSummary)
+                                            .font(.caption.monospaced())
+                                            .foregroundStyle(NarratronTheme.sceneAccent)
+                                    }
+                                    if let narration = plan.narration, !narration.isEmpty {
+                                        Text(narration)
+                                            .font(.subheadline)
+                                            .foregroundStyle(NarratronTheme.textPrimary)
+                                    }
+                                    ForEach(Array(plan.dialogue.enumerated()), id: \.offset) { _, line in
+                                        Text("\(line.speaker.map { "\($0): " } ?? "")\(line.text ?? "")")
+                                            .font(.caption)
+                                            .foregroundStyle(NarratronTheme.musicAccent)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .narratronCard()
+                        }
+                    }
+                }
+            }
+
+            if store.isOrator {
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await voiceController.toggleMicrophone(reason: "story_mic") }
+                    } label: {
+                        Label(
+                            voiceController.isTransmitting ? "Listening…" : "Speak",
+                            systemImage: voiceController.isTransmitting ? "mic.fill" : "mic"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(voiceController.isTransmitting ? NarratronTheme.dangerAccent : NarratronTheme.surfaceElevated)
+                    .disabled(!store.canControlLiveAgent)
+
+                    Button {
+                        onOpenCommand()
+                    } label: {
+                        Label("Type", systemImage: "keyboard")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!store.canControlLiveAgent)
+                }
+            }
+        }
+    }
+
+    private var gameSubtab: some View {
+        let query = [
+            URLQueryItem(name: "theater_id", value: store.theaterID),
+            store.joinKey.isEmpty ? nil : URLQueryItem(name: "join_key", value: store.joinKey),
+        ].compactMap { $0 }
+        let remoteURL = serverEnv.apiURL(path: "/remote", queryItems: query)
+        return AuthenticatedWebView(
+            url: remoteURL,
+            bearerToken: bearerToken,
+            serverOrigin: serverEnv.baseURL,
+            isInteractive: true
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(NarratronTheme.border, lineWidth: 1)
+        )
+    }
+
+    private func sendChat(asSuggestion: Bool) {
+        let outgoing = chatDraft
+        chatDraft = ""
+        Task {
+            _ = await store.sendChatMessage(outgoing, asSuggestion: asSuggestion)
+        }
+    }
+}

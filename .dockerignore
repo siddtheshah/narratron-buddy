@@ -49,6 +49,7 @@ ngrok_policy.yaml
 # Misc
 README.md
 TASKLIST.md
+ios/
 
 # Public authoring plugin is served as a downloadable kit.
 !plugins/narratron-theater/

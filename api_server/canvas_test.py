@@ -13,8 +13,8 @@ from components.canvas.ui_state import UIState
 from components.theater_manager import TheaterManager
 
 
-def request():
-    return SimpleNamespace()
+def request() -> SimpleNamespace:
+    return SimpleNamespace(headers={})
 
 
 def test_post_chat_uses_registry_canvas_service_for_regular_message():

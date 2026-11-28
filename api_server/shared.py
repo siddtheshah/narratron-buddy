@@ -18,7 +18,6 @@ import object_registry
 from utils.auth_cache import auth_session_cache
 from api_server.theater_access_cache import theater_access_cache
 from storage.database import DatabaseConnectionTimeout
-from storage.stamp_storage import ensure_stamps_root
 
 # Project root is one level above api_server/
 PROJECT_ROOT = object_registry.PROJECT_ROOT
@@ -73,7 +72,7 @@ carousel_folder = str((PROJECT_ROOT / "frontend" / "templates" / "carousel").res
 app.mount("/carousel", StaticFiles(directory=carousel_folder), name="carousel")
 
 # Stamp images stored locally or in mounted GCS storage.
-stamps_folder = str(ensure_stamps_root())
+stamps_folder = str(object_registry.stamp_storage.base_dir)
 app.mount("/stamps", StaticFiles(directory=stamps_folder), name="stamps")
 
 
@@ -85,8 +84,24 @@ def _safe_path_param(value: str, label: str = "parameter") -> str:
         raise HTTPException(status_code=400, detail=f"Invalid {label}.")
     return value
 
+def bearer_token_from_request(request: Request | WebSocket) -> str | None:
+    """Return the Bearer token from the Authorization header when present."""
+    raw_header = request.headers.get("authorization", "").strip()
+    if not raw_header:
+        return None
+    scheme, _, credential = raw_header.partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    token = credential.strip()
+    return token or None
+
+
 def _auth_token_from_request(request: Request | WebSocket) -> Optional[str]:
     """Extract an auth token without doing I/O."""
+    bearer_token = bearer_token_from_request(request)
+    if bearer_token:
+        return bearer_token
+
     token = None
     if hasattr(request, "cookies") and request.cookies:
         token = request.cookies.get("auth_token")

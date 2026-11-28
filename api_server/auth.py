@@ -8,7 +8,13 @@ from pydantic import BaseModel, JsonValue, StrictBool
 
 from utils.auth_cache import auth_session_cache
 import object_registry
-from api_server.shared import app, get_current_user, _is_https_request, _public_base_url
+from api_server.shared import (
+    app,
+    get_current_user,
+    _auth_token_from_request,
+    _is_https_request,
+    _public_base_url,
+)
 from storage.database import (
     DatabaseConnectionTimeout,
     MIN_PASSWORD_LENGTH,
@@ -44,6 +50,11 @@ class MicSensitivityRequest(BaseModel):
     mic_sensitivity: float
 
 
+def _is_native_client(request: Request) -> bool:
+    """Return True when the caller identifies as a native mobile client."""
+    return request.headers.get("x-narratron-client", "").strip().lower() == "native"
+
+
 # ========================================
 # Authentication API Endpoints
 # ========================================
@@ -77,7 +88,10 @@ def register_user(req: RegisterRequest, response: Response, request: Request) ->
             max_age=604800,
         )
         logger.info("Registration request completed in %.2fs.", time.monotonic() - started_at)
-        return {"status": "ok", "user": user}
+        payload: dict[str, JsonValue] = {"status": "ok", "user": user}
+        if _is_native_client(request):
+            payload["auth_token"] = token
+        return payload
     except ValueError as e:
         logger.info("Registration request rejected after %.2fs: %s", time.monotonic() - started_at, e)
         raise HTTPException(status_code=400, detail=str(e))
@@ -99,11 +113,14 @@ def login_user(req: LoginRequest, response: Response, request: Request) -> dict[
         secure=_is_https_request(request),
         max_age=604800,
     )
-    return {"status": "ok", "user": user}
+    payload: dict[str, JsonValue] = {"status": "ok", "user": user}
+    if _is_native_client(request):
+        payload["auth_token"] = token
+    return payload
 
 @app.post("/api/auth/logout")
-def logout_user(request: Request, response: Response):
-    token = request.cookies.get("auth_token")
+def logout_user(request: Request, response: Response) -> dict[str, str]:
+    token = _auth_token_from_request(request)
     if token:
         object_registry.db.invalidate_session_token(token)
         auth_session_cache.invalidate_token(token)

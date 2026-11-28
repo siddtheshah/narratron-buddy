@@ -1,0 +1,487 @@
+import Foundation
+
+public enum NarratronAPIError: Error, LocalizedError, Equatable, Sendable {
+    case unauthorized(String)
+    case insufficientCredits(String)
+    case httpError(statusCode: Int, message: String)
+    case invalidResponse
+    case network(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unauthorized(let msg): return msg
+        case .insufficientCredits(let msg): return msg
+        case .httpError(_, let msg): return msg
+        case .invalidResponse: return "Invalid server response."
+        case .network(let msg): return msg
+        }
+    }
+}
+
+public protocol HTTPTransport: Sendable {
+    func data(for request: URLRequest) async throws -> (Data, URLResponse)
+}
+
+extension URLSession: HTTPTransport {}
+
+public actor NarratronAPIClient {
+    public private(set) var environment: ServerEnvironment
+    private let transport: HTTPTransport
+    private let tokenStore: TokenStore
+    private var cachedToken: String?
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
+
+    public init(
+        environment: ServerEnvironment = .production,
+        transport: HTTPTransport = URLSession.shared,
+        tokenStore: TokenStore = KeychainTokenStore()
+    ) {
+        self.environment = environment
+        self.transport = transport
+        self.tokenStore = tokenStore
+        self.cachedToken = tokenStore.loadToken(forServer: environment.baseURL.absoluteString)
+    }
+
+    public func updateEnvironment(_ newEnvironment: ServerEnvironment) {
+        self.environment = newEnvironment
+        self.cachedToken = tokenStore.loadToken(forServer: newEnvironment.baseURL.absoluteString)
+    }
+
+    public func currentToken() -> String? {
+        cachedToken
+    }
+
+    public func setToken(_ token: String?) {
+        let origin = environment.baseURL.absoluteString
+        cachedToken = token
+        if let token, !token.isEmpty {
+            try? tokenStore.saveToken(token, forServer: origin)
+        } else {
+            tokenStore.deleteToken(forServer: origin)
+        }
+    }
+
+    public func authorizedHeaders() -> [String: String] {
+        var headers: [String: String] = ["X-Narratron-Client": "native"]
+        if let token = cachedToken, !token.isEmpty {
+            headers["Authorization"] = "Bearer \(token)"
+        }
+        return headers
+    }
+
+    // MARK: - Auth
+
+    public func fetchAuthMe() async throws -> AuthMeResponse {
+        try await send(method: "GET", path: "/api/auth/me")
+    }
+
+    public func login(usernameOrEmail: String, password: String) async throws -> AuthSessionResponse {
+        let response: AuthSessionResponse = try await send(
+            method: "POST",
+            path: "/api/auth/login",
+            body: LoginPayload(usernameOrEmail: usernameOrEmail, password: password)
+        )
+        if let token = response.authToken {
+            setToken(token)
+        }
+        return response
+    }
+
+    public func register(
+        username: String,
+        email: String,
+        password: String,
+        ageAttested: Bool
+    ) async throws -> AuthSessionResponse {
+        let response: AuthSessionResponse = try await send(
+            method: "POST",
+            path: "/api/auth/register",
+            body: RegisterPayload(
+                username: username,
+                email: email,
+                password: password,
+                ageAttested: ageAttested
+            )
+        )
+        if let token = response.authToken {
+            setToken(token)
+        }
+        return response
+    }
+
+    public func autoLoginLocal() async throws -> AuthSessionResponse {
+        let response: AuthSessionResponse = try await send(method: "POST", path: "/api/auth/auto-login")
+        if let token = response.authToken {
+            setToken(token)
+        }
+        return response
+    }
+
+    public func logout() async {
+        _ = try? await sendRaw(method: "POST", path: "/api/auth/logout")
+        setToken(nil)
+    }
+
+    public func forgotPassword(usernameOrEmail: String) async throws -> ForgotPasswordResponse {
+        struct Body: Encodable { let username_or_email: String }
+        return try await send(
+            method: "POST",
+            path: "/api/auth/forgot-password",
+            body: Body(username_or_email: usernameOrEmail)
+        )
+    }
+
+    // MARK: - Lobby & Theaters
+
+    public func listTheaters() async throws -> [TheaterSummary] {
+        try await send(method: "GET", path: "/api/theaters")
+    }
+
+    public func listFriendTheaters() async throws -> [FriendTheater] {
+        try await send(method: "GET", path: "/api/friend-theaters")
+    }
+
+    public func joinFriendTheater(theaterID: String) async throws -> ResolveJoinKeyResponse {
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(method: "POST", path: "/api/friend-theaters/\(encodedID)/join")
+    }
+
+    public func resolveJoinKey(_ joinKey: String) async throws -> ResolveJoinKeyResponse {
+        struct Body: Encodable { let join_key: String }
+        return try await send(
+            method: "POST",
+            path: "/api/theaters/resolve-join-key",
+            body: Body(join_key: joinKey.trimmingCharacters(in: .whitespacesAndNewlines))
+        )
+    }
+
+    public func listAdventures() async throws -> [AdventureSummary] {
+        try await send(method: "GET", path: "/api/adventures")
+    }
+
+    public func createAndDeployAdventure(adventureID: String, name: String) async throws -> DeployAdventureResponse {
+        struct Body: Encodable {
+            let name: String
+            let adventure_id: String
+        }
+        return try await send(
+            method: "POST",
+            path: "/api/theaters/create-and-deploy",
+            body: Body(name: name, adventure_id: adventureID)
+        )
+    }
+
+    // MARK: - Remote Status & Controls
+
+    public func fetchRemoteStatus(theaterID: String, joinKey: String? = nil) async throws -> RemoteStatus {
+        var query: [URLQueryItem] = []
+        if let joinKey, !joinKey.isEmpty {
+            query.append(URLQueryItem(name: "join_key", value: joinKey))
+        }
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(method: "GET", path: "/api/theaters/\(encodedID)/remote", queryItems: query)
+    }
+
+    public func fetchLatestStage(theaterID: String, joinKey: String? = nil) async throws -> StageLatestState {
+        var query = [URLQueryItem(name: "theater_id", value: theaterID)]
+        if let joinKey, !joinKey.isEmpty {
+            query.append(URLQueryItem(name: "join_key", value: joinKey))
+        }
+        return try await send(method: "GET", path: "/api/latest", queryItems: query)
+    }
+
+    public func startAgent(theaterID: String) async throws {
+        let encodedID = encodePathSegment(theaterID)
+        _ = try await sendRaw(method: "POST", path: "/api/theaters/\(encodedID)/agent/start", bodyData: Data("{}".utf8))
+    }
+
+    public func stopAgent(theaterID: String) async throws {
+        let encodedID = encodePathSegment(theaterID)
+        _ = try await sendRaw(method: "POST", path: "/api/theaters/\(encodedID)/agent/stop", bodyData: Data("{}".utf8))
+    }
+
+    public func setCollaboration(theaterID: String, enabled: Bool) async throws {
+        struct Body: Encodable { let enabled: Bool }
+        let encodedID = encodePathSegment(theaterID)
+        let data = try encoder.encode(Body(enabled: enabled))
+        _ = try await sendRaw(method: "POST", path: "/api/theaters/\(encodedID)/collab", bodyData: data)
+    }
+
+    public func triggerOratorAction(theaterID: String, action: OratorActionKind) async throws {
+        struct Body: Encodable { let action: String }
+        let encodedID = encodePathSegment(theaterID)
+        let data = try encoder.encode(Body(action: action.rawValue))
+        _ = try await sendRaw(method: "POST", path: "/api/theaters/\(encodedID)/orator-action", bodyData: data)
+    }
+
+    public func sendOratorCommand(theaterID: String, text: String) async throws {
+        struct Body: Encodable { let text: String }
+        let data = try encoder.encode(Body(text: text))
+        _ = try await sendRaw(
+            method: "POST",
+            path: "/api/orator/command",
+            queryItems: [URLQueryItem(name: "theater_id", value: theaterID)],
+            bodyData: data
+        )
+    }
+
+    // MARK: - Assets & Playlists
+
+    public func fetchAssets(theaterID: String, kind: VisualAssetKind) async throws -> [RemoteSceneAsset] {
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(method: "GET", path: "/api/theaters/\(encodedID)/\(kind.rawValue)")
+    }
+
+    public func pushAsset(theaterID: String, kind: VisualAssetKind, assetID: String) async throws {
+        let encodedID = encodePathSegment(theaterID)
+        let data = try JSONSerialization.data(withJSONObject: [kind.pushIDKey: assetID])
+        _ = try await sendRaw(
+            method: "POST",
+            path: "/api/theaters/\(encodedID)/\(kind.rawValue)/push",
+            bodyData: data
+        )
+    }
+
+    public func fetchPlaylists(theaterID: String) async throws -> [RemotePlaylistGroup] {
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(method: "GET", path: "/api/theaters/\(encodedID)/playlists")
+    }
+
+    public func pushPlaylistOrTrack(theaterID: String, id: String) async throws {
+        struct Body: Encodable { let id: String }
+        let encodedID = encodePathSegment(theaterID)
+        let data = try encoder.encode(Body(id: id))
+        _ = try await sendRaw(method: "POST", path: "/api/theaters/\(encodedID)/playlists/push", bodyData: data)
+    }
+
+    // MARK: - Baton & Party
+
+    public func fetchBatonState(theaterID: String) async throws -> BatonState {
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(method: "GET", path: "/api/theaters/\(encodedID)/baton")
+    }
+
+    public func addContributor(theaterID: String, targetUserID: Int) async throws -> BatonState {
+        struct Body: Encodable { let target_user_id: Int }
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(
+            method: "POST",
+            path: "/api/theaters/\(encodedID)/baton/contributors",
+            body: Body(target_user_id: targetUserID)
+        )
+    }
+
+    public func removeContributor(theaterID: String, targetUserID: Int) async throws -> BatonState {
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(
+            method: "DELETE",
+            path: "/api/theaters/\(encodedID)/baton/contributors/\(targetUserID)"
+        )
+    }
+
+    public func requestBatonPass(theaterID: String, targetUserID: Int, timeoutSeconds: Int = 30) async throws -> BatonState {
+        struct Body: Encodable {
+            let target_user_id: Int
+            let timeout_seconds: Int
+        }
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(
+            method: "POST",
+            path: "/api/theaters/\(encodedID)/baton/request",
+            body: Body(target_user_id: targetUserID, timeout_seconds: timeoutSeconds)
+        )
+    }
+
+    public func acceptBatonPass(theaterID: String) async throws -> BatonState {
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(method: "POST", path: "/api/theaters/\(encodedID)/baton/accept")
+    }
+
+    public func declineBatonPass(theaterID: String) async throws -> BatonState {
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(method: "POST", path: "/api/theaters/\(encodedID)/baton/decline")
+    }
+
+    public func takeBackBaton(theaterID: String) async throws -> BatonState {
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(method: "POST", path: "/api/theaters/\(encodedID)/baton/takeback")
+    }
+
+    // MARK: - Chat & Story Log
+
+    public func fetchChat(theaterID: String, joinKey: String? = nil) async throws -> [ChatMessageItem] {
+        var query = [URLQueryItem(name: "theater_id", value: theaterID)]
+        if let joinKey, !joinKey.isEmpty {
+            query.append(URLQueryItem(name: "join_key", value: joinKey))
+        }
+        return try await send(method: "GET", path: "/api/chat", queryItems: query)
+    }
+
+    public func postChat(theaterID: String, author: String, text: String, joinKey: String? = nil) async throws {
+        struct Body: Encodable {
+            let author: String
+            let text: String
+        }
+        var query = [URLQueryItem(name: "theater_id", value: theaterID)]
+        if let joinKey, !joinKey.isEmpty {
+            query.append(URLQueryItem(name: "join_key", value: joinKey))
+        }
+        let data = try encoder.encode(Body(author: author, text: text))
+        _ = try await sendRaw(method: "POST", path: "/api/chat", queryItems: query, bodyData: data)
+    }
+
+    public func upvoteSuggestion(theaterID: String, suggestionAuthor: String, voter: String) async throws {
+        struct Body: Encodable {
+            let suggestion_author: String
+            let voter: String
+        }
+        let data = try encoder.encode(Body(suggestion_author: suggestionAuthor, voter: voter))
+        _ = try await sendRaw(
+            method: "POST",
+            path: "/api/suggestions/upvote",
+            queryItems: [URLQueryItem(name: "theater_id", value: theaterID)],
+            bodyData: data
+        )
+    }
+
+    public func withdrawSuggestion(theaterID: String, author: String) async throws {
+        struct Body: Encodable { let author: String }
+        let data = try encoder.encode(Body(author: author))
+        _ = try await sendRaw(
+            method: "POST",
+            path: "/api/suggestions/withdraw",
+            queryItems: [URLQueryItem(name: "theater_id", value: theaterID)],
+            bodyData: data
+        )
+    }
+
+    public func fetchStoryLogText(theaterID: String, joinKey: String? = nil) async throws -> String {
+        let encodedID = encodePathSegment(theaterID)
+        var query: [URLQueryItem] = []
+        if let joinKey, !joinKey.isEmpty {
+            query.append(URLQueryItem(name: "join_key", value: joinKey))
+        }
+        let request = makeRequest(
+            method: "GET",
+            path: "/theaters/\(encodedID)/output/story_log.jsonl",
+            queryItems: query,
+            bodyData: nil
+        )
+        let (data, response) = try await perform(request)
+        guard let http = response as? HTTPURLResponse else {
+            throw NarratronAPIError.invalidResponse
+        }
+        if http.statusCode == 404 {
+            return ""
+        }
+        try validate(http: http, data: data)
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    public func fetchData(from url: URL) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        for (key, value) in authorizedHeaders() {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        let (data, response) = try await perform(request)
+        guard let http = response as? HTTPURLResponse else {
+            throw NarratronAPIError.invalidResponse
+        }
+        try validate(http: http, data: data)
+        return data
+    }
+
+    // MARK: - Internal Transport
+
+    private func send<Response: Decodable>(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem] = []
+    ) async throws -> Response {
+        let data = try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: nil)
+        do {
+            return try decoder.decode(Response.self, from: data)
+        } catch {
+            throw NarratronAPIError.invalidResponse
+        }
+    }
+
+    private func send<Body: Encodable, Response: Decodable>(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        body: Body
+    ) async throws -> Response {
+        let bodyData = try encoder.encode(body)
+        let data = try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: bodyData)
+        do {
+            return try decoder.decode(Response.self, from: data)
+        } catch {
+            throw NarratronAPIError.invalidResponse
+        }
+    }
+
+    private func sendRaw(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        bodyData: Data? = nil
+    ) async throws -> Data {
+        let request = makeRequest(method: method, path: path, queryItems: queryItems, bodyData: bodyData)
+        let (data, response) = try await perform(request)
+        guard let http = response as? HTTPURLResponse else {
+            throw NarratronAPIError.invalidResponse
+        }
+        try validate(http: http, data: data)
+        return data
+    }
+
+    private func makeRequest(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem],
+        bodyData: Data?
+    ) -> URLRequest {
+        let url = environment.apiURL(path: path, queryItems: queryItems)
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 12
+        for (key, value) in authorizedHeaders() {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        if let bodyData {
+            request.httpBody = bodyData
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return request
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await transport.data(for: request)
+        } catch {
+            throw NarratronAPIError.network(error.localizedDescription)
+        }
+    }
+
+    private func validate(http: HTTPURLResponse, data: Data) throws {
+        guard !(200...299).contains(http.statusCode) else { return }
+        struct DetailEnvelope: Decodable { let detail: String? }
+        let detail = (try? decoder.decode(DetailEnvelope.self, from: data).detail)
+            ?? "Request failed (\(http.statusCode))."
+        if http.statusCode == 401 {
+            throw NarratronAPIError.unauthorized(detail)
+        }
+        if http.statusCode == 402 {
+            throw NarratronAPIError.insufficientCredits(detail)
+        }
+        throw NarratronAPIError.httpError(statusCode: http.statusCode, message: detail)
+    }
+
+    private func encodePathSegment(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
+    }
+}

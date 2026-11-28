@@ -54,16 +54,36 @@ def test_public_base_url_validates_origin(monkeypatch: pytest.MonkeyPatch) -> No
 def test_current_user_does_not_treat_query_user_id_as_authentication():
     registry_db = MagicMock()
     registry_db.validate_session_token.return_value = None
-    request = SimpleNamespace(cookies={"auth_token": "bad"}, query_params={"user_id": "8"})
+    request = SimpleNamespace(cookies={"auth_token": "bad"}, query_params={"user_id": "8"}, headers={})
     with patch.object(object_registry, "db", registry_db):
         assert shared.get_current_user(request) is None
     registry_db.validate_session_token.assert_called_once_with("bad", record_activity=True)
     registry_db.get_user_by_id.assert_not_called()
 
 
+def test_bearer_token_authenticates_native_requests() -> None:
+    registry_db = MagicMock()
+    registry_db.validate_session_token.return_value = {"id": 9, "username": "ios_user"}
+    request = SimpleNamespace(
+        cookies={"auth_token": "cookie-token"},
+        query_params={},
+        headers={"authorization": "Bearer native-token-123"},
+    )
+    assert shared.bearer_token_from_request(request) == "native-token-123"
+    with patch.object(object_registry, "db", registry_db):
+        assert shared.get_current_user(request) == {"id": 9, "username": "ios_user"}
+    registry_db.validate_session_token.assert_called_once_with("native-token-123", record_activity=True)
+
+
+@pytest.mark.parametrize("header_value", ["", "Basic abc", "Bearer   ", "Token xyz"])
+def test_bearer_token_ignores_non_bearer_or_blank_headers(header_value: str) -> None:
+    request = SimpleNamespace(headers={"authorization": header_value})
+    assert shared.bearer_token_from_request(request) is None
+
+
 def test_canvas_access_allows_owner_but_rejects_wrong_join_key():
     deployment = {"theater_id": "stage", "user_id": 3, "join_key": "JOIN"}
-    request = SimpleNamespace(cookies={})
+    request = SimpleNamespace(cookies={}, headers={})
     assert shared.can_access_agent_websocket(request, deployment, current_user={"id": 3})
     assert not shared.can_access_agent_websocket(request, deployment, join_key="wrong")
 
@@ -72,7 +92,7 @@ def test_require_canvas_access_uses_registry_deployment_lookup():
     registry_db = MagicMock()
     registry_db.get_deployment.return_value = None
     with patch.object(object_registry, "db", registry_db), pytest.raises(HTTPException) as error:
-        shared._require_canvas_access(SimpleNamespace(cookies={}, query_params={}), "stage")
+        shared._require_canvas_access(SimpleNamespace(cookies={}, query_params={}, headers={}), "stage")
     assert error.value.status_code == 404
 
 

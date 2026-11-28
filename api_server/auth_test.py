@@ -325,3 +325,38 @@ def test_forgot_password_fails_uniformly_when_public_base_url_missing() -> None:
     assert result.status_code == 500
     registry_db.create_password_reset_token.assert_not_called()
     send_email.assert_not_called()
+
+
+def test_native_client_login_register_and_logout_use_bearer_token() -> None:
+    registry_db = MagicMock()
+    registry_db.register_user.return_value = {"id": 11, "username": "ios_ada"}
+    registry_db.authenticate_user.return_value = {"id": 11, "username": "ios_ada"}
+    registry_db.create_auth_session.return_value = "native-session-token"
+
+    native_req = request(headers={"x-narratron-client": "native"})
+    with patch.object(object_registry, "db", registry_db):
+        reg_result = auth.register_user(
+            auth.RegisterRequest(username="ios_ada", email="ios@b.test", password="secret", age_attested=True),
+            Response(),
+            native_req,
+        )
+        login_result = auth.login_user(
+            auth.LoginRequest(username_or_email="ios_ada", password="secret"),
+            Response(),
+            native_req,
+        )
+        web_login_result = auth.login_user(
+            auth.LoginRequest(username_or_email="ios_ada", password="secret"),
+            Response(),
+            request(),
+        )
+        logout_result = auth.logout_user(
+            request(headers={"authorization": "Bearer native-session-token"}),
+            Response(),
+        )
+
+    assert reg_result["auth_token"] == "native-session-token"
+    assert login_result["auth_token"] == "native-session-token"
+    assert "auth_token" not in web_login_result
+    assert logout_result == {"status": "ok"}
+    registry_db.invalidate_session_token.assert_called_once_with("native-session-token")

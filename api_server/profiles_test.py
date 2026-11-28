@@ -11,8 +11,8 @@ from fastapi import HTTPException
 from api_server import profiles
 
 
-def request(*, base_url="http://testserver/"):
-    return SimpleNamespace(cookies={}, base_url=base_url)
+def request(*, base_url: str = "http://testserver/") -> SimpleNamespace:
+    return SimpleNamespace(cookies={}, headers={}, base_url=base_url)
 
 
 def test_get_profile_uses_authenticated_viewer_identity():
