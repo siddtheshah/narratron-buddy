@@ -18,20 +18,23 @@ public final class HardwareInputController {
             forName: .GCControllerDidConnect,
             object: nil,
             queue: .main
-        ) { [weak self] notification in
-            guard let controller = notification.object as? GCController else { return }
+        ) { [weak self] _ in
             Task { @MainActor in
-                self?.bind(controller)
+                self?.bindConnectedControllers()
             }
         }
-        for controller in GCController.controllers() {
-            bind(controller)
-        }
+        bindConnectedControllers()
     }
 
     deinit {
         if let connectObserver {
             NotificationCenter.default.removeObserver(connectObserver)
+        }
+    }
+
+    private func bindConnectedControllers() {
+        for controller in GCController.controllers() {
+            bind(controller)
         }
     }
 

@@ -6,7 +6,7 @@ import NarratronKit
 /// Narratron voice session is open or armed in the background.
 @MainActor
 public final class LiveActivityManager {
-    private var currentActivity: Activity<NarratronVoiceAttributes>?
+    private var currentActivityID: String?
 
     public init() {}
 
@@ -31,8 +31,9 @@ public final class LiveActivityManager {
             activeRoute: route
         )
 
-        if let activity = currentActivity {
-            await activity.update(ActivityContent(state: state, staleDate: nil))
+        if let activityID = currentActivityID,
+           await Self.updateActivity(id: activityID, state: state)
+        {
             return
         }
 
@@ -41,29 +42,50 @@ public final class LiveActivityManager {
             theaterName: theaterName.isEmpty ? theaterID : theaterName
         )
         do {
-            currentActivity = try Activity.request(
+            let activity = try Activity.request(
                 attributes: attributes,
                 content: ActivityContent(state: state, staleDate: nil),
                 pushType: nil
             )
+            currentActivityID = activity.id
         } catch {
             // Live Activities may be disabled or unsupported on the device.
         }
     }
 
     public func endAll() async {
-        if let activity = currentActivity {
-            let finalState = NarratronVoiceAttributes.ContentState(
-                isListening: false,
-                isAgentRunning: false,
-                statusText: "Session Ended",
-                activeRoute: ""
-            )
-            await activity.end(ActivityContent(state: finalState, staleDate: nil), dismissalPolicy: .immediate)
-            currentActivity = nil
+        let finalState = NarratronVoiceAttributes.ContentState(
+            isListening: false,
+            isAgentRunning: false,
+            statusText: "Session Ended",
+            activeRoute: ""
+        )
+        let activeID = currentActivityID
+        currentActivityID = nil
+        await Self.endActivities(currentID: activeID, finalState: finalState)
+    }
+
+    private nonisolated static func updateActivity(
+        id: String,
+        state: NarratronVoiceAttributes.ContentState
+    ) async -> Bool {
+        for activity in Activity<NarratronVoiceAttributes>.activities where activity.id == id {
+            await activity.update(ActivityContent(state: state, staleDate: nil))
+            return true
         }
+        return false
+    }
+
+    private nonisolated static func endActivities(
+        currentID: String?,
+        finalState: NarratronVoiceAttributes.ContentState
+    ) async {
         for existing in Activity<NarratronVoiceAttributes>.activities {
-            await existing.end(nil, dismissalPolicy: .immediate)
+            if existing.id == currentID {
+                await existing.end(ActivityContent(state: finalState, staleDate: nil), dismissalPolicy: .immediate)
+            } else {
+                await existing.end(nil, dismissalPolicy: .immediate)
+            }
         }
     }
 }
