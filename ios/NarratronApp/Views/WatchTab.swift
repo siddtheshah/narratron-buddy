@@ -104,7 +104,11 @@ struct WatchTabView: View {
         case .story:
             storySubtab
         case .game:
-            gameSubtab
+            if store.featureFlags.hostedGamePanelsEnabled {
+                gameSubtab
+            } else {
+                chatSubtab
+            }
         }
     }
 

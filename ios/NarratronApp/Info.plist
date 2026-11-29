@@ -31,13 +31,15 @@
 			</array>
 		</dict>
 	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Narratron connects to local development servers and AirPlay devices on your network.</string>
+	<string>Narratron uses your local network to connect to AirPlay displays and optional local Narratron servers.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Narratron streams your microphone audio to the live AI narrator, including while minimized during an armed voice session.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

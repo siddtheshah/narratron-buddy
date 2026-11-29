@@ -72,6 +72,7 @@ public final class TheaterRemoteStore {
     public var joinKey: String
     public let currentUser: AuthUser?
     public let apiClient: NarratronAPIClient
+    public let featureFlags: NarratronFeatureFlags
 
     public var status: RemoteStatus?
     public var stageLatest: StageLatestState?
@@ -126,12 +127,14 @@ public final class TheaterRemoteStore {
         theaterID: String,
         joinKey: String = "",
         currentUser: AuthUser?,
-        apiClient: NarratronAPIClient
+        apiClient: NarratronAPIClient,
+        featureFlags: NarratronFeatureFlags = .default
     ) {
         self.theaterID = theaterID
         self.joinKey = joinKey
         self.currentUser = currentUser
         self.apiClient = apiClient
+        self.featureFlags = featureFlags
     }
 
     // MARK: - Role-Gated Permissions (matching frontend/remote/remote.ts)
@@ -174,7 +177,7 @@ public final class TheaterRemoteStore {
         if status?.isAdventureMode == true {
             subtabs.append(.story)
         }
-        if status?.hasGameState == true {
+        if featureFlags.hostedGamePanelsEnabled, status?.hasGameState == true {
             subtabs.append(.game)
         }
         return subtabs

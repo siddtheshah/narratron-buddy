@@ -154,10 +154,16 @@ struct AuthView: View {
         .tint(NarratronTheme.collabAccent)
     }
 
+#if DEBUG
+    private static let serverPlaceholder = "https://narratron.app or http://127.0.0.1:8000"
+#else
+    private static let serverPlaceholder = "https://narratron.app"
+#endif
+
     private var serverCard: some View {
         DisclosureGroup("Server: \(sessionStore.environment.baseURL.absoluteString)", isExpanded: $showServerSettings) {
             VStack(spacing: 10) {
-                TextField("https://narratron.app or http://127.0.0.1:8000", text: $serverInput)
+                TextField(Self.serverPlaceholder, text: $serverInput)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -173,6 +179,7 @@ struct AuthView: View {
                     }
                     .buttonStyle(.bordered)
 
+#if DEBUG
                     Button("Localhost") {
                         serverInput = ServerEnvironment.localDefault.baseURL.absoluteString
                         Task {
@@ -181,6 +188,7 @@ struct AuthView: View {
                         }
                     }
                     .buttonStyle(.bordered)
+#endif
 
                     Button("Apply") {
                         Task {
