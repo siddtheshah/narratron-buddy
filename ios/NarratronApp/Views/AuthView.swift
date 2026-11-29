@@ -27,9 +27,15 @@ struct AuthView: View {
                             localAutoLoginButton
                         }
                         serverCard
-                        Link("Privacy Policy", destination: ServerEnvironment.production.apiURL(path: "/privacy"))
-                            .font(.footnote)
-                            .foregroundStyle(NarratronTheme.textMuted)
+                        HStack(spacing: 16) {
+                            Link("Privacy Policy", destination: ServerEnvironment.production.apiURL(path: "/privacy"))
+                            Text("·")
+                                .foregroundStyle(NarratronTheme.textMuted)
+                                .accessibilityHidden(true)
+                            Link("Terms of Use", destination: ServerEnvironment.production.apiURL(path: "/terms"))
+                        }
+                        .font(.footnote)
+                        .foregroundStyle(NarratronTheme.textMuted)
                     }
                     .padding(20)
                 }

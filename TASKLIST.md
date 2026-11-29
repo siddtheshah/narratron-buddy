@@ -90,7 +90,7 @@ TV/projector mirroring and Picture-in-Picture.
 See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing draft, upload steps, and reviewer walkthrough.
 
 - [x] Build and verify an unsigned iOS Release archive for version `1.0`, build `1`, with the app icon, widget extension, and UserDefaults privacy manifest.
-- [x] Add native account deletion and privacy policy links. The Swift API tests passed, including deletion success and failure handling.
+- [x] Add native account deletion, lobby Privacy Policy & Terms of Use links, and in-theater Party-tab content reporting (iOS + web mobile). Swift API tests and Playwright tests pass for deletion, reporting, and failure handling.
 - [ ] Sign and upload a build to App Store Connect.
   - Configure automatic signing for `app.narratron.mobile` and `app.narratron.mobile.widgets` under the enrolled Apple Developer team. Accept the current agreement, create the app record, and upload a signed archive for internal TestFlight and App Store review.
 - [ ] Provision and verify the production App Review demo account.

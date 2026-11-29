@@ -44,6 +44,7 @@ struct TheaterLobbyView: View {
                     if !sessionStore.friendTheaters.isEmpty {
                         friendTheatersSection
                     }
+                    accountAndLegalSection
                 }
                 .scrollContentBackground(.hidden)
                 .refreshable {
@@ -67,7 +68,7 @@ struct TheaterLobbyView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Your account and credit balance will be permanently deleted.")
+                Text("Your account, deployed theaters, and credit balance will be permanently deleted.")
             }
             .alert("Couldn’t delete your account", isPresented: Binding(
                 get: { deleteAccountError != nil },
@@ -86,6 +87,9 @@ struct TheaterLobbyView: View {
                         }
                         Link(destination: ServerEnvironment.production.apiURL(path: "/privacy")) {
                             Label("Privacy Policy", systemImage: "hand.raised")
+                        }
+                        Link(destination: ServerEnvironment.production.apiURL(path: "/terms")) {
+                            Label("Terms of Use", systemImage: "doc.text")
                         }
                         Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                             Task { await sessionStore.logout() }
@@ -334,6 +338,44 @@ struct TheaterLobbyView: View {
                     }
                 }
             }
+        }
+        .listRowBackground(NarratronTheme.surface.opacity(0.9))
+    }
+
+    private var accountAndLegalSection: some View {
+        Section("Legal & Account") {
+            Link(destination: ServerEnvironment.production.apiURL(path: "/privacy")) {
+                HStack {
+                    Label("Privacy Policy", systemImage: "hand.raised")
+                        .foregroundStyle(NarratronTheme.textPrimary)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption)
+                        .foregroundStyle(NarratronTheme.textMuted)
+                }
+            }
+            Link(destination: ServerEnvironment.production.apiURL(path: "/terms")) {
+                HStack {
+                    Label("Terms of Use", systemImage: "doc.text")
+                        .foregroundStyle(NarratronTheme.textPrimary)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption)
+                        .foregroundStyle(NarratronTheme.textMuted)
+                }
+            }
+            Button(role: .destructive) {
+                showDeleteAccountConfirmation = true
+            } label: {
+                HStack {
+                    Label("Delete Account", systemImage: "trash")
+                    Spacer()
+                    if isDeletingAccount {
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(isDeletingAccount)
         }
         .listRowBackground(NarratronTheme.surface.opacity(0.9))
     }
