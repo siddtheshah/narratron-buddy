@@ -147,6 +147,11 @@ async function mountRemote(
                 return;
             }
 
+            if (url.pathname === '/api/users/me/blocks' && route.request().method() === 'GET') {
+                await route.fulfill({ json: { blocked_users: [] } });
+                return;
+            }
+
             if (url.pathname.endsWith('/scenes')) {
                 await route.fulfill({ json: options.scenes ?? [] });
                 return;
@@ -2219,6 +2224,108 @@ test('party tab exposes Report Content modal to viewers and submits theater repo
         search: '?join_key=viewer_key',
         body: JSON.stringify({ category: 'bug', details: 'Audio cuts out on cellular.', theater_id: 'stage' }),
     });
+});
+
+test('blocking a user from chat or party immediately hides their messages and unblocking restores them', async ({
+    canvas,
+    page,
+}) => {
+    let blocked: Array<{ user_id: number; username: string; blocked_at: string }> = [];
+    const allMessages = [
+        { author: 'alice', text: 'Welcome to the tavern!', profile_username: 'alice' },
+        { author: 'troll_bob', text: 'Abusive spam', profile_username: 'troll_bob' },
+        { author: 'troll_bob', text: 'Bad suggestion', type: 'suggestion', profile_username: 'troll_bob' },
+    ];
+
+    await mountRemote(canvas, {
+        viewport: { width: 390, height: 844 },
+        query: '?theater_id=stage&join_key=viewer_key',
+        authUser: { id: 5, username: 'viewer5' },
+        remoteState: {
+            agent_running: true,
+            is_owner: false,
+            is_orator: false,
+            is_contributor: false,
+        },
+        batonState: {
+            owner: { id: 1, username: 'alice' },
+            active_orator: { id: 1, username: 'alice' },
+            contributors: [],
+            active_viewers: [
+                { id: 5, username: 'viewer5' },
+                { id: 9, username: 'troll_bob' },
+            ],
+            baton_request: null,
+        },
+        onRoute: async (url, route) => {
+            const method = route.request().method();
+            if (url.pathname === '/api/users/me/blocks' && method === 'GET') {
+                await route.fulfill({ json: { blocked_users: blocked } });
+                return true;
+            }
+            if (url.pathname === '/api/users/me/blocks' && method === 'POST') {
+                const payload = JSON.parse(route.request().postData() ?? '{}') as { username?: string };
+                const username = payload.username ?? 'troll_bob';
+                const record = { user_id: 9, username, blocked_at: '2026-11-29T18:00:00+00:00' };
+                blocked = [record, ...blocked.filter((entry) => entry.username !== username)];
+                await route.fulfill({ json: { status: 'ok', blocked_user: record } });
+                return true;
+            }
+            if (url.pathname.startsWith('/api/users/me/blocks/') && method === 'DELETE') {
+                const target = decodeURIComponent(url.pathname.slice('/api/users/me/blocks/'.length));
+                blocked = blocked.filter((entry) => entry.username.toLowerCase() !== target.toLowerCase());
+                await route.fulfill({ json: { status: 'ok' } });
+                return true;
+            }
+            if (url.pathname === '/api/chat' && method === 'GET') {
+                const blockedNames = new Set(blocked.map((entry) => entry.username.toLowerCase()));
+                const visible = allMessages.filter(
+                    (msg) => !blockedNames.has(msg.profile_username.toLowerCase()),
+                );
+                await route.fulfill({ json: visible });
+                return true;
+            }
+            if (url.pathname === '/api/chat' && method === 'POST') {
+                await route.fulfill({
+                    status: 400,
+                    json: { detail: 'Your message was blocked by the content filter.' },
+                });
+                return true;
+            }
+            if (url.pathname === '/api/suggestions' && method === 'GET') {
+                await route.fulfill({ json: [] });
+                return true;
+            }
+            return false;
+        },
+    });
+
+    // Viewer starts on Watch -> Chat and sees troll_bob's message and suggestion.
+    const chatLog = page.locator('#chat-messages');
+    await expect(chatLog).toContainText('Abusive spam');
+    await expect(chatLog).toContainText('Bad suggestion');
+
+    // Block troll_bob directly from Chat -> messages disappear immediately.
+    await chatLog.getByRole('button', { name: 'Block @troll_bob' }).first().click();
+    await expect(chatLog).not.toContainText('Abusive spam');
+    await expect(chatLog).not.toContainText('Bad suggestion');
+    await expect(chatLog).toContainText('Welcome to the tavern!');
+
+    // Content-filter rejection from /api/chat displays server reason in chat.
+    await page.locator('#chat-input').fill('blocked content test');
+    await page.locator('#chat-form button[type="submit"][aria-label="Send"]').click();
+    await expect(chatLog).toContainText('Your message was blocked by the content filter.');
+
+    // Party tab shows troll_bob under Blocked Users and allows unblocking.
+    await page.getByRole('tab', { name: 'Party', exact: true }).click();
+    const blockedList = page.locator('#blocked-users-list');
+    await expect(blockedList).toContainText('@troll_bob');
+    await blockedList.getByRole('button', { name: 'Unblock @troll_bob' }).click();
+    await expect(blockedList).toContainText('No blocked users.');
+
+    // Returning to Watch -> Chat shows troll_bob's messages restored.
+    await page.getByRole('tab', { name: 'Watch', exact: true }).click();
+    await expect(chatLog).toContainText('Abusive spam');
 });
 
 test('login gate opens login modal, authenticates, and reloads original theater URL', async ({

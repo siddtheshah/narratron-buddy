@@ -3,8 +3,15 @@ import SwiftUI
 import UIKit
 
 struct PartyTabView: View {
+    private struct BlockCandidate: Equatable {
+        let userID: Int?
+        let username: String
+    }
+
     @Bindable var store: TheaterRemoteStore
     @State private var showReportSheet = false
+    @State private var showBlockedUsersSheet = false
+    @State private var pendingBlock: BlockCandidate?
 
     var body: some View {
         ScrollView {
@@ -21,9 +28,55 @@ struct PartyTabView: View {
         }
         .refreshable {
             await store.refreshBatonState()
+            await store.refreshBlockedUsers()
         }
         .sheet(isPresented: $showReportSheet) {
             TheaterReportSheet(store: store)
+        }
+        .sheet(isPresented: $showBlockedUsersSheet) {
+            BlockedUsersSheet(
+                blockedUsers: store.blockedUsers,
+                isLoading: store.isLoadingBlockedUsers,
+                onRefresh: { await store.refreshBlockedUsers() },
+                onBlockUsername: { username in
+                    let blocked = try await store.apiClient.blockUser(username: username)
+                    store.blockedUsers.removeAll { $0.userID == blocked.userID }
+                    store.blockedUsers.insert(blocked, at: 0)
+                    let blockedSet = store.blockedUsernames
+                    store.chatMessages.removeAll { $0.isFromBlockedUser(blockedSet) }
+                    store.showToast("Blocked @\(blocked.username). Their messages are now hidden.", kind: .info)
+                    await store.refreshChat()
+                    await store.refreshBatonState()
+                },
+                onUnblockUsername: { username in
+                    try await store.apiClient.unblockUser(username: username)
+                    let lowered = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    store.blockedUsers.removeAll { $0.username.lowercased() == lowered }
+                    store.showToast("Unblocked @\(username).", kind: .info)
+                    await store.refreshChat()
+                }
+            )
+        }
+        .alert(
+            "Block @\(pendingBlock?.username ?? "")?",
+            isPresented: Binding(
+                get: { pendingBlock != nil },
+                set: { if !$0 { pendingBlock = nil } }
+            )
+        ) {
+            Button("Block User", role: .destructive) {
+                if let candidate = pendingBlock {
+                    pendingBlock = nil
+                    Task {
+                        _ = await store.blockUser(username: candidate.username, userID: candidate.userID)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingBlock = nil
+            }
+        } message: {
+            Text("Their chat messages and suggestions will be immediately hidden from your view. You can unblock them anytime from Blocked Users.")
         }
     }
 
@@ -71,9 +124,32 @@ struct PartyTabView: View {
                 .font(.caption.bold())
                 .buttonStyle(.borderedProminent)
                 .tint(NarratronTheme.dangerAccent)
+            } else if let holder, store.currentUser != nil, holder.id != store.currentUser?.id {
+                blockToggleButton(for: holder)
             }
         }
         .narratronCard()
+    }
+
+    @ViewBuilder
+    private func blockToggleButton(for user: BatonUser) -> some View {
+        let isBlocked = store.isUserBlocked(username: user.username, userID: user.id)
+        if isBlocked {
+            Button("Unblock") {
+                Task { _ = await store.unblockUser(username: user.displayName) }
+            }
+            .font(.caption2.bold())
+            .buttonStyle(.bordered)
+        } else {
+            Button(role: .destructive) {
+                pendingBlock = BlockCandidate(userID: user.id, username: user.displayName)
+            } label: {
+                Label("Block", systemImage: "hand.raised.slash")
+                    .font(.caption2.bold())
+            }
+            .buttonStyle(.bordered)
+            .tint(NarratronTheme.dangerAccent)
+        }
     }
 
     private var connectedViewersCard: some View {
@@ -110,6 +186,9 @@ struct PartyTabView: View {
                             .font(.caption.bold())
                             .buttonStyle(.bordered)
                             .tint(NarratronTheme.collabAccent)
+                        }
+                        if store.currentUser != nil && viewer.id != store.currentUser?.id {
+                            blockToggleButton(for: viewer)
                         }
                     }
                 }
@@ -169,6 +248,9 @@ struct PartyTabView: View {
                             }
                             .buttonStyle(.bordered)
                         }
+                        if store.currentUser != nil && user.id != store.currentUser?.id {
+                            blockToggleButton(for: user)
+                        }
                     }
                 }
             }
@@ -182,7 +264,7 @@ struct PartyTabView: View {
             Text("Safety & Feedback")
                 .font(.headline)
                 .foregroundStyle(NarratronTheme.textPrimary)
-            Text("Report inappropriate content in this theater, file a bug, or share feedback.")
+            Text("Report inappropriate content in this theater, block abusive users, file a bug, or share feedback.")
                 .font(.caption)
                 .foregroundStyle(NarratronTheme.textMuted)
             Button {
@@ -194,6 +276,23 @@ struct PartyTabView: View {
             }
             .buttonStyle(.bordered)
             .tint(NarratronTheme.dangerAccent)
+
+            if store.currentUser != nil {
+                Button {
+                    showBlockedUsersSheet = true
+                } label: {
+                    HStack {
+                        Label("Blocked Users", systemImage: "person.slash")
+                            .font(.subheadline.weight(.semibold))
+                        if !store.blockedUsers.isEmpty {
+                            Text("(\(store.blockedUsers.count))")
+                                .font(.caption.bold())
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .narratronCard()

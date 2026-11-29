@@ -457,6 +457,46 @@ public actor NarratronAPIClient {
         }
     }
 
+    // MARK: - User Blocking
+
+    public func fetchBlockedUsers() async throws -> [BlockedUser] {
+        let response: BlockedUsersResponse = try await send(method: "GET", path: "/api/users/me/blocks")
+        return response.blockedUsers
+    }
+
+    public func blockUser(username: String? = nil, userID: Int? = nil) async throws -> BlockedUser {
+        let trimmed = username?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedUsername = (trimmed?.isEmpty == false) ? trimmed : nil
+        guard normalizedUsername != nil || userID != nil else {
+            throw NarratronAPIError.httpError(
+                statusCode: 422,
+                message: "Provide a username or user ID to block."
+            )
+        }
+        struct BlockBody: Encodable {
+            let username: String?
+            let user_id: Int?
+        }
+        let response: BlockUserResponse = try await send(
+            method: "POST",
+            path: "/api/users/me/blocks",
+            body: BlockBody(username: normalizedUsername, user_id: userID)
+        )
+        return response.blockedUser
+    }
+
+    public func unblockUser(username: String) async throws {
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw NarratronAPIError.httpError(
+                statusCode: 400,
+                message: "Username is required."
+            )
+        }
+        let encoded = encodePathSegment(trimmed)
+        _ = try await sendRaw(method: "DELETE", path: "/api/users/me/blocks/\(encoded)")
+    }
+
     // MARK: - Chat & Story Log
 
     public func fetchChat(theaterID: String, joinKey: String? = nil) async throws -> [ChatMessageItem] {

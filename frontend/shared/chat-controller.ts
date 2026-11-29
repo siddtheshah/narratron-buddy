@@ -118,6 +118,8 @@ export interface ChatControllerOptions {
   readonly getAgentWs?: () => ChatAgentSocket | null;
   readonly getAuthState?: () => Promise<ChatAuthState>;
   readonly popoutBroadcast?: ChatPopoutBroadcast | null;
+  readonly getBlockedUsernames?: () => ReadonlySet<string>;
+  readonly onBlockUser?: ((username: string) => Promise<void> | void) | null;
 }
 
 export interface ChatPostMessageOptions {
@@ -315,6 +317,8 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
     getAgentWs = () => null,
     getAuthState = () => Promise.resolve({ authenticated: false }),
     popoutBroadcast = null,
+    getBlockedUsernames = () => new Set<string>(),
+    onBlockUser = null,
   } = options;
 
   let currentChatUsername = '';
@@ -519,6 +523,33 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
       return span;
     }
 
+    function makeBlockButton(): HTMLButtonElement | null {
+      if (!onBlockUser || !isAuthenticatedUser || msg.type === 'user_help') return null;
+      const target = (msg.profile_username ?? '').trim();
+      if (!target) return null;
+      const lowered = target.toLowerCase();
+      if (
+        lowered === 'narratron' ||
+        lowered === 'agent' ||
+        lowered === currentChatUsername.trim().toLowerCase()
+      ) {
+        return null;
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chat-block-btn';
+      btn.textContent = 'Block';
+      btn.title = `Block @${target}`;
+      btn.setAttribute('aria-label', `Block @${target}`);
+      btn.addEventListener('click', () => {
+        btn.disabled = true;
+        void Promise.resolve(onBlockUser(target)).finally(() => {
+          btn.disabled = false;
+        });
+      });
+      return btn;
+    }
+
     // 1. Suggestion messages
     if (msg.type === 'suggestion') {
       div.classList.add('suggestion-message');
@@ -573,6 +604,11 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
           void withdrawMySuggestion();
         });
         actions.appendChild(withdrawBtn);
+      } else {
+        const blockBtn = makeBlockButton();
+        if (blockBtn) {
+          actions.appendChild(blockBtn);
+        }
       }
 
       div.appendChild(actions);
@@ -697,6 +733,10 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
 
     div.appendChild(prefixSpan);
     div.appendChild(textSpan);
+    const blockBtn = makeBlockButton();
+    if (blockBtn) {
+      div.appendChild(blockBtn);
+    }
     if (isHelp && msg.settings_proposal && theaterId && isTheaterOwner()) {
       const proposal = msg.settings_proposal;
       const key = JSON.stringify(proposal);
@@ -897,8 +937,24 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
       );
       if (!res.ok) return;
       const fetchedMessages = (await res.json()) as ChatMessage[];
-      const messages: ChatMessage[] = [...fetchedMessages, ...privateHelpMessages];
-      const fingerprint = JSON.stringify([isTheaterOwner(), messages, [...settingsActions]]);
+      const blockedSet = getBlockedUsernames();
+      const visibleFetched =
+        blockedSet.size > 0
+          ? fetchedMessages.filter((msg) => {
+              const profileUser = (msg.profile_username ?? '').trim().toLowerCase();
+              if (profileUser && blockedSet.has(profileUser)) return false;
+              const authorUser = (msg.author ?? '').trim().toLowerCase();
+              if (authorUser && blockedSet.has(authorUser)) return false;
+              return true;
+            })
+          : fetchedMessages;
+      const messages: ChatMessage[] = [...visibleFetched, ...privateHelpMessages];
+      const fingerprint = JSON.stringify([
+        isTheaterOwner(),
+        [...blockedSet].sort(),
+        messages,
+        [...settingsActions],
+      ]);
       if (fingerprint !== lastChatFingerprint) {
         const previousScrollTop = messagesContainer.scrollTop;
         const isNearBottom =
@@ -1020,7 +1076,16 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
     );
 
     if (!res.ok) {
-      throw new Error(`Chat request failed: ${res.status}`);
+      let detail = '';
+      try {
+        const errBody = (await res.json()) as { detail?: unknown } | null;
+        if (errBody && typeof errBody.detail === 'string') {
+          detail = errBody.detail;
+        }
+      } catch {
+        // Ignore JSON parse failure on non-JSON error responses.
+      }
+      throw new Error(detail || `Chat request failed: ${res.status}`);
     }
 
     const result = (await res.json()) as ChatPostResult;

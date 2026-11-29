@@ -221,9 +221,14 @@
                     <span class="baton-badge-icon" aria-hidden="true">👑</span>
                     <span id="baton-holder-display" class="baton-holder-name">Loading baton…</span>
                 </div>
-                <button id="menu-take-back-baton-btn" type="button" class="take-back-baton-btn" style="display: none;">
-                    Take back baton
-                </button>
+                <div class="collab-user-actions">
+                    <button id="menu-take-back-baton-btn" type="button" class="take-back-baton-btn" style="display: none;">
+                        Take back baton
+                    </button>
+                    <button id="baton-holder-block-btn" type="button" class="collab-action-btn block-btn" style="display: none;">
+                        Block
+                    </button>
+                </div>
             </div>
             <div class="collab-section">
                 <h3 class="collab-section-title">Connected Viewers</h3>
@@ -239,11 +244,17 @@
             </div>
             <div class="collab-section report-section">
                 <h3 class="collab-section-title">Safety &amp; Feedback</h3>
-                <p class="report-section-desc">Report inappropriate content in this theater, file a bug, or share feedback.</p>
+                <p class="report-section-desc">Report inappropriate content in this theater, block abusive users, file a bug, or share feedback.</p>
                 <button type="button" id="party-report-btn" class="report-content-btn">
                     <span aria-hidden="true">⚑</span>
                     <span>Report Content</span>
                 </button>
+            </div>
+            <div class="collab-section" id="blocked-users-section" hidden>
+                <h3 class="collab-section-title">Blocked Users</h3>
+                <div id="blocked-users-list" class="collab-user-list">
+                    <div class="collab-empty">No blocked users.</div>
+                </div>
             </div>
         </div>
     </section>

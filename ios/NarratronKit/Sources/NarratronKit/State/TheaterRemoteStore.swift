@@ -98,6 +98,10 @@ public final class TheaterRemoteStore {
     public var storyTurns: [StoryLogTurn] = []
     public var isLoadingStoryLog: Bool = false
 
+    // User blocking
+    public var blockedUsers: [BlockedUser] = []
+    public var isLoadingBlockedUsers: Bool = false
+
     // Baton request modal
     public var incomingBatonRequest: BatonRequest?
     public var batonSecondsRemaining: Double = 0
@@ -223,12 +227,36 @@ public final class TheaterRemoteStore {
         status != nil && isOrator && !isBusy
     }
 
+    public var blockedUsernames: Set<String> {
+        Set(blockedUsers.map { $0.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+    }
+
+    public var visibleChatMessages: [ChatMessageItem] {
+        let blocked = blockedUsernames
+        guard !blocked.isEmpty else { return chatMessages }
+        return chatMessages.filter { !$0.isFromBlockedUser(blocked) }
+    }
+
+    public func isUserBlocked(username: String? = nil, userID: Int? = nil) -> Bool {
+        if let userID, blockedUsers.contains(where: { $0.userID == userID }) {
+            return true
+        }
+        if let username {
+            let lowered = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !lowered.isEmpty && blockedUsernames.contains(lowered) {
+                return true
+            }
+        }
+        return false
+    }
+
     // MARK: - Lifecycle
 
     public func start() {
         guard !isRunning else { return }
         isRunning = true
         Task { await refreshNow() }
+        Task { await refreshBlockedUsers() }
         connectCanvasSocket()
         connectDoodleSocket()
         startPollingLoop()
@@ -680,6 +708,55 @@ public final class TheaterRemoteStore {
         )
     }
 
+    // MARK: - User Blocking
+
+    public func refreshBlockedUsers() async {
+        guard currentUser != nil else {
+            blockedUsers = []
+            return
+        }
+        let connection = connectionID
+        isLoadingBlockedUsers = true
+        defer { isLoadingBlockedUsers = false }
+        if let fetched = try? await apiClient.fetchBlockedUsers(),
+           connectionID == connection, !Task.isCancelled {
+            blockedUsers = fetched
+        }
+    }
+
+    @discardableResult
+    public func blockUser(username: String? = nil, userID: Int? = nil) async -> Bool {
+        do {
+            let blocked = try await apiClient.blockUser(username: username, userID: userID)
+            blockedUsers.removeAll { $0.userID == blocked.userID }
+            blockedUsers.insert(blocked, at: 0)
+            let blockedSet = blockedUsernames
+            chatMessages.removeAll { $0.isFromBlockedUser(blockedSet) }
+            showToast("Blocked @\(blocked.username). Their messages are now hidden.", kind: .info)
+            await refreshChat()
+            await refreshBatonState()
+            return true
+        } catch {
+            showToast(error.localizedDescription, kind: .error)
+            return false
+        }
+    }
+
+    @discardableResult
+    public func unblockUser(username: String) async -> Bool {
+        do {
+            try await apiClient.unblockUser(username: username)
+            let lowered = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            blockedUsers.removeAll { $0.username.lowercased() == lowered }
+            showToast("Unblocked @\(username).", kind: .info)
+            await refreshChat()
+            return true
+        } catch {
+            showToast(error.localizedDescription, kind: .error)
+            return false
+        }
+    }
+
     // MARK: - Chat & Story Log
 
     public func refreshChat() async {
@@ -687,7 +764,8 @@ public final class TheaterRemoteStore {
             theaterID: theaterID,
             joinKey: joinKey.isEmpty ? nil : joinKey
         ) {
-            chatMessages = messages
+            let blocked = blockedUsernames
+            chatMessages = blocked.isEmpty ? messages : messages.filter { !$0.isFromBlockedUser(blocked) }
         }
     }
 

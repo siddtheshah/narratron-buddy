@@ -117,6 +117,22 @@ interface AuthMeResponse {
     readonly user?: ChatAuthUser | null;
 }
 
+interface BlockedUserRecord {
+    readonly user_id: number;
+    readonly username: string;
+    readonly blocked_at: string;
+}
+
+interface BlockedUsersResponse {
+    readonly blocked_users?: readonly BlockedUserRecord[];
+}
+
+interface BlockUserResponse {
+    readonly status?: string;
+    readonly blocked_user?: BlockedUserRecord;
+    readonly detail?: string;
+}
+
 interface ErrorDetailResponse {
     readonly detail?: unknown;
 }
@@ -510,6 +526,7 @@ export function initializeRemote(): RemoteController {
     let previewUrl: string | null = null;
     let previewLoaded = false;
     let currentUser: ChatAuthUser | null = null;
+    let blockedUsers: BlockedUserRecord[] = [];
     let chatController: ChatController | null = null;
     let currentBatonState: BatonState | null = null;
     let batonTimerInterval: number | null = null;
@@ -617,6 +634,9 @@ export function initializeRemote(): RemoteController {
 
     const batonHolderDisplay = document.getElementById('baton-holder-display');
     const menuTakeBackBatonBtn = document.getElementById('menu-take-back-baton-btn');
+    const batonHolderBlockBtn = document.getElementById('baton-holder-block-btn') as HTMLButtonElement | null;
+    const blockedUsersSection = document.getElementById('blocked-users-section');
+    const blockedUsersList = document.getElementById('blocked-users-list');
     const copyTheaterKeyBtn = document.getElementById('copy-theater-key-btn');
     const activeViewersList = document.getElementById('active-viewers-list');
     const contributorsList = document.getElementById('contributors-list');
@@ -785,7 +805,10 @@ export function initializeRemote(): RemoteController {
         const targetView = tabs[index].dataset.view;
         const isOrator = isOratorUser();
         if ((targetView === 'assets' || targetView === 'inputs') && !isOrator) return;
-        if (targetView === 'party' || targetView === 'baton' || targetView === 'collab') void checkBatonState();
+        if (targetView === 'party' || targetView === 'baton' || targetView === 'collab') {
+            void checkBatonState();
+            if (currentUser) void fetchBlockedUsers();
+        }
         if (index === activeIndex()) return;
         location.hash = tabs[index].dataset.view ?? '';
     }
@@ -1397,6 +1420,177 @@ export function initializeRemote(): RemoteController {
         void send(collaborationBtn, `${basePath()}/collab`, { enabled: !state?.viewer_collab_enabled });
     });
 
+    function getBlockedUsernameSet(): ReadonlySet<string> {
+        return new Set(
+            blockedUsers
+                .map((u) => u.username.trim().toLowerCase())
+                .filter((name) => name.length > 0),
+        );
+    }
+
+    function isUserBlocked(user: { readonly id?: number; readonly username?: string | null; readonly name?: string | null }): boolean {
+        if (typeof user.id === 'number' && blockedUsers.some((entry) => entry.user_id === user.id)) {
+            return true;
+        }
+        const candidate = (user.username || user.name || '').trim().toLowerCase();
+        return candidate.length > 0 && getBlockedUsernameSet().has(candidate);
+    }
+
+    function renderBlockedUsers(): void {
+        if (blockedUsersSection) {
+            blockedUsersSection.hidden = !currentUser;
+        }
+        if (!blockedUsersList) return;
+        if (!currentUser || blockedUsers.length === 0) {
+            blockedUsersList.innerHTML = '<div class="collab-empty">No blocked users.</div>';
+            return;
+        }
+        blockedUsersList.replaceChildren();
+        blockedUsers.forEach((blocked) => {
+            const row = document.createElement('div');
+            row.className = 'collab-user-row';
+            const name = document.createElement('span');
+            name.className = 'collab-user-name';
+            name.textContent = `🚫 @${blocked.username}`;
+            row.append(name);
+
+            const actions = document.createElement('div');
+            actions.className = 'collab-user-actions';
+            const unblockBtn = document.createElement('button');
+            unblockBtn.type = 'button';
+            unblockBtn.className = 'collab-action-btn unblock-btn';
+            unblockBtn.textContent = 'Unblock';
+            unblockBtn.setAttribute('aria-label', `Unblock @${blocked.username}`);
+            unblockBtn.addEventListener('click', () => {
+                unblockBtn.disabled = true;
+                void unblockUser(blocked.username).finally(() => {
+                    unblockBtn.disabled = false;
+                });
+            });
+            actions.append(unblockBtn);
+            row.append(actions);
+            blockedUsersList.append(row);
+        });
+    }
+
+    async function fetchBlockedUsers(): Promise<void> {
+        if (!currentUser) {
+            blockedUsers = [];
+            renderBlockedUsers();
+            return;
+        }
+        try {
+            const res = await fetch('/api/users/me/blocks', {
+                credentials: 'same-origin',
+                cache: 'no-store',
+            });
+            if (!res.ok) return;
+            const data = (await res.json()) as BlockedUsersResponse | null;
+            blockedUsers = Array.isArray(data?.blocked_users) ? [...data.blocked_users] : [];
+            renderBlockedUsers();
+            if (currentBatonState) {
+                updateBatonStateUI(currentBatonState, currentBatonState.active_viewers || []);
+            }
+            void chatController?.fetchChat();
+        } catch {
+            // Keep existing blocked user list if offline.
+        }
+    }
+
+    async function blockUser(target: { readonly username?: string | null; readonly userId?: number }): Promise<void> {
+        const cleanUsername = (target.username ?? '').trim();
+        if (!cleanUsername && typeof target.userId !== 'number') return;
+        try {
+            const res = await fetch('/api/users/me/blocks', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(
+                    cleanUsername
+                        ? { username: cleanUsername }
+                        : { user_id: target.userId },
+                ),
+            });
+            const data = (await res.json().catch(() => null)) as BlockUserResponse | null;
+            if (!res.ok || !data?.blocked_user) {
+                showToast(
+                    typeof data?.detail === 'string' && data.detail
+                        ? data.detail
+                        : 'Could not block user. Please try again.',
+                    'error',
+                );
+                return;
+            }
+            const record = data.blocked_user;
+            blockedUsers = [
+                record,
+                ...blockedUsers.filter((entry) => entry.user_id !== record.user_id),
+            ];
+            renderBlockedUsers();
+            if (currentBatonState) {
+                updateBatonStateUI(currentBatonState, currentBatonState.active_viewers || []);
+            }
+            await chatController?.fetchChat();
+            void checkBatonState();
+            showToast(`Blocked @${record.username}. Their messages are now hidden.`, 'info');
+        } catch {
+            showToast('Could not block user. Please try again.', 'error');
+        }
+    }
+
+    async function unblockUser(username: string): Promise<void> {
+        const cleanUsername = username.trim();
+        if (!cleanUsername) return;
+        try {
+            const res = await fetch(`/api/users/me/blocks/${encodeURIComponent(cleanUsername)}`, {
+                method: 'DELETE',
+                credentials: 'same-origin',
+            });
+            if (!res.ok) {
+                const data = (await res.json().catch(() => null)) as ErrorDetailResponse | null;
+                showToast(
+                    typeof data?.detail === 'string' && data.detail
+                        ? data.detail
+                        : 'Could not unblock user. Please try again.',
+                    'error',
+                );
+                return;
+            }
+            const lowered = cleanUsername.toLowerCase();
+            blockedUsers = blockedUsers.filter((entry) => entry.username.toLowerCase() !== lowered);
+            renderBlockedUsers();
+            if (currentBatonState) {
+                updateBatonStateUI(currentBatonState, currentBatonState.active_viewers || []);
+            }
+            await chatController?.fetchChat();
+            showToast(`Unblocked @${cleanUsername}.`, 'info');
+        } catch {
+            showToast('Could not unblock user. Please try again.', 'error');
+        }
+    }
+
+    function createBlockToggleButton(user: BatonUser): HTMLButtonElement | null {
+        if (!currentUser || user.id === currentUser.id) return null;
+        const username = (user.username || user.name || '').trim();
+        const blocked = isUserBlocked(user);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `collab-action-btn ${blocked ? 'unblock-btn' : 'block-btn'}`;
+        btn.textContent = blocked ? 'Unblock' : 'Block';
+        const labelName = username || String(user.id);
+        btn.setAttribute('aria-label', `${blocked ? 'Unblock' : 'Block'} @${labelName}`);
+        btn.addEventListener('click', () => {
+            btn.disabled = true;
+            const op = blocked && username
+                ? unblockUser(username)
+                : blockUser({ username: username || null, userId: user.id });
+            void op.finally(() => {
+                btn.disabled = false;
+            });
+        });
+        return btn;
+    }
+
     async function fetchCurrentUser(): Promise<void> {
         try {
             const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
@@ -1404,9 +1598,11 @@ export function initializeRemote(): RemoteController {
                 const data = (await res.json()) as AuthMeResponse | null;
                 if (data && data.authenticated && data.user) {
                     currentUser = data.user;
+                    renderBlockedUsers();
                     if (currentBatonState) {
                         updateBatonStateUI(currentBatonState, currentBatonState.active_viewers || []);
                     }
+                    await fetchBlockedUsers();
                 }
             }
         } catch {
@@ -1449,6 +1645,27 @@ export function initializeRemote(): RemoteController {
             const holder = batonState.active_orator || batonState.owner;
             const holderName = (holder && (holder.username || holder.name)) || 'Unknown';
             batonHolderDisplay.textContent = `👑 Orator: @${holderName}`;
+            if (batonHolderBlockBtn) {
+                if (currentUser && holder && holder.id !== currentUser.id) {
+                    const blocked = isUserBlocked(holder);
+                    batonHolderBlockBtn.style.display = 'inline-flex';
+                    batonHolderBlockBtn.className = `collab-action-btn ${blocked ? 'unblock-btn' : 'block-btn'}`;
+                    batonHolderBlockBtn.textContent = blocked ? 'Unblock' : 'Block';
+                    batonHolderBlockBtn.setAttribute('aria-label', `${blocked ? 'Unblock' : 'Block'} @${holderName}`);
+                    batonHolderBlockBtn.onclick = () => {
+                        batonHolderBlockBtn.disabled = true;
+                        const op = blocked && holder.username
+                            ? unblockUser(holder.username)
+                            : blockUser({ username: holder.username || holder.name || null, userId: holder.id });
+                        void op.finally(() => {
+                            batonHolderBlockBtn.disabled = false;
+                        });
+                    };
+                } else {
+                    batonHolderBlockBtn.style.display = 'none';
+                    batonHolderBlockBtn.onclick = null;
+                }
+            }
         }
 
         if (menuTakeBackBatonBtn) {
@@ -1490,6 +1707,10 @@ export function initializeRemote(): RemoteController {
                         badge.className = 'collab-badge viewer';
                         badge.textContent = 'Viewer';
                         actions.append(badge);
+                    }
+                    const viewerBlockBtn = createBlockToggleButton(v);
+                    if (viewerBlockBtn) {
+                        actions.append(viewerBlockBtn);
                     }
                     row.append(actions);
                     activeViewersList.append(row);
@@ -1547,6 +1768,10 @@ export function initializeRemote(): RemoteController {
                         removeBtn.textContent = 'Remove';
                         removeBtn.addEventListener('click', () => { void removeContributor(u.id); });
                         actions.append(removeBtn);
+                    }
+                    const contribBlockBtn = createBlockToggleButton(u);
+                    if (contribBlockBtn) {
+                        actions.append(contribBlockBtn);
                     }
 
                     row.append(actions);
@@ -2157,6 +2382,10 @@ export function initializeRemote(): RemoteController {
                 getAuthState: async () => ({ authenticated: Boolean(currentUser), user: currentUser }),
                 isCurrentOrator: isOratorUser,
                 getAgentWs: () => agentWs,
+                getBlockedUsernames: getBlockedUsernameSet,
+                onBlockUser: async (username: string) => {
+                    await blockUser({ username });
+                },
             });
         }
         return checkBatonState();

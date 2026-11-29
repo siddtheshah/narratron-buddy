@@ -28,6 +28,8 @@ public final class NarratronSessionStore {
 
     public var myTheaters: [TheaterSummary] = []
     public var friendTheaters: [FriendTheater] = []
+    public var blockedUsers: [BlockedUser] = []
+    public var isLoadingBlockedUsers: Bool = false
 
     public let apiClient: NarratronAPIClient
     public let aiConsentStore: AIDataSharingConsentStore
@@ -67,6 +69,7 @@ public final class NarratronSessionStore {
         testingUseLocal = false
         myTheaters = []
         friendTheaters = []
+        blockedUsers = []
         environment = parsed
         userDefaults.set(parsed.baseURL.absoluteString, forKey: Self.serverDefaultsKey)
         await apiClient.updateEnvironment(parsed)
@@ -152,6 +155,7 @@ public final class NarratronSessionStore {
         currentUser = nil
         myTheaters = []
         friendTheaters = []
+        blockedUsers = []
         await apiClient.logout()
     }
 
@@ -167,6 +171,35 @@ public final class NarratronSessionStore {
         currentUser = nil
         myTheaters = []
         friendTheaters = []
+        blockedUsers = []
+    }
+
+    public func loadBlockedUsers() async {
+        guard currentUser != nil else {
+            blockedUsers = []
+            return
+        }
+        let server = environment
+        isLoadingBlockedUsers = true
+        defer { isLoadingBlockedUsers = false }
+        if let fetched = try? await apiClient.fetchBlockedUsers(),
+           environment == server, !Task.isCancelled {
+            blockedUsers = fetched
+        }
+    }
+
+    @discardableResult
+    public func blockUser(username: String? = nil, userID: Int? = nil) async throws -> BlockedUser {
+        let blocked = try await apiClient.blockUser(username: username, userID: userID)
+        blockedUsers.removeAll { $0.userID == blocked.userID }
+        blockedUsers.insert(blocked, at: 0)
+        return blocked
+    }
+
+    public func unblockUser(username: String) async throws {
+        try await apiClient.unblockUser(username: username)
+        let lowered = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        blockedUsers.removeAll { $0.username.lowercased() == lowered }
     }
 
     public func startCreditCheckout(

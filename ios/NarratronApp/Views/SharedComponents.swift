@@ -585,3 +585,119 @@ struct AIDataConsentSheet: View {
         dismiss()
     }
 }
+
+/// Manages blocked accounts from either the Lobby account section or an active theater's Party tab.
+struct BlockedUsersSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let blockedUsers: [BlockedUser]
+    let isLoading: Bool
+    let onRefresh: () async -> Void
+    let onBlockUsername: (String) async throws -> Void
+    let onUnblockUsername: (String) async throws -> Void
+
+    @State private var usernameInput = ""
+    @State private var isSubmitting = false
+    @State private var unblockingUsernames: Set<String> = []
+    @State private var errorMessage: String?
+
+    private var trimmedUsername: String {
+        usernameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack(spacing: 8) {
+                        TextField("Username to block", text: $usernameInput)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .disabled(isSubmitting)
+                        Button("Block") {
+                            Task { await blockInputUser() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(NarratronTheme.dangerAccent)
+                        .disabled(isSubmitting || trimmedUsername.isEmpty)
+                    }
+                } header: {
+                    Text("Block a User")
+                } footer: {
+                    Text("Blocked users' chat messages and suggestions are hidden immediately, and they cannot join theaters you own.")
+                }
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(NarratronTheme.dangerAccent)
+                    }
+                }
+
+                Section("Blocked Users") {
+                    if isLoading && blockedUsers.isEmpty {
+                        ProgressView("Loading blocked users…")
+                    } else if blockedUsers.isEmpty {
+                        Text("You have not blocked any users.")
+                            .font(.footnote)
+                            .foregroundStyle(NarratronTheme.textMuted)
+                    } else {
+                        ForEach(blockedUsers) { user in
+                            HStack {
+                                Label("@\(user.username)", systemImage: "person.slash")
+                                    .font(.subheadline)
+                                Spacer()
+                                Button("Unblock") {
+                                    Task { await unblock(user.username) }
+                                }
+                                .font(.caption.bold())
+                                .buttonStyle(.bordered)
+                                .disabled(unblockingUsernames.contains(user.username))
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Blocked Users")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .refreshable {
+                await onRefresh()
+            }
+            .task {
+                await onRefresh()
+            }
+        }
+    }
+
+    private func blockInputUser() async {
+        let target = trimmedUsername
+        guard !target.isEmpty, !isSubmitting else { return }
+        isSubmitting = true
+        errorMessage = nil
+        defer { isSubmitting = false }
+        do {
+            try await onBlockUsername(target)
+            usernameInput = ""
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func unblock(_ username: String) async {
+        guard !unblockingUsernames.contains(username) else { return }
+        unblockingUsernames.insert(username)
+        errorMessage = nil
+        defer { unblockingUsernames.remove(username) }
+        do {
+            try await onUnblockUsername(username)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

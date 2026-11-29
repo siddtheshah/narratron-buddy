@@ -13,6 +13,7 @@ struct WatchTabView: View {
     @State private var chatDraft = ""
     @State private var bearerToken: String?
     @State private var serverEnv: ServerEnvironment?
+    @State private var pendingBlockUsername: String?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -27,6 +28,25 @@ struct WatchTabView: View {
             bearerToken = await store.apiClient.currentToken()
             serverEnv = await store.apiClient.environment
             await store.refreshChat()
+        }
+        .alert(
+            "Block @\(pendingBlockUsername ?? "")?",
+            isPresented: Binding(
+                get: { pendingBlockUsername != nil },
+                set: { if !$0 { pendingBlockUsername = nil } }
+            )
+        ) {
+            Button("Block User", role: .destructive) {
+                if let username = pendingBlockUsername {
+                    pendingBlockUsername = nil
+                    Task { _ = await store.blockUser(username: username) }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingBlockUsername = nil
+            }
+        } message: {
+            Text("Their chat messages and suggestions will be immediately hidden from your view. You can unblock them anytime from Blocked Users.")
         }
     }
 
@@ -113,19 +133,20 @@ struct WatchTabView: View {
     }
 
     private var chatSubtab: some View {
-        VStack(spacing: 8) {
+        let visibleMessages = store.visibleChatMessages
+        return VStack(spacing: 8) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(store.chatMessages) { msg in
+                        ForEach(visibleMessages) { msg in
                             chatRow(msg)
                                 .id(msg.id)
                         }
                     }
                     .padding(.vertical, 4)
                 }
-                .onChange(of: store.chatMessages.count) { _, _ in
-                    if let last = store.chatMessages.last {
+                .onChange(of: visibleMessages.count) { _, _ in
+                    if let last = visibleMessages.last {
                         withAnimation {
                             proxy.scrollTo(last.id, anchor: .bottom)
                         }
@@ -165,47 +186,78 @@ struct WatchTabView: View {
     }
 
     private func chatRow(_ msg: ChatMessageItem) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if msg.type == "suggestion" {
-                HStack(alignment: .top) {
-                    Text("💡 \(msg.author) suggests: ")
+        let blockable = store.currentUser != nil
+            ? msg.blockableUsername(currentUsername: store.currentUser?.username)
+            : nil
+        return HStack(alignment: .top, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
+                if msg.type == "suggestion" {
+                    HStack(alignment: .top) {
+                        Text("💡 \(msg.author) suggests: ")
+                            .font(.caption.bold())
+                            .foregroundStyle(NarratronTheme.goldAccent)
+                            + Text(msg.text)
+                            .font(.caption)
+                            .foregroundStyle(NarratronTheme.textPrimary)
+                    }
+                    HStack(spacing: 8) {
+                        if msg.status == "accepted" {
+                            Text("✓ Accepted")
+                                .font(.caption2.bold())
+                                .foregroundStyle(NarratronTheme.collabAccent)
+                        } else {
+                            if msg.author != store.currentUser?.username {
+                                Button("👍 +1") {
+                                    Task { await store.upvoteSuggestion(author: msg.author) }
+                                }
+                                .font(.caption2.bold())
+                                .buttonStyle(.bordered)
+                            } else {
+                                Button("Withdraw") {
+                                    Task { await store.withdrawMySuggestion() }
+                                }
+                                .font(.caption2)
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                } else {
+                    Text("\(msg.author): ")
                         .font(.caption.bold())
-                        .foregroundStyle(NarratronTheme.goldAccent)
+                        .foregroundStyle(msg.author.lowercased() == "narratron" || msg.author.lowercased() == "agent" ? .white : NarratronTheme.musicAccent)
                         + Text(msg.text)
                         .font(.caption)
                         .foregroundStyle(NarratronTheme.textPrimary)
                 }
-                HStack(spacing: 8) {
-                    if msg.status == "accepted" {
-                        Text("✓ Accepted")
-                            .font(.caption2.bold())
-                            .foregroundStyle(NarratronTheme.collabAccent)
-                    } else {
-                        if msg.author != store.currentUser?.username {
-                            Button("👍 +1") {
-                                Task { await store.upvoteSuggestion(author: msg.author) }
-                            }
-                            .font(.caption2.bold())
-                            .buttonStyle(.bordered)
-                        } else {
-                            Button("Withdraw") {
-                                Task { await store.withdrawMySuggestion() }
-                            }
-                            .font(.caption2)
-                            .buttonStyle(.bordered)
-                        }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let blockable {
+                Menu {
+                    Button(role: .destructive) {
+                        pendingBlockUsername = blockable
+                    } label: {
+                        Label("Block @\(blockable)", systemImage: "hand.raised.slash")
                     }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.caption)
+                        .foregroundStyle(NarratronTheme.textMuted)
+                        .frame(minWidth: 28, minHeight: 24)
+                        .contentShape(Rectangle())
                 }
-            } else {
-                Text("\(msg.author): ")
-                    .font(.caption.bold())
-                    .foregroundStyle(msg.author.lowercased() == "narratron" || msg.author.lowercased() == "agent" ? .white : NarratronTheme.musicAccent)
-                    + Text(msg.text)
-                    .font(.caption)
-                    .foregroundStyle(NarratronTheme.textPrimary)
+                .accessibilityLabel("Moderation options for \(blockable)")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .contextMenu {
+            if let blockable {
+                Button(role: .destructive) {
+                    pendingBlockUsername = blockable
+                } label: {
+                    Label("Block @\(blockable)", systemImage: "hand.raised.slash")
+                }
+            }
+        }
     }
 
     private var agentSubtab: some View {

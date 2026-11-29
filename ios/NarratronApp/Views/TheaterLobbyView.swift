@@ -30,6 +30,7 @@ struct TheaterLobbyView: View {
     @State private var showDeleteAccountConfirmation = false
     @State private var isDeletingAccount = false
     @State private var deleteAccountError: String?
+    @State private var showBlockedUsersSheet = false
 
     var body: some View {
         let isLobbyActive = scenePhase == .active && navigationPath.isEmpty
@@ -61,6 +62,19 @@ struct TheaterLobbyView: View {
             }
             .sheet(isPresented: $showAIDataConsentSheet) {
                 AIDataConsentSheet(consentStore: sessionStore.aiConsentStore, mode: .manage())
+            }
+            .sheet(isPresented: $showBlockedUsersSheet) {
+                BlockedUsersSheet(
+                    blockedUsers: sessionStore.blockedUsers,
+                    isLoading: sessionStore.isLoadingBlockedUsers,
+                    onRefresh: { await sessionStore.loadBlockedUsers() },
+                    onBlockUsername: { username in
+                        _ = try await sessionStore.blockUser(username: username)
+                    },
+                    onUnblockUsername: { username in
+                        try await sessionStore.unblockUser(username: username)
+                    }
+                )
             }
             .onChange(of: canBuyCredits) { _, allowed in
                 if !allowed { showCreditPackages = false }
@@ -409,6 +423,18 @@ struct TheaterLobbyView: View {
                                 ? NarratronTheme.collabAccent
                                 : NarratronTheme.textMuted
                         )
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(NarratronTheme.textMuted)
+                }
+            }
+            Button {
+                showBlockedUsersSheet = true
+            } label: {
+                HStack {
+                    Label("Blocked Users", systemImage: "person.slash")
+                        .foregroundStyle(NarratronTheme.textPrimary)
+                    Spacer()
                     Image(systemName: "chevron.right")
                         .font(.caption)
                         .foregroundStyle(NarratronTheme.textMuted)

@@ -532,6 +532,12 @@ html.mobile-device #canvas-link { display: none; }
 .collab-action-btn.pass-btn:hover:enabled { background: #b45309; }
 .collab-action-btn.remove-btn { background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.35); color: #f87171; }
 .collab-action-btn.remove-btn:hover:enabled { background: rgba(239, 68, 68, 0.3); color: #fff; }
+.collab-action-btn.block-btn { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.38); color: #fca5a5; }
+.collab-action-btn.block-btn:hover:enabled { background: rgba(239, 68, 68, 0.28); color: #fff; }
+.collab-action-btn.unblock-btn { background: rgba(148, 163, 184, 0.14); border-color: rgba(148, 163, 184, 0.35); color: #cbd5e1; }
+.collab-action-btn.unblock-btn:hover:enabled { background: rgba(148, 163, 184, 0.28); color: #fff; }
+.chat-block-btn { margin-left: 6px; padding: 1px 6px; font-size: 11px; font-weight: 600; background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.35); color: #fca5a5; border-radius: 4px; cursor: pointer; vertical-align: baseline; }
+.chat-block-btn:hover:enabled { background: rgba(239, 68, 68, 0.28); color: #ffffff; }
 .collab-badge { display: inline-flex; align-items: center; padding: 3px 8px; font-size: 11px; font-weight: 600; border-radius: 6px; letter-spacing: .02em; white-space: nowrap; }
 .collab-badge.allowed { background: rgba(74, 222, 128, 0.15); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.3); }
 .collab-badge.orator { background: rgba(236, 72, 153, 0.18); color: #f472b6; border: 1px solid rgba(236, 72, 153, 0.35); }
