@@ -121,12 +121,26 @@ def read_remote_game(
     join_key: str | None = None,
 ) -> HTMLResponse:
     """Serve the standalone Watch game panel to an authenticated participant."""
+    return _read_remote_panel(request, theater_id, join_key, "game")
+
+
+@app.get("/remote/avatar", response_class=HTMLResponse)
+def read_remote_avatar(
+    request: Request,
+    theater_id: str = Query(..., min_length=1, pattern=r"^[a-zA-Z0-9_-]+$"),
+    join_key: str | None = None,
+) -> HTMLResponse:
+    """Serve the standalone Watch avatar to an authenticated participant."""
+    return _read_remote_panel(request, theater_id, join_key, "avatar")
+
+
+def _read_remote_panel(request: Request, theater_id: str, join_key: str | None, panel: str) -> HTMLResponse:
     headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
     if not get_current_user(request):
-        return HTMLResponse("Sign in to view the game.", status_code=401, headers=headers)
+        return HTMLResponse(f"Sign in to view the {panel}.", status_code=401, headers=headers)
 
     deployment = _require_canvas_access(request, theater_id, join_key=join_key)
-    content = (PROJECT_ROOT / "frontend" / "templates" / "remote_game.html").read_text(encoding="utf-8")
+    content = (PROJECT_ROOT / "frontend" / "templates" / f"remote_{panel}.html").read_text(encoding="utf-8")
     response = HTMLResponse(content, headers=headers)
     authoritative_key = deployment.get("join_key")
     if authoritative_key and _valid_join_key(authoritative_key, join_key):

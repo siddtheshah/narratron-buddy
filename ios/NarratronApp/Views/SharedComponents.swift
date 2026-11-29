@@ -122,11 +122,38 @@ struct AuthenticatedWebView: UIViewRepresentable {
     let bearerToken: String?
     let serverOrigin: URL
     var isInteractive: Bool = true
+    var avatar: RemoteAvatarStatus? = nil
 
-    final class Coordinator {
+    final class Coordinator: NSObject, WKNavigationDelegate {
         var requestedURL: URL?
         var requestedToken: String?
         var loadTask: Task<Void, Never>?
+        var navigation: WKNavigation?
+        var pageLoaded = false
+        var avatar: RemoteAvatarStatus?
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard let navigation, navigation === self.navigation else { return }
+            pageLoaded = true
+            syncAvatar(in: webView)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            guard avatar != nil, webView.url == requestedURL else { return }
+            pageLoaded = false
+            navigation = webView.reload()
+        }
+
+        func syncAvatar(in webView: WKWebView) {
+            guard pageLoaded, webView.url == requestedURL, let avatar else { return }
+            webView.callAsyncJavaScript(
+                "window.setNarratronAvatarAction?.(action, sequence)",
+                arguments: ["action": avatar.action ?? "", "sequence": avatar.sequence],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -137,6 +164,10 @@ struct AuthenticatedWebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         let webView = WKWebView(frame: .zero, configuration: config)
+        if avatar != nil {
+            webView.navigationDelegate = context.coordinator
+            webView.scrollView.isScrollEnabled = false
+        }
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -147,9 +178,16 @@ struct AuthenticatedWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         webView.isUserInteractionEnabled = isInteractive
         let coordinator = context.coordinator
-        guard coordinator.requestedURL != url || coordinator.requestedToken != bearerToken else { return }
+        let avatarChanged = coordinator.avatar != avatar
+        coordinator.avatar = avatar
+        guard coordinator.requestedURL != url || coordinator.requestedToken != bearerToken else {
+            if avatarChanged { coordinator.syncAvatar(in: webView) }
+            return
+        }
         coordinator.requestedURL = url
         coordinator.requestedToken = bearerToken
+        coordinator.navigation = nil
+        coordinator.pageLoaded = false
         coordinator.loadTask?.cancel()
         webView.stopLoading()
         let environment = ServerEnvironment(baseURL: serverOrigin)
@@ -175,12 +213,13 @@ struct AuthenticatedWebView: UIViewRepresentable {
                 guard !Task.isCancelled else { return }
                 await cookieStore.setCookie(cookie)
             }
-            if !Task.isCancelled { webView.load(request) }
+            if !Task.isCancelled { coordinator.navigation = webView.load(request) }
         }
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.loadTask?.cancel()
+        webView.navigationDelegate = nil
         webView.stopLoading()
     }
 }

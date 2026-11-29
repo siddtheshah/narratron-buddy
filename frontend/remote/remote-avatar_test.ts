@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Route, WebSocketRoute } from '@playwright/test';
+import type * as Three from 'three';
 import {
     CANVAS_ORIGIN,
     REPO_ROOT,
@@ -16,6 +17,7 @@ test.describe.configure({ mode: 'serial' });
 
 const CUBE_MODEL_PATH = path.join(REPO_ROOT, 'testlab', 'assets', 'avatar_packages', 'cube', 'model.glb');
 const STAGE_AVATAR_ROUTE = '/theaters/stage/avatars/mobile-companion';
+const STANDALONE_AVATAR_URL = `${CANVAS_ORIGIN}/remote/avatar?theater_id=stage&package=mobile-companion`;
 
 const TEST_AVATAR_MANIFEST = {
     id: 'mobile-companion',
@@ -30,6 +32,78 @@ const TEST_AVATAR_MANIFEST = {
         { id: 'at-work', label: 'At Work', clip: 'Chatter', loop: true, lightColor: '#44ff88' },
     ],
 };
+
+interface StandaloneAvatarTestWindow extends Window {
+    avatarClips: string[];
+}
+
+async function serveStandaloneAvatar(canvas: CanvasHarness): Promise<void> {
+    await canvas.serveRoute(STANDALONE_AVATAR_URL, (route) => route.fulfill({
+        path: path.join(TEMPLATES_DIR, 'remote_avatar.html'),
+    }));
+    await canvas.serveRoute('**/favicon.png', (route) => route.fulfill({ status: 204 }));
+    await canvas.serveRoute(`${CANVAS_ORIGIN}${STAGE_AVATAR_ROUTE}/avatar.json`, (route) => route.fulfill({
+        json: { ...TEST_AVATAR_MANIFEST, poster: 'preview.webp' },
+    }));
+}
+
+test('standalone Watch avatar plays native actions after loading and deduplicates status updates', async ({
+    canvas,
+    page,
+}) => {
+    await serveStandaloneAvatar(canvas);
+    let releaseModel!: () => void;
+    const modelReady = new Promise<void>((resolve) => { releaseModel = resolve; });
+    await canvas.serveRoute(`${CANVAS_ORIGIN}${STAGE_AVATAR_ROUTE}/model.glb`, async (route) => {
+        await modelReady;
+        await route.fulfill({ path: CUBE_MODEL_PATH });
+    });
+
+    await page.setViewportSize({ width: 390, height: 240 });
+    await page.goto(STANDALONE_AVATAR_URL);
+    await page.evaluate(async () => {
+        const { AnimationAction } = await window.__importModule<typeof Three>(
+            '/static/generated/vendor/three/build/three.module.min.js',
+        );
+        const clips: string[] = [];
+        (window as unknown as StandaloneAvatarTestWindow).avatarClips = clips;
+        const play = AnimationAction.prototype.play;
+        AnimationAction.prototype.play = function (this: Three.AnimationAction) {
+            clips.push(this.getClip().name);
+            return play.call(this);
+        };
+        window.setNarratronAvatarAction('at-work', 1);
+        window.setNarratronAvatarAction('celebrate', 2);
+    });
+    releaseModel();
+
+    await expect(page.locator('#avatar canvas')).toBeVisible();
+    const playedClips = () => page.evaluate(() => (window as unknown as StandaloneAvatarTestWindow).avatarClips);
+    await expect.poll(playedClips).toEqual(['Hover', 'Bow', 'Hover']);
+    await page.evaluate(() => window.setNarratronAvatarAction('celebrate', 2));
+    expect(await playedClips()).toEqual(['Hover', 'Bow', 'Hover']);
+    await page.evaluate(() => window.setNarratronAvatarAction('celebrate', 3));
+    await expect.poll(playedClips).toEqual(['Hover', 'Bow', 'Hover', 'Bow', 'Hover']);
+});
+
+test('standalone Watch avatar shows its poster when WebGL is unavailable', async ({ canvas, page }) => {
+    await serveStandaloneAvatar(canvas);
+    await canvas.serveRoute(`${CANVAS_ORIGIN}${STAGE_AVATAR_ROUTE}/preview.webp`, (route) => route.fulfill({
+        path: path.join(path.dirname(CUBE_MODEL_PATH), 'preview.webp'),
+    }));
+    await page.addInitScript(() => {
+        HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
+            apply(getContext, canvas, args) {
+                return args[0] === 'webgl2' ? null : Reflect.apply(getContext, canvas, args);
+            },
+        });
+    });
+    await page.goto(STANDALONE_AVATAR_URL);
+
+    await expect(page.locator('#avatar img')).toBeVisible();
+    await expect(page.getByRole('status')).toBeHidden();
+    await expect(page.locator('#avatar canvas')).toHaveCount(0);
+});
 
 interface MobileAvatarHarness {
     remoteState: RemoteStatusState;

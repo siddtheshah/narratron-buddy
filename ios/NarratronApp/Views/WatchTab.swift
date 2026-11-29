@@ -227,15 +227,21 @@ struct WatchTabView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .narratronCard(borderColor: thought.highlighted ? NarratronTheme.goldAccent.opacity(0.75) : NarratronTheme.border)
 
-                if let avatar = store.status?.avatar, avatar.hasValidPackage, store.status?.agentRunning == true {
-                    let posterPath = "/theaters/\(store.theaterID)/avatars/\(avatar.package)/preview.webp"
+                if let avatar = store.status?.avatar, avatar.hasValidPackage, store.status?.agentRunning == true,
+                   let serverEnv {
+                    let query = [
+                        URLQueryItem(name: "theater_id", value: store.theaterID),
+                        URLQueryItem(name: "package", value: avatar.package),
+                        store.joinKey.isEmpty ? nil : URLQueryItem(name: "join_key", value: store.joinKey),
+                    ].compactMap { $0 }
                     VStack(spacing: 8) {
-                        AuthenticatedImageView(
-                            url: serverEnv?.resolveMediaURL(posterPath),
-                            apiClient: store.apiClient,
-                            contentMode: .fit
+                        AuthenticatedWebView(
+                            url: serverEnv.apiURL(path: "/remote/avatar", queryItems: query),
+                            bearerToken: bearerToken,
+                            serverOrigin: serverEnv.baseURL,
+                            avatar: avatar
                         )
-                        .frame(maxHeight: 240)
+                        .frame(height: 240)
                         if let action = avatar.action, !action.isEmpty {
                             Text("Action: \(action)")
                                 .font(.caption.monospaced())
