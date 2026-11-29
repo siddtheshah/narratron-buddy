@@ -27,6 +27,10 @@ from utils.email_service import send_password_reset_email
 
 
 logger = logging.getLogger(__name__)
+_PASSWORD_RESET_MESSAGE = (
+    "If an account matches, a password reset link has been sent. "
+    "Use your username if multiple accounts share your email address."
+)
 
 
 class RegisterRequest(BaseModel):
@@ -110,7 +114,10 @@ def register_user(req: RegisterRequest, response: Response, request: Request) ->
 def login_user(req: LoginRequest, response: Response, request: Request) -> dict[str, JsonValue]:
     user = object_registry.db.authenticate_user(req.username_or_email, req.password)
     if not user:
-        raise HTTPException(status_code=401, detail="Invalid username/email or password.")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username/email or password. Use your username if multiple accounts share your email address.",
+        )
     token = object_registry.db.create_auth_session(user["id"])
     return _auth_session_payload(request, response, user, token)
 
@@ -166,10 +173,7 @@ def forgot_password(req: ForgotPasswordRequest, request: Request) -> dict[str, s
     base_url = _public_base_url()
     token_user = object_registry.db.create_password_reset_token(req.username_or_email)
     if not token_user:
-        return {
-            "status": "ok",
-            "message": "If an account with that email or username exists, a password reset link has been sent."
-        }
+        return {"status": "ok", "message": _PASSWORD_RESET_MESSAGE}
 
     token, user = token_user
     reset_link = f"{base_url}/deploy?reset_token={token}"
@@ -183,10 +187,7 @@ def forgot_password(req: ForgotPasswordRequest, request: Request) -> dict[str, s
             detail="Password reset email could not be sent. Please try again later.",
         )
 
-    return {
-        "status": "ok",
-        "message": "If an account with that email or username exists, a password reset link has been sent.",
-    }
+    return {"status": "ok", "message": _PASSWORD_RESET_MESSAGE}
 
 @app.get("/api/auth/reset-password/validate")
 def validate_reset_token(token: str):

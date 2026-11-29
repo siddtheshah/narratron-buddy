@@ -1,13 +1,14 @@
 """Apply idempotent Narratron PostgreSQL schema migrations to Cloud SQL.
 
-Run this after deploying a release that adds schema to storage/schema/postgres.sql.
-It uses the configured Cloud SQL IAM connection and only executes the additive
-migrations needed by an already-bootstrapped application database. It
-must be run as the owning Cloud SQL role (not the application IAM user).
+Apply this to an already-bootstrapped application database using the configured
+Cloud SQL IAM connection as the owning role.
 """
 
+import argparse
 import sys
 from pathlib import Path
+
+from pg8000.dbapi import Connection
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -48,19 +49,34 @@ MIGRATIONS = (
     )""",
 )
 
+SHARED_EMAIL_MIGRATIONS = (
+    "CREATE INDEX IF NOT EXISTS users_email_lower_idx ON users (LOWER(email))",
+    "DROP INDEX IF EXISTS users_email_lower_unique",
+)
 
-def apply_schema_migrations(connection) -> None:
+
+def apply_schema_migrations(connection: Connection, *, allow_shared_emails: bool = False) -> None:
     cursor = connection.cursor()
     for statement in MIGRATIONS:
         cursor.execute(statement)
+    if allow_shared_emails:
+        for statement in SHARED_EMAIL_MIGRATIONS:
+            cursor.execute(statement)
     connection.commit()
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--allow-shared-emails",
+        action="store_true",
+        help="Enable shared email addresses after every app instance supports them.",
+    )
+    args = parser.parse_args()
     database = CloudPostgresDatabaseManager(pricing_controller=PricingController.from_env())
     connection = database._open_live_connection()
     try:
-        apply_schema_migrations(connection)
+        apply_schema_migrations(connection, allow_shared_emails=args.allow_shared_emails)
         print("Cloud SQL schema migrations applied successfully.")
     finally:
         connection.close()

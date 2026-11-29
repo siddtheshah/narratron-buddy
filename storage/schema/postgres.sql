@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_unique ON users (LOWER(username));
-CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_unique ON users (LOWER(email));
+CREATE INDEX IF NOT EXISTS users_email_lower_idx ON users (LOWER(email));
+DROP INDEX IF EXISTS users_email_lower_unique;
 CREATE TABLE IF NOT EXISTS friendships (
     user_low BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     user_high BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

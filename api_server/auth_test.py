@@ -304,7 +304,10 @@ def test_forgot_password_keeps_unknown_account_response_generic() -> None:
     assert result.status_code == 200
     assert result.json() == {
         "status": "ok",
-        "message": "If an account with that email or username exists, a password reset link has been sent.",
+        "message": (
+            "If an account matches, a password reset link has been sent. "
+            "Use your username if multiple accounts share your email address."
+        ),
     }
     send_email.assert_not_called()
 

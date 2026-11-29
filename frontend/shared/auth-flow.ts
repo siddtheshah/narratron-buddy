@@ -178,7 +178,8 @@ export function ensureAuthModalDOM(): void {
         </div>
         <div class="modal-form-group">
           <label for="regEmail">Email</label>
-          <input type="email" id="regEmail" class="modal-input" placeholder="you@example.com">
+          <input type="email" id="regEmail" class="modal-input" placeholder="you@example.com" aria-describedby="regEmailHint">
+          <p id="regEmailHint" class="modal-field-hint">You can reuse an email address with a different username.</p>
         </div>
         <div class="modal-form-group" style="margin-bottom: 1.5rem;">
           <label for="regPassword">Password</label>
@@ -198,7 +199,7 @@ export function ensureAuthModalDOM(): void {
       <div id="formForgotPassword" style="display: none;">
         <h3 style="font-size: 1.2rem; font-weight: 600; margin-bottom: 0.5rem; color: #ffffff;">Reset Your Password</h3>
         <p style="color: var(--text-muted, #94a3b8); font-size: 0.88rem; margin-bottom: 1.25rem; line-height: 1.4;">
-          Enter your email address or username and we'll send you a password reset link.
+          Enter your username or email address to receive a password reset link. Use your username if multiple accounts share your email address.
         </p>
         <div class="modal-form-group" style="margin-bottom: 1.25rem;">
           <label for="forgotUserEmail">Username or Email</label>

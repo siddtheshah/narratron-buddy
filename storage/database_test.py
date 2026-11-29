@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 from testing.base import BaseTestCase
 from pricing.pricing_controller import PricingController
+from scripts.migrate_cloud_sql_schema import apply_schema_migrations
 from storage.database import (
     CloudPostgresDatabaseManager,
     LocalDatabaseManager,
@@ -314,6 +315,39 @@ class TestDatabaseManagerConnectionAndMigration(BaseTestCase):
         self.addCleanup(reopened.close)
         self.assertIsNotNone(reopened.authenticate_user("persistent-user", "password"))
 
+    def test_existing_database_removes_unique_email_index_on_open(self) -> None:
+        first_user = self.db.register_user("legacy-user", "shared@example.test", "password")
+        with self.db._get_connection() as connection:
+            cursor = connection.cursor()
+            cursor.execute("DROP INDEX users_email_lower_idx")
+            cursor.execute("CREATE UNIQUE INDEX users_email_lower_unique ON users (LOWER(email))")
+        self.db.close()
+
+        second_user = self.db.register_user("new-user", "SHARED@example.test", "password")
+
+        self.assertNotEqual(first_user["id"], second_user["id"])
+        self.assertEqual(self.db.authenticate_user("legacy-user", "password")["id"], first_user["id"])
+
+    def test_cloud_migration_enables_shared_emails_only_when_requested(self) -> None:
+        self.db.register_user("legacy-user", "shared@example.test", "password")
+        with self.db._get_connection() as connection:
+            cursor = connection.cursor()
+            cursor.execute("DROP INDEX users_email_lower_idx")
+            cursor.execute("CREATE UNIQUE INDEX users_email_lower_unique ON users (LOWER(email))")
+            apply_schema_migrations(connection)
+
+        with self.assertRaisesRegex(ValueError, "Email already registered"):
+            self.db.register_user("new-user", "shared@example.test", "password")
+
+        with self.db._get_connection() as connection:
+            apply_schema_migrations(connection, allow_shared_emails=True)
+            apply_schema_migrations(connection, allow_shared_emails=True)
+
+        self.assertEqual(
+            self.db.register_user("new-user", "shared@example.test", "password")["email"],
+            "shared@example.test",
+        )
+
     def test_localtest_user_setup(self):
         user = self.db.authenticate_user("localtest", "narratron")
         self.assertIsNotNone(user)
@@ -397,18 +431,32 @@ class TestUserManagementAndAuth(BaseTestCase):
         user_max = self.db.register_user("u" * 50, "max@test.com", "p" * 128)
         self.assertEqual(user_max["username"], "u" * 50)
 
-    def test_register_user_duplicate_username_and_email(self):
+    def test_register_user_requires_distinct_usernames_but_allows_shared_email(self) -> None:
         self.db.register_user("user_one", "user1@test.com", "Pass12345")
 
-        # Duplicate username
-        with self.assertRaises(ValueError) as ctx:
-            self.db.register_user("user_one", "different@test.com", "Pass12345")
-        self.assertIn("username already exists", str(ctx.exception).lower())
+        with self.assertRaisesRegex(ValueError, "Username already exists"):
+            self.db.register_user("USER_ONE", "different@test.com", "Pass12345")
 
-        # Duplicate email (case-insensitive)
-        with self.assertRaises(ValueError) as ctx:
-            self.db.register_user("user_two", "USER1@TEST.COM", "Pass12345")
-        self.assertIn("email already registered", str(ctx.exception).lower())
+        second_user = self.db.register_user("user_two", "USER1@TEST.COM", "Pass12345")
+        self.assertEqual(second_user["email"], "user1@test.com")
+
+    def test_shared_email_sign_in_requires_username(self) -> None:
+        first = self.db.register_user("FirstUser", "shared@test.com", "SamePassword")
+        second = self.db.register_user("SecondUser", "shared@test.com", "SamePassword")
+
+        self.assertIsNone(self.db.authenticate_user("SHARED@test.com", "SamePassword"))
+        self.assertEqual(self.db.authenticate_user("firstuser", "SamePassword")["id"], first["id"])
+        self.assertEqual(self.db.authenticate_user("seconduser", "SamePassword")["id"], second["id"])
+
+    def test_username_takes_precedence_over_another_accounts_email(self) -> None:
+        self.db.register_user("EmailOwner", "shared@test.com", "EmailPassword")
+        username_owner = self.db.register_user("shared@test.com", "elsewhere@test.com", "UsernamePassword")
+
+        self.assertIsNone(self.db.authenticate_user("SHARED@test.com", "EmailPassword"))
+        self.assertEqual(self.db.authenticate_user("SHARED@test.com", "UsernamePassword")["id"], username_owner["id"])
+        reset = self.db.create_password_reset_token("SHARED@test.com")
+        self.assertIsNotNone(reset)
+        self.assertEqual(reset[1]["id"], username_owner["id"])
 
     def test_authenticate_user_edge_cases(self):
         self.db.register_user("AuthUser", "auth@test.com", "CorrectPassword")
@@ -601,6 +649,19 @@ class TestPasswordResetFlowEdgeCases(BaseTestCase):
     def test_create_password_reset_token_invalid_inputs(self):
         self.assertIsNone(self.db.create_password_reset_token(""))
         self.assertIsNone(self.db.create_password_reset_token("nonexistent@test.com"))
+
+    def test_shared_email_reset_only_changes_the_named_account(self) -> None:
+        second = self.db.register_user("seconduser", "RESET@test.com", "OtherPassword123")
+        self.assertIsNone(self.db.create_password_reset_token("reset@test.com"))
+
+        reset = self.db.create_password_reset_token("SECONDUSER")
+        self.assertIsNotNone(reset)
+        token, account = reset
+        self.assertEqual(account["id"], second["id"])
+        self.assertTrue(self.db.reset_password_with_token(token, "NewPassword123"))
+        self.assertIsNone(self.db.authenticate_user("seconduser", "OtherPassword123"))
+        self.assertEqual(self.db.authenticate_user("seconduser", "NewPassword123")["id"], second["id"])
+        self.assertEqual(self.db.authenticate_user("resetuser", "OldPassword123")["id"], self.user["id"])
 
     def test_validate_password_reset_token_expired(self):
         res = self.db.create_password_reset_token("reset@test.com", minutes_valid=15)

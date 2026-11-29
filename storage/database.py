@@ -26,6 +26,16 @@ MAX_USERNAME_LENGTH: int = 50
 MIN_PASSWORD_LENGTH: int = 6
 MAX_PASSWORD_LENGTH: int = 128
 
+# A username always identifies one account. An email can identify an account
+# only when exactly one user has that email.
+_AUTH_ACCOUNT_ID = """
+    COALESCE(
+        (SELECT id FROM users WHERE LOWER(username) = LOWER(?)),
+        (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(id) END
+         FROM (SELECT id FROM users WHERE LOWER(email) = LOWER(?) LIMIT 2) AS email_matches)
+    )
+"""
+
 
 class DatabaseConnectionTimeout(TimeoutError):
     """Raised when a live database connection is not available in time."""
@@ -573,35 +583,33 @@ class _DatabaseManagerBase:
             cursor = conn.cursor()
             try:
                 cursor.execute(
-                    "INSERT INTO users (username, email, password_hash, salt, created_at, credits, age_attested_at, age_attestation_version) VALUES (?, ?, ?, ?, ?, 0.0, ?, ?) RETURNING id",
+                    "INSERT INTO users (username, email, password_hash, salt, created_at, credits, age_attested_at, age_attestation_version) "
+                    "VALUES (?, ?, ?, ?, ?, 0.0, ?, ?) ON CONFLICT (LOWER(username)) DO NOTHING RETURNING id",
                     (username_clean, email_clean, password_hash, salt, created_at, age_attested_at, age_attestation_version)
                 )
-                user_id = cursor.fetchone()["id"]
-                conn.commit()
-                return {
-                    "id": user_id,
-                    "username": username_clean,
-                    "email": email_clean,
-                    "credits": 0.0,
-                    "total_voice_minutes": 0.0,
-                    "total_live_agent_tool_calls": 0,
-                    "total_images_created": 0,
-                    "total_music_created": 0,
-                    "total_story_plans": 0,
-                    "total_character_voiced_turns": 0,
-                    "total_interactive_canvas_used": 0,
-                    "mic_sensitivity": 0.5,
-                    "created_at": created_at
-                }
-            except Exception as e:
-                err_msg = str(e).lower()
-                if "username" in err_msg and ("unique" in err_msg or "duplicate" in err_msg or "constraint" in err_msg):
-                    raise ValueError("Username already exists.")
-                elif "email" in err_msg and ("unique" in err_msg or "duplicate" in err_msg or "constraint" in err_msg):
-                    raise ValueError("Email already registered.")
-                elif "unique" in err_msg or "duplicate" in err_msg or "constraint" in err_msg:
-                    raise ValueError("Username or email already exists.")
+            except Exception as exc:
+                # Older databases retain the unique email index until migration.
+                if "users_email_lower_unique" in str(exc):
+                    raise ValueError("Email already registered.") from exc
                 raise
+            row = cursor.fetchone()
+            if row is None:
+                raise ValueError("Username already exists.")
+            return {
+                "id": row["id"],
+                "username": username_clean,
+                "email": email_clean,
+                "credits": 0.0,
+                "total_voice_minutes": 0.0,
+                "total_live_agent_tool_calls": 0,
+                "total_images_created": 0,
+                "total_music_created": 0,
+                "total_story_plans": 0,
+                "total_character_voiced_turns": 0,
+                "total_interactive_canvas_used": 0,
+                "mic_sensitivity": 0.5,
+                "created_at": created_at,
+            }
 
     def authenticate_user(self, username_or_email: str, password: str) -> Optional[Dict]:
         """Authenticate user credentials."""
@@ -612,7 +620,10 @@ class _DatabaseManagerBase:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, email, password_hash, salt, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, mic_sensitivity, created_at FROM users WHERE banned_at IS NULL AND (LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?))",
+                "SELECT id, username, email, password_hash, salt, credits, total_voice_minutes, "
+                "total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, "
+                "total_character_voiced_turns, total_interactive_canvas_used, mic_sensitivity, created_at "
+                f"FROM users WHERE banned_at IS NULL AND id = {_AUTH_ACCOUNT_ID}",
                 (query_val, query_val)
             )
             row = cursor.fetchone()
@@ -1187,7 +1198,7 @@ class _DatabaseManagerBase:
             return cursor.rowcount > 0
 
     def create_password_reset_token(self, email_or_username: str, minutes_valid: int = 30) -> Optional[tuple[str, Dict]]:
-        """Create a single-use password reset token for a user identified by email or username."""
+        """Create a single-use reset token for a username or an unambiguous email."""
         query_val = email_or_username.strip()
         if not query_val:
             return None
@@ -1195,7 +1206,7 @@ class _DatabaseManagerBase:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, email FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)",
+                f"SELECT id, username, email FROM users WHERE id = {_AUTH_ACCOUNT_ID}",
                 (query_val, query_val)
             )
             row = cursor.fetchone()

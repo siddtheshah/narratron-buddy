@@ -51,3 +51,19 @@ The next quota check measures that theater. Repeating the statement without the
 WHERE clause rebuilds all totals lazily. This index does not introduce atomic
 quota reservations: simultaneous uploads can still independently pass a quota
 check, as before.
+
+## Shared email addresses
+
+Usernames are unique regardless of case. Sign-in and password recovery accept
+an email address when it belongs to one account. If several accounts share an
+address, each account uses its own username.
+
+For a Cloud SQL rollout, deploy the shared-email-aware application to every
+instance. Point `CLOUD_SQL_CONNECTION_NAME` and `CLOUD_SQL_DATABASE` at the
+target database, then run this as the database owner:
+
+```powershell
+uv run python scripts/migrate_cloud_sql_schema.py --allow-shared-emails
+```
+
+Local databases replace the index automatically when opened.
