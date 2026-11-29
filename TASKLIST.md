@@ -45,9 +45,8 @@ server. Live asset generation and server-rendered video are later options.
   - Stage world/entity changes with game state, roll back rejected actions, and restore the world instance, accepted player pose, entity states, and consumed event identities on save/load and reconnect.
   - Define pose checkpoint frequency separately from per-frame rendering and game commits; preserve atomicity for important game changes.
   - Maintain Python/Go CEL evaluation parity, capability checks, and observation/effect resource bounds.
-- [ ] Update the game-to-canvas design document to distinguish implemented behavior from planned behavior.
-  - The live host already supports still-image observations and atomic game/stamp changes; it currently applies only `put_stamp` and `remove_stamp` output commands.
-  - The live observation adapter currently returns `event: null`; event schemas and evaluator support alone do not provide an input pipeline. Keyboard shortcuts also need live host/frontend wiring.
+- [x] Update the game-to-canvas design document to distinguish implemented behavior from planned behavior.
+  - Updated `site_docs/game_canvas_interface.md` with an implementation status table and section callouts separating live-host behavior (still-image and game-page observations, atomic `show_scene`/`put_stamp`/`remove_stamp` commits, and live `key_pressed` keyboard shortcut wiring) from planned/contract-only pointer and canvas-edit events (`event: null`), unimplemented output commands (`show_animation`, `set_stamp_tray`, `set_overlay`), animation catalog adapter, and receipt/replay recovery.
 - [ ] Validate the complete prototype flow: walk into a trigger area, discover the key, collect it, spawn or reveal another object, unlock and animate the door, and enter the second room.
   - Verify proximity/permission checks, blocked movement, duplicate and stale inputs, region crossings, persistence failure rollback, save/load, reconnects, and private spectator cameras.
   - Measure initial load, asset bytes, memory use, and frame rate on a representative laptop and phone with dynamic objects present; use these results to evaluate future streaming or server rendering.
@@ -99,7 +98,9 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
   - Capture final-build screenshots for a large iPhone and a 13-inch iPad. Finalize the listing copy, copyright, content rights, age rating, export compliance, availability, pricing, and release settings. Complete the Digital Goods and Services questionnaire and DSA trader status when applicable.
 - [ ] Publish a final privacy policy and a support page with a monitored contact.
   - Verify how Narratron and its providers collect, share, and retain account data, payments, diagnostics, live voice, and user content. Use those findings to complete App Privacy and update the public policy.
+  - Completed in docs: finalized `site_docs/privacy_policy.md`, `site_docs/terms_of_service.md`, and `frontend/templates/policy.html` for Narratron LLC (`narratron.app@gmail.com`, New Jersey governing law, third-party AI/service provider policy links, draft badge removed). Pending for the code round: dedicated `/support` page, production deploy, and App Privacy questionnaire.
 - [ ] Disclose third-party AI sharing and obtain explicit permission before sending personal data. Verify the consent flow for live voice and text inputs.
+  - Third-party AI provider disclosures and policy links are finalized in `site_docs/privacy_policy.md` and `site_docs/terms_of_service.md`; in-app explicit consent flow for live voice and text inputs remains pending for the code round.
 - [ ] Verify that account deletion cleans up or quarantines the user's data per the policy.
   - Use a disposable account to test the native flow. Resolve the live session, theater file, and draft cleanup gaps in [audit item S16](AUDIT.md#s16--p2-account-deletion-and-theater-redeployment-have-remaining-lifecycle-and-ownership-gaps).
 - [ ] Verify filtering, reporting, and blocking for shared and AI-generated content. Provide a reviewer-accessible path to those controls. If **Watch → Game** ships, address the hosted-game index, universal links, and age restrictions under App Review Guideline 4.7.
