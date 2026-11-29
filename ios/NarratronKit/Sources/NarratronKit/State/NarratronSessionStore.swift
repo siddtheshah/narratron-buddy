@@ -155,6 +155,27 @@ public final class NarratronSessionStore {
         friendTheaters = []
     }
 
+    public func startCreditCheckout(
+        packageID: String,
+        storefrontProvider: any StorefrontCountryCodeProviding,
+        canMakePayments: Bool,
+        allowSimulatedLocalCheckout: Bool = false
+    ) async throws -> URL? {
+        let availability = await StorefrontCreditPolicy.resolveAvailability(
+            using: storefrontProvider,
+            environment: environment,
+            canMakePayments: canMakePayments,
+            allowSimulatedLocalCheckout: allowSimulatedLocalCheckout
+        )
+        guard availability.allowsPurchaseUI else {
+            throw NarratronAPIError.httpError(
+                statusCode: 403,
+                message: "Purchases aren’t available on this device."
+            )
+        }
+        return try await startCreditCheckout(packageID: packageID)
+    }
+
     public func startCreditCheckout(packageID: String) async throws -> URL? {
         guard let userID = currentUser?.id else {
             throw NarratronAPIError.unauthorized("Sign in to buy credits.")

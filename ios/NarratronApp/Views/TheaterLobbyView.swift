@@ -13,7 +13,6 @@ struct TheaterLobbyView: View {
         case adventure(String)
     }
 
-    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var sessionStore: NarratronSessionStore
     @Binding var pendingTheaterRoute: TheaterRoute?
@@ -25,7 +24,7 @@ struct TheaterLobbyView: View {
     @State private var deploymentError = ""
     @State private var showDeploymentError = false
     @State private var showCustomTheaterInfo = false
-    @State private var isUSStorefront = false
+    @State private var storefrontCountryCode: String?
     @State private var showCreditPackages = false
     @State private var showDeleteAccountConfirmation = false
     @State private var isDeletingAccount = false
@@ -85,11 +84,14 @@ struct TheaterLobbyView: View {
                         Button("Refresh", systemImage: "arrow.clockwise") {
                             Task { await refreshLobby() }
                         }
-                        Link(destination: ServerEnvironment.production.apiURL(path: "/privacy")) {
+                        Link(destination: ServerEnvironment.production.privacyPolicyURL) {
                             Label("Privacy Policy", systemImage: "hand.raised")
                         }
-                        Link(destination: ServerEnvironment.production.apiURL(path: "/terms")) {
+                        Link(destination: ServerEnvironment.production.termsOfUseURL) {
                             Label("Terms of Use", systemImage: "doc.text")
+                        }
+                        Link(destination: ServerEnvironment.production.supportURL) {
+                            Label("Support", systemImage: "questionmark.circle")
                         }
                         Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                             Task { await sessionStore.logout() }
@@ -138,15 +140,16 @@ struct TheaterLobbyView: View {
             Text(deploymentError)
         }
         .task {
-            isUSStorefront = await Storefront.current?.countryCode == "USA"
+            let provider = StoreKitStorefrontProvider()
+            storefrontCountryCode = await provider.currentCountryCode()
             for await storefront in Storefront.updates {
-                isUSStorefront = storefront.countryCode == "USA"
+                storefrontCountryCode = storefront.countryCode
             }
         }
     }
 
     private var creditsSection: some View {
-        Section("Credits") {
+        Section {
             HStack(spacing: 4) {
                 LabeledContent("Balance", value: sessionStore.creditBalanceText)
                 if canBuyCredits {
@@ -162,12 +165,27 @@ struct TheaterLobbyView: View {
                     .buttonStyle(.borderless)
                 }
             }
+        } header: {
+            Text("Credits")
+        } footer: {
+            if let statusMessage = creditCheckoutAvailability.nonPurchaseStatusMessage {
+                Text(statusMessage)
+            }
         }
         .listRowBackground(NarratronTheme.surface.opacity(0.9))
     }
 
+    private var creditCheckoutAvailability: StorefrontCreditPolicy.Availability {
+        StorefrontCreditPolicy.availability(
+            storefrontCountryCode: storefrontCountryCode,
+            environment: sessionStore.environment,
+            canMakePayments: AppStore.canMakePayments,
+            allowSimulatedLocalCheckout: sessionStore.useSimulatedCreditCheckout
+        )
+    }
+
     private var canBuyCredits: Bool {
-        sessionStore.useSimulatedCreditCheckout || sessionStore.canOpenCreditCheckout(isUSStorefront: isUSStorefront)
+        creditCheckoutAvailability.allowsPurchaseUI
     }
 
     private func refreshLobby() async {
@@ -215,15 +233,9 @@ struct TheaterLobbyView: View {
                         .contentShape(Rectangle())
                 }
                 .alert("Build a Custom Theater", isPresented: $showCustomTheaterInfo) {
-                    Button("Open Website") {
-                        openURL(ServerEnvironment.production.apiURL(
-                            path: "/deploy",
-                            queryItems: [URLQueryItem(name: "creation_path", value: "adventure")]
-                        ))
-                    }
                     Button("Done", role: .cancel) {}
                 } message: {
-                    Text("Visit narratron.app in a desktop browser to build a theater with your own images, music, and lore.")
+                    Text("Custom theaters with your own images, music, and lore can be built using a desktop browser.")
                 }
             }
             .buttonStyle(.borderless)
@@ -344,7 +356,7 @@ struct TheaterLobbyView: View {
 
     private var accountAndLegalSection: some View {
         Section("Legal & Account") {
-            Link(destination: ServerEnvironment.production.apiURL(path: "/privacy")) {
+            Link(destination: ServerEnvironment.production.privacyPolicyURL) {
                 HStack {
                     Label("Privacy Policy", systemImage: "hand.raised")
                         .foregroundStyle(NarratronTheme.textPrimary)
@@ -354,9 +366,19 @@ struct TheaterLobbyView: View {
                         .foregroundStyle(NarratronTheme.textMuted)
                 }
             }
-            Link(destination: ServerEnvironment.production.apiURL(path: "/terms")) {
+            Link(destination: ServerEnvironment.production.termsOfUseURL) {
                 HStack {
                     Label("Terms of Use", systemImage: "doc.text")
+                        .foregroundStyle(NarratronTheme.textPrimary)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption)
+                        .foregroundStyle(NarratronTheme.textMuted)
+                }
+            }
+            Link(destination: ServerEnvironment.production.supportURL) {
+                HStack {
+                    Label("Support", systemImage: "questionmark.circle")
                         .foregroundStyle(NarratronTheme.textPrimary)
                     Spacer()
                     Image(systemName: "arrow.up.right")
@@ -625,15 +647,14 @@ private struct CreditPackagesSheet: View {
         buyingPackageID = package.id
         errorMessage = nil
         defer { buyingPackageID = nil }
-        if !sessionStore.useSimulatedCreditCheckout {
-            let isUSStorefront = await Storefront.current?.countryCode == "USA"
-            guard sessionStore.canOpenCreditCheckout(isUSStorefront: isUSStorefront) else {
-                errorMessage = "Purchases aren’t available on this device."
-                return
-            }
-        }
         do {
-            if let url = try await sessionStore.startCreditCheckout(packageID: package.id) {
+            let url = try await sessionStore.startCreditCheckout(
+                packageID: package.id,
+                storefrontProvider: StoreKitStorefrontProvider(),
+                canMakePayments: AppStore.canMakePayments,
+                allowSimulatedLocalCheckout: sessionStore.useSimulatedCreditCheckout
+            )
+            if let url {
                 openURL(url) { accepted in
                     if !accepted { errorMessage = "Couldn’t open checkout. Please try again." }
                 }
@@ -646,11 +667,13 @@ private struct CreditPackagesSheet: View {
     }
 }
 
-private extension NarratronSessionStore {
-    func canOpenCreditCheckout(isUSStorefront: Bool) -> Bool {
-        isUSStorefront && environment.baseURL.scheme == "https" && AppStore.canMakePayments
+private struct StoreKitStorefrontProvider: StorefrontCountryCodeProviding {
+    func currentCountryCode() async -> String? {
+        await Storefront.current?.countryCode
     }
+}
 
+private extension NarratronSessionStore {
     var useSimulatedCreditCheckout: Bool {
         #if DEBUG
         testingUseLocal

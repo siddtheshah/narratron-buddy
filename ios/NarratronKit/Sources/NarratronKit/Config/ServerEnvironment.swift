@@ -69,6 +69,18 @@ public struct ServerEnvironment: Equatable, Hashable, Codable, Sendable {
         return components.url!
     }
 
+    public var privacyPolicyURL: URL {
+        apiURL(path: "/privacy")
+    }
+
+    public var termsOfUseURL: URL {
+        apiURL(path: "/terms")
+    }
+
+    public var supportURL: URL {
+        apiURL(path: "/support")
+    }
+
     public func webSocketURL(path: String, queryItems: [URLQueryItem] = []) -> URL {
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         components.scheme = (baseURL.scheme?.lowercased() == "https") ? "wss" : "ws"
