@@ -227,14 +227,25 @@ public actor NarratronAPIClient {
         try await send(method: "GET", path: "/api/adventures")
     }
 
-    public func createAndDeployAdventure(adventureID: String, name: String) async throws -> DeployAdventureResponse {
-        var form = URLComponents()
-        form.queryItems = [
+    public func createAndDeployAdventure(adventureID: String, name: String) async throws -> DeployTheaterResponse {
+        try await createAndDeployTheater(formItems: [
             URLQueryItem(name: "name", value: name),
             URLQueryItem(name: "creation_mode", value: "adventure"),
             URLQueryItem(name: "preset_adventure_id", value: adventureID),
             URLQueryItem(name: "enable_adventure_mode", value: "true"),
-        ]
+        ])
+    }
+
+    public func createAndDeployBlankTheater(name: String) async throws -> DeployTheaterResponse {
+        try await createAndDeployTheater(formItems: [
+            URLQueryItem(name: "name", value: name),
+            URLQueryItem(name: "creation_mode", value: "blank"),
+        ])
+    }
+
+    private func createAndDeployTheater(formItems: [URLQueryItem]) async throws -> DeployTheaterResponse {
+        var form = URLComponents()
+        form.queryItems = formItems
         let body = (form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
         let data = try await sendRaw(
             method: "POST",
@@ -242,7 +253,7 @@ public actor NarratronAPIClient {
             bodyData: Data(body.utf8),
             contentType: "application/x-www-form-urlencoded"
         )
-        return try decode(DeployAdventureResponse.self, from: data)
+        return try decode(DeployTheaterResponse.self, from: data)
     }
 
     // MARK: - Remote Status & Controls

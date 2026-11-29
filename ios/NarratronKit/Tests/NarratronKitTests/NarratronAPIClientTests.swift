@@ -216,6 +216,28 @@ struct NarratronAPIClientTests {
         #expect(deployment.theater?.joinKey == "KEY-123456")
     }
 
+    @Test("Blank deployment sends only the name and blank mode, and returns the join key")
+    func deploysBlankTheaterWithServerDefaults() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        await client.setToken("tok_blank")
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(request.httpMethod == "POST")
+            #expect(url.path == "/api/theaters/create-and-deploy")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok_blank")
+            #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded")
+            let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+            #expect(body == "name=Blank%20Theater&creation_mode=blank")
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"theater_id":"blank-stage","theater":{"theater_id":"blank-stage","name":"Blank Theater","join_key":"BLANK-123"}}"#.utf8), response)
+        }
+
+        let deployment = try await client.createAndDeployBlankTheater(name: "Blank Theater")
+        #expect(deployment.theaterID == "blank-stage")
+        #expect(deployment.theater?.joinKey == "BLANK-123")
+    }
+
     @Test("Suggestion votes include the target author and theater access key")
     func upvoteSendsTargetAuthor() async throws {
         let transport = StubHTTPTransport()

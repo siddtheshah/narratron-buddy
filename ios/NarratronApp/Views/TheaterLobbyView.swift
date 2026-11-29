@@ -3,30 +3,43 @@ import StoreKit
 import SwiftUI
 
 struct TheaterLobbyView: View {
+    private enum Destination: Hashable {
+        case adventures
+        case theater(TheaterRoute)
+    }
+
+    private enum Deployment: Equatable {
+        case blank
+        case adventure(String)
+    }
+
+    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var sessionStore: NarratronSessionStore
     @Binding var pendingTheaterRoute: TheaterRoute?
 
-    @State private var navigationPath: [TheaterRoute] = []
+    @State private var navigationPath: [Destination] = []
     @State private var joinKeyInput = ""
     @State private var isJoining = false
-    @State private var deployingAdventureID: String?
+    @State private var deployment: Deployment?
+    @State private var deploymentError = ""
+    @State private var showDeploymentError = false
+    @State private var showCustomTheaterInfo = false
     @State private var isUSStorefront = false
     @State private var showCreditPackages = false
 
     var body: some View {
+        let isLobbyActive = scenePhase == .active && navigationPath.isEmpty
         NavigationStack(path: $navigationPath) {
             ZStack {
                 NarratronTheme.backgroundGradient
                 List {
                     creditsSection
+                    deployTheaterSection
                     joinByKeySection
                     myTheatersSection
                     if !sessionStore.friendTheaters.isEmpty {
                         friendTheatersSection
-                    }
-                    if !sessionStore.adventures.isEmpty {
-                        adventuresSection
                     }
                 }
                 .scrollContentBackground(.hidden)
@@ -34,9 +47,10 @@ struct TheaterLobbyView: View {
                     await refreshLobby()
                 }
             }
-            .navigationTitle("Narratron")
-            .task(id: scenePhase) {
-                if scenePhase == .active { await sessionStore.refreshCreditBalance() }
+            .navigationTitle(sessionStore.currentUser?.username ?? "")
+            .navigationBarTitleDisplayMode(.large)
+            .task(id: isLobbyActive) {
+                if isLobbyActive { await sessionStore.refreshCreditBalance() }
             }
             .sheet(isPresented: $showCreditPackages) {
                 CreditPackagesSheet(sessionStore: sessionStore)
@@ -45,13 +59,6 @@ struct TheaterLobbyView: View {
                 if !allowed { showCreditPackages = false }
             }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if let user = sessionStore.currentUser {
-                        Text("@\(user.username)")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(NarratronTheme.goldAccent)
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Text(sessionStore.environment.baseURL.absoluteString)
@@ -62,28 +69,43 @@ struct TheaterLobbyView: View {
                             Task { await sessionStore.logout() }
                         }
                     } label: {
-                        Image(systemName: "person.circle")
+                        Label("Account Options", systemImage: "ellipsis")
+                            .labelStyle(.iconOnly)
                     }
                 }
             }
-            .navigationDestination(for: TheaterRoute.self) { route in
-                TheaterWorkspaceView(
-                    route: route,
-                    sessionStore: sessionStore
-                )
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .adventures:
+                    AdventureCatalogView(
+                        sessionStore: sessionStore,
+                        deployingAdventureID: deployingAdventureID,
+                        isDeploying: deployment != nil,
+                        onDeploy: { adventure in
+                            Task { await deployTheater(adventure: adventure) }
+                        }
+                    )
+                case .theater(let route):
+                    TheaterWorkspaceView(route: route, sessionStore: sessionStore)
+                }
             }
             .onChange(of: pendingTheaterRoute) { _, route in
                 if let route {
-                    navigationPath = [route]
+                    navigationPath = [.theater(route)]
                     pendingTheaterRoute = nil
                 }
             }
             .onAppear {
                 if let route = pendingTheaterRoute {
-                    navigationPath = [route]
+                    navigationPath = [.theater(route)]
                     pendingTheaterRoute = nil
                 }
             }
+        }
+        .alert("Couldn’t Deploy Theater", isPresented: $showDeploymentError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(deploymentError)
         }
         .task {
             isUSStorefront = await Storefront.current?.countryCode == "USA"
@@ -95,10 +117,19 @@ struct TheaterLobbyView: View {
 
     private var creditsSection: some View {
         Section("Credits") {
-            LabeledContent("Balance", value: sessionStore.creditBalanceText)
-            if canBuyCredits {
-                Button("Buy Credits", systemImage: "plus.circle") {
-                    showCreditPackages = true
+            HStack(spacing: 4) {
+                LabeledContent("Balance", value: sessionStore.creditBalanceText)
+                if canBuyCredits {
+                    Button {
+                        showCreditPackages = true
+                    } label: {
+                        Label("Buy Credits", systemImage: "plus")
+                            .labelStyle(.iconOnly)
+                            .fontWeight(.semibold)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
                 }
             }
         }
@@ -113,6 +144,51 @@ struct TheaterLobbyView: View {
         async let balance: Void = sessionStore.refreshCreditBalance()
         await sessionStore.loadLobby()
         await balance
+    }
+
+    private var deployTheaterSection: some View {
+        Section("Deploy a Theater") {
+            NavigationLink(value: Destination.adventures) {
+                Label("Browse Adventures", systemImage: "book.closed")
+            }
+            HStack(spacing: 12) {
+                Button {
+                    Task { await deployTheater() }
+                } label: {
+                    HStack {
+                        Label("Deploy Blank Theater", systemImage: "plus.rectangle")
+                        Spacer()
+                        if deployment == .blank {
+                            ProgressView()
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .disabled(deployment != nil)
+
+                Button {
+                    showCustomTheaterInfo = true
+                } label: {
+                    Label("Build a Custom Theater", systemImage: "info.circle")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .alert("Build a Custom Theater", isPresented: $showCustomTheaterInfo) {
+                    Button("Open Website") {
+                        openURL(ServerEnvironment.production.apiURL(
+                            path: "/deploy",
+                            queryItems: [URLQueryItem(name: "creation_path", value: "adventure")]
+                        ))
+                    }
+                    Button("Done", role: .cancel) {}
+                } message: {
+                    Text("Visit narratron.app in a desktop browser to build a theater with your own images, music, and lore.")
+                }
+            }
+            .buttonStyle(.borderless)
+        }
+        .listRowBackground(NarratronTheme.surface.opacity(0.9))
     }
 
     private var joinByKeySection: some View {
@@ -150,19 +226,13 @@ struct TheaterLobbyView: View {
             if sessionStore.isLoadingLobby && sessionStore.myTheaters.isEmpty {
                 ProgressView("Loading theaters…")
             } else if sessionStore.myTheaters.isEmpty {
-                Text("No theaters deployed yet. Quick-deploy an adventure below or create one on the web.")
+                Text("No theaters deployed yet.")
                     .font(.footnote)
                     .foregroundStyle(NarratronTheme.textMuted)
             } else {
                 ForEach(sessionStore.myTheaters) { theater in
                     Button {
-                        navigationPath.append(
-                            TheaterRoute(
-                                theaterID: theater.theaterID,
-                                theaterName: theater.name,
-                                joinKey: theater.joinKey
-                            )
-                        )
+                        openTheater(theater)
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
@@ -199,11 +269,11 @@ struct TheaterLobbyView: View {
                     Task {
                         if let resolved = await sessionStore.joinFriendTheater(theater) {
                             navigationPath.append(
-                                TheaterRoute(
+                                .theater(TheaterRoute(
                                     theaterID: resolved.theaterID,
                                     theaterName: theater.name,
                                     joinKey: resolved.joinKey ?? ""
-                                )
+                                ))
                             )
                         }
                     }
@@ -232,51 +302,34 @@ struct TheaterLobbyView: View {
         .listRowBackground(NarratronTheme.surface.opacity(0.9))
     }
 
-    private var adventuresSection: some View {
-        Section("Quick Deploy Adventure") {
-            ForEach(sessionStore.adventures.prefix(10)) { adventure in
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(adventure.name)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(NarratronTheme.textPrimary)
-                        if let desc = adventure.description, !desc.isEmpty {
-                            Text(desc)
-                                .font(.caption)
-                                .foregroundStyle(NarratronTheme.textMuted)
-                                .lineLimit(2)
-                        }
-                    }
-                    Spacer()
-                    Button {
-                        Task {
-                            deployingAdventureID = adventure.id
-                            if let deployed = await sessionStore.quickDeploy(adventure: adventure) {
-                                navigationPath.append(
-                                    TheaterRoute(
-                                        theaterID: deployed.theaterID,
-                                        theaterName: deployed.name,
-                                        joinKey: deployed.joinKey
-                                    )
-                                )
-                            }
-                            deployingAdventureID = nil
-                        }
-                    } label: {
-                        if deployingAdventureID == adventure.id {
-                            ProgressView()
-                        } else {
-                            Text("Deploy")
-                                .font(.caption.bold())
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(NarratronTheme.sceneAccent)
-                    .disabled(deployingAdventureID != nil)
-                }
-            }
+    private var deployingAdventureID: String? {
+        guard case .adventure(let id) = deployment else { return nil }
+        return id
+    }
+
+    private func deployTheater(adventure: AdventureSummary? = nil) async {
+        guard deployment == nil else { return }
+        let origin = navigationPath
+        deployment = adventure.map { .adventure($0.id) } ?? .blank
+        defer { deployment = nil }
+        do {
+            let theater = try await sessionStore.deployTheater(adventure: adventure)
+            if navigationPath == origin { openTheater(theater) }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard navigationPath == origin else { return }
+            deploymentError = error.localizedDescription
+            showDeploymentError = true
         }
-        .listRowBackground(NarratronTheme.surface.opacity(0.9))
+    }
+
+    private func openTheater(_ theater: TheaterSummary) {
+        navigationPath.append(.theater(TheaterRoute(
+            theaterID: theater.theaterID,
+            theaterName: theater.name,
+            joinKey: theater.joinKey
+        )))
     }
 
     private func joinByKey() async {
@@ -285,12 +338,113 @@ struct TheaterLobbyView: View {
         if let resolved = await sessionStore.resolveJoinKey(joinKeyInput) {
             joinKeyInput = ""
             navigationPath.append(
-                TheaterRoute(
+                .theater(TheaterRoute(
                     theaterID: resolved.theaterID,
                     theaterName: resolved.theaterID,
                     joinKey: resolved.joinKey
-                )
+                ))
             )
+        }
+    }
+}
+
+private struct AdventureCatalogView: View {
+    let sessionStore: NarratronSessionStore
+    let deployingAdventureID: String?
+    let isDeploying: Bool
+    let onDeploy: (AdventureSummary) -> Void
+
+    @State private var adventures: [AdventureSummary] = []
+    @State private var isLoading = true
+    @State private var loadError: String?
+
+    var body: some View {
+        ZStack {
+            NarratronTheme.backgroundGradient
+            ScrollView {
+                LazyVStack(spacing: 16) {
+                    if let loadError {
+                        ContentUnavailableView {
+                            Label("Couldn’t Load Adventures", systemImage: "book.closed")
+                        } description: {
+                            Text(loadError)
+                        } actions: {
+                            Button("Try Again") { Task { await loadAdventures() } }
+                        }
+                    } else if adventures.isEmpty {
+                        if isLoading {
+                            ProgressView("Loading adventures…")
+                                .padding(.top, 24)
+                        } else {
+                            ContentUnavailableView("No Adventures Available", systemImage: "book.closed")
+                        }
+                    }
+                    ForEach(adventures) { adventure in
+                        adventureCard(adventure)
+                    }
+                }
+                .frame(maxWidth: 640)
+                .padding(16)
+                .frame(maxWidth: .infinity)
+            }
+            .refreshable { await loadAdventures() }
+        }
+        .navigationTitle("Adventures")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await loadAdventures() }
+    }
+
+    private func adventureCard(_ adventure: AdventureSummary) -> some View {
+        let coverURL = sessionStore.environment.baseURL
+            .appending(path: "api/adventures")
+            .appending(component: adventure.id)
+            .appending(path: "cover")
+        return VStack(alignment: .leading, spacing: 10) {
+            NarratronTheme.background
+                .frame(height: 180)
+                .overlay {
+                    AuthenticatedImageView(url: coverURL, apiClient: sessionStore.apiClient, contentMode: .fill)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+
+            Text(adventure.name)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(NarratronTheme.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            if let description = adventure.description, !description.isEmpty {
+                Text(description)
+                    .font(.subheadline)
+                    .foregroundStyle(NarratronTheme.textMuted)
+            }
+            Button {
+                onDeploy(adventure)
+            } label: {
+                HStack(spacing: 8) {
+                    if deployingAdventureID == adventure.id {
+                        ProgressView()
+                    }
+                    Text(deployingAdventureID == adventure.id ? "Deploying…" : "Deploy Adventure")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(NarratronTheme.sceneAccent)
+            .foregroundStyle(.black)
+            .disabled(isDeploying)
+            .accessibilityLabel(deployingAdventureID == adventure.id ? "Deploying \(adventure.name)" : "Deploy \(adventure.name)")
+        }
+        .narratronCard()
+    }
+
+    private func loadAdventures() async {
+        isLoading = true
+        loadError = nil
+        defer { isLoading = false }
+        do {
+            adventures = try await sessionStore.apiClient.listAdventures()
+        } catch {
+            if !Task.isCancelled { loadError = error.localizedDescription }
         }
     }
 }

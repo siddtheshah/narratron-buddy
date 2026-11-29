@@ -139,7 +139,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct DeployAdventureResponse: Decodable, Equatable, Sendable {
+public struct DeployTheaterResponse: Decodable, Equatable, Sendable {
     public let theaterID: String
     public let theater: TheaterSummary?
 

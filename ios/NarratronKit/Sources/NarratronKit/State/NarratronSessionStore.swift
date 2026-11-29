@@ -19,7 +19,6 @@ public final class NarratronSessionStore {
 
     public var myTheaters: [TheaterSummary] = []
     public var friendTheaters: [FriendTheater] = []
-    public var adventures: [AdventureSummary] = []
 
     public let apiClient: NarratronAPIClient
     private let userDefaults: UserDefaults
@@ -55,7 +54,6 @@ public final class NarratronSessionStore {
         testingUseLocal = false
         myTheaters = []
         friendTheaters = []
-        adventures = []
         environment = parsed
         userDefaults.set(parsed.baseURL.absoluteString, forKey: Self.serverDefaultsKey)
         await apiClient.updateEnvironment(parsed)
@@ -141,7 +139,6 @@ public final class NarratronSessionStore {
         currentUser = nil
         myTheaters = []
         friendTheaters = []
-        adventures = []
         await apiClient.logout()
     }
 
@@ -227,7 +224,6 @@ public final class NarratronSessionStore {
         errorMessage = nil
         async let theatersTask = apiClient.listTheaters()
         async let friendsTask = apiClient.listFriendTheaters()
-        async let adventuresTask = apiClient.listAdventures()
 
         do {
             let theaters = try await theatersTask
@@ -243,10 +239,8 @@ public final class NarratronSessionStore {
         }
 
         let friends = (try? await friendsTask) ?? []
-        let catalog = (try? await adventuresTask) ?? []
         guard environment == server, currentUser?.id == user.id else { return }
         friendTheaters = friends
-        adventures = catalog
     }
 
     public func resolveJoinKey(_ key: String) async -> (theaterID: String, joinKey: String)? {
@@ -283,23 +277,27 @@ public final class NarratronSessionStore {
         }
     }
 
-    public func quickDeploy(adventure: AdventureSummary) async -> TheaterSummary? {
-        errorMessage = nil
-        do {
-            let deployed = try await apiClient.createAndDeployAdventure(
-                adventureID: adventure.id,
-                name: adventure.name
-            )
-            await loadLobby()
-            return myTheaters.first(where: { $0.theaterID == deployed.theaterID })
-                ?? deployed.theater
-                ?? TheaterSummary(
-                    theaterID: deployed.theaterID,
-                    name: adventure.name
-                )
-        } catch {
-            errorMessage = error.localizedDescription
-            return nil
+    /// Deploys the selected adventure, or uses the server's blank theater defaults.
+    public func deployTheater(adventure: AdventureSummary? = nil) async throws -> TheaterSummary {
+        guard let userID = currentUser?.id else {
+            throw NarratronAPIError.unauthorized("Sign in to deploy a theater.")
         }
+        let server = environment
+        let name = adventure?.name ?? "Blank Theater"
+        let deployed: DeployTheaterResponse
+        if let adventure {
+            deployed = try await apiClient.createAndDeployAdventure(adventureID: adventure.id, name: name)
+        } else {
+            deployed = try await apiClient.createAndDeployBlankTheater(name: name)
+        }
+        guard environment == server, currentUser?.id == userID else { throw CancellationError() }
+        await loadLobby()
+        guard environment == server, currentUser?.id == userID else { throw CancellationError() }
+        if let theater = myTheaters.first(where: { $0.theaterID == deployed.theaterID }) {
+            return theater
+        }
+        let theater = deployed.theater ?? TheaterSummary(theaterID: deployed.theaterID, name: name)
+        myTheaters.insert(theater, at: 0)
+        return theater
     }
 }
