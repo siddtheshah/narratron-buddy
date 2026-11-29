@@ -92,71 +92,62 @@ struct RemoteControlsTabView: View {
     }
 
     private var sceneBar: some View {
-        HStack(spacing: 8) {
-            Text("Scene")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(NarratronTheme.sceneAccent)
-                .frame(width: 72, alignment: .leading)
-
-            actionIconButton(systemImage: "arrow.left", tint: NarratronTheme.sceneAccent, disabled: !store.canUseTheaterControls) {
-                Task { await store.triggerOratorAction(.previousImage) }
-            }
-            actionIconButton(
-                systemImage: store.status?.pinned == true ? "pin.fill" : "pin",
-                tint: NarratronTheme.sceneAccent,
-                active: store.status?.pinned == true,
-                disabled: !store.canUseTheaterControls
-            ) {
-                Task { await store.triggerOratorAction(.toggleCanvasPin) }
-            }
-            actionIconButton(systemImage: "arrow.right", tint: NarratronTheme.sceneAccent, disabled: !store.canUseTheaterControls) {
-                Task { await store.triggerOratorAction(.nextImage) }
-            }
-            actionIconButton(
-                systemImage: "sparkles",
-                label: "New",
-                tint: NarratronTheme.sceneAccent,
-                disabled: !store.canControlLiveAgent
-            ) {
-                Task { await store.triggerOratorAction(.newImage) }
-            }
+        let tint = NarratronTheme.sceneAccent
+        return mediaBar("Scene", tint: tint) {
+            mediaArrow("Previous scene", systemImage: "arrow.left", tint: tint, action: .previousImage)
+            mediaPin("scene", pinned: store.status?.pinned == true, tint: tint, action: .toggleCanvasPin)
+            mediaArrow("Next scene", systemImage: "arrow.right", tint: tint, action: .nextImage)
+            mediaGenerate("New image", tint: tint, action: .newImage)
         }
-        .narratronCard()
     }
 
     private var musicBar: some View {
-        HStack(spacing: 8) {
-            Text("Music")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(NarratronTheme.musicAccent)
-                .frame(width: 72, alignment: .leading)
+        ViewThatFits(in: .horizontal) {
+            musicBar(headingWidth: 76, arrowWidth: 48, spacing: 6)
+            musicBar(headingWidth: 44, arrowWidth: 44, spacing: 4)
+        }
+    }
 
-            actionIconButton(systemImage: "arrow.left", tint: NarratronTheme.musicAccent, disabled: !store.canUseTheaterControls) {
-                Task { await store.triggerOratorAction(.previousMusic) }
-            }
-            actionIconButton(
-                systemImage: store.status?.musicPinned == true ? "pin.fill" : "pin",
-                tint: NarratronTheme.musicAccent,
-                active: store.status?.musicPinned == true,
+    private func musicBar(headingWidth: CGFloat, arrowWidth: CGFloat, spacing: CGFloat) -> some View {
+        let tint = NarratronTheme.musicAccent
+        return mediaBar("Music", tint: tint, headingWidth: headingWidth, spacing: spacing) {
+            mediaArrow("Previous track", systemImage: "arrow.left", tint: tint, width: arrowWidth, action: .previousMusic)
+            mediaPin("music", pinned: store.status?.musicPinned == true, tint: tint, action: .toggleMusicPin)
+            mediaArrow("Next track", systemImage: "arrow.right", tint: tint, width: arrowWidth, action: .nextMusic)
+            mediaButton(
+                "Browse music",
+                systemImage: "music.note.list",
+                font: .system(size: 20),
+                tint: tint,
+                fill: .white.opacity(0.025),
+                border: NarratronTheme.border,
                 disabled: !store.canUseTheaterControls
             ) {
-                Task { await store.triggerOratorAction(.toggleMusicPin) }
-            }
-            actionIconButton(systemImage: "arrow.right", tint: NarratronTheme.musicAccent, disabled: !store.canUseTheaterControls) {
-                Task { await store.triggerOratorAction(.nextMusic) }
-            }
-            actionIconButton(systemImage: "music.note.list", tint: NarratronTheme.musicAccent, disabled: !store.canUseTheaterControls) {
                 onOpenMusic()
             }
-            actionIconButton(
-                systemImage: "sparkles",
-                tint: NarratronTheme.musicAccent,
-                disabled: !store.canControlLiveAgent
-            ) {
-                Task { await store.triggerOratorAction(.newMusic) }
-            }
+            mediaGenerate("New music", tint: tint, action: .newMusic)
         }
-        .narratronCard()
+    }
+
+    private func mediaBar<Controls: View>(
+        _ title: LocalizedStringKey,
+        tint: Color,
+        headingWidth: CGFloat = 76,
+        spacing: CGFloat = 6,
+        @ViewBuilder controls: () -> Controls
+    ) -> some View {
+        HStack(spacing: spacing) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(tint)
+                .padding(.leading, 3)
+                .frame(width: headingWidth, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            controls()
+        }
+        .narratronCard(padding: 6)
     }
 
     private var storyDirectionBar: some View {
@@ -362,32 +353,80 @@ struct RemoteControlsTabView: View {
         .narratronCard()
     }
 
-    private func actionIconButton(
+    private func mediaArrow(
+        _ label: LocalizedStringKey,
         systemImage: String,
-        label: String? = nil,
         tint: Color,
-        active: Bool = false,
+        width: CGFloat = 48,
+        action: OratorActionKind
+    ) -> some View {
+        mediaButton(
+            label,
+            systemImage: systemImage,
+            font: .system(size: 23, weight: .bold),
+            tint: tint,
+            width: width,
+            disabled: !store.canUseTheaterControls
+        ) {
+            Task { await store.triggerOratorAction(action) }
+        }
+    }
+
+    private func mediaPin(_ media: String, pinned: Bool, tint: Color, action: OratorActionKind) -> some View {
+        mediaButton(
+            pinned ? "Unpin \(media)" : "Pin \(media)",
+            systemImage: pinned ? "pin.fill" : "pin",
+            font: .system(size: 18),
+            tint: tint,
+            fill: tint.opacity(pinned ? 0.28 : 0.14),
+            border: tint.opacity(pinned ? 1 : 0.4),
+            rotation: .degrees(pinned ? 0 : 35),
+            disabled: !store.canUseTheaterControls
+        ) {
+            Task { await store.triggerOratorAction(action) }
+        }
+        .accessibilityAddTraits(pinned ? .isSelected : [])
+    }
+
+    private func mediaGenerate(_ label: LocalizedStringKey, tint: Color, action: OratorActionKind) -> some View {
+        mediaButton(
+            label,
+            systemImage: "sparkles",
+            font: .system(size: 22),
+            tint: tint,
+            width: nil,
+            disabled: !store.canControlLiveAgent
+        ) {
+            Task { await store.triggerOratorAction(action) }
+        }
+    }
+
+    private func mediaButton(
+        _ label: LocalizedStringKey,
+        systemImage: String,
+        font: Font,
+        tint: Color,
+        width: CGFloat? = 44,
+        fill: Color? = nil,
+        border: Color? = nil,
+        rotation: Angle = .zero,
         disabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.subheadline.weight(.bold))
-                if let label {
-                    Text(label)
-                        .font(.caption.weight(.bold))
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 42)
-            .background(tint.opacity(active ? 0.30 : 0.14), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(tint.opacity(active ? 0.9 : 0.4), lineWidth: 1)
-            )
-            .foregroundStyle(tint)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return Button(action: action) {
+            Image(systemName: systemImage)
+                .font(font)
+                .foregroundStyle(tint)
+                .rotationEffect(rotation)
+                .frame(minWidth: width ?? 44, idealWidth: width ?? 44, maxWidth: width ?? .infinity)
+                .frame(height: 44)
+                .background(fill ?? tint.opacity(0.14), in: shape)
+                .overlay(shape.strokeBorder(border ?? tint.opacity(0.4), lineWidth: 1))
+                .contentShape(shape)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(label))
         .disabled(disabled)
         .opacity(disabled ? 0.38 : 1)
     }

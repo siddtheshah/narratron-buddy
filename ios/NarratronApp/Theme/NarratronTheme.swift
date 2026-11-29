@@ -43,10 +43,11 @@ public enum NarratronTheme {
 
 struct NarratronCardModifier: ViewModifier {
     var borderColor: Color = NarratronTheme.border
+    var padding: CGFloat = 12
 
     func body(content: Content) -> some View {
         content
-            .padding(12)
+            .padding(padding)
             .background(
                 LinearGradient(
                     colors: [NarratronTheme.surfaceElevated.opacity(0.82), NarratronTheme.surface.opacity(0.92)],
@@ -63,7 +64,7 @@ struct NarratronCardModifier: ViewModifier {
 }
 
 extension View {
-    func narratronCard(borderColor: Color = NarratronTheme.border) -> some View {
-        modifier(NarratronCardModifier(borderColor: borderColor))
+    func narratronCard(borderColor: Color = NarratronTheme.border, padding: CGFloat = 12) -> some View {
+        modifier(NarratronCardModifier(borderColor: borderColor, padding: padding))
     }
 }
