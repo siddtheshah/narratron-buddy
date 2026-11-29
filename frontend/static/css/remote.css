@@ -417,6 +417,11 @@ main:has(#canvas-preview:not([hidden])) #remote-views { flex: 1; min-height: 0; 
 #canvas-preview .preview-thought { flex: 1; overflow-y: auto; }
 #canvas-preview:has(#preview-game-panel:not([hidden])) .preview-frame { display: none; }
 #remote-views:has(#preview-game-panel:not([hidden])) { touch-action: pan-x pan-y pinch-zoom; }
+.remote-game-page { height: 100dvh; min-height: 0; overflow: hidden; }
+.remote-game-page main:not([hidden]) {
+    display: flex; flex-direction: column; height: 100%; max-width: none; padding: 0;
+}
+.remote-game-page #game-status { margin: 12px; color: var(--muted); font-size: 14px; }
 .game-zoom-controls { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px; flex-shrink: 0; }
 .game-zoom-controls button { flex: 0 0 auto; min-width: 40px; min-height: 36px; }
 #game-zoom-level { min-width: 48px; text-align: center; font-size: 13px; }

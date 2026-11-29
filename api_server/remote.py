@@ -114,6 +114,26 @@ def read_remote(
     return response
 
 
+@app.get("/remote/game", response_class=HTMLResponse)
+def read_remote_game(
+    request: Request,
+    theater_id: str = Query(..., min_length=1, pattern=r"^[a-zA-Z0-9_-]+$"),
+    join_key: str | None = None,
+) -> HTMLResponse:
+    """Serve the standalone Watch game panel to an authenticated participant."""
+    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+    if not get_current_user(request):
+        return HTMLResponse("Sign in to view the game.", status_code=401, headers=headers)
+
+    deployment = _require_canvas_access(request, theater_id, join_key=join_key)
+    content = (PROJECT_ROOT / "frontend" / "templates" / "remote_game.html").read_text(encoding="utf-8")
+    response = HTMLResponse(content, headers=headers)
+    authoritative_key = deployment.get("join_key")
+    if authoritative_key and _valid_join_key(authoritative_key, join_key):
+        _grant_canvas_access(response, request, theater_id, authoritative_key)
+    return response
+
+
 @app.get("/api/theaters/{theater_id}/remote", response_model=RemoteStatus)
 def get_remote_status(theater_id: str, request: Request, response: Response) -> RemoteStatus:
     """Check participant permissions on every poll."""

@@ -1,4 +1,5 @@
-import { expect, test } from '../testing/canvas_fixtures';
+import path from 'node:path';
+import { expect, test, TEMPLATES_DIR } from '../testing/canvas_fixtures';
 import type { GamePayload } from '../game/game-renderer.js';
 import type { RemoteGameController } from './remote-game.js';
 
@@ -55,6 +56,47 @@ const COUNTER_GAME: GamePayload = {
         },
     ],
 };
+
+test('standalone Watch game loads authored HTML and updates with the theater', async ({ canvas, page }) => {
+    // Playwright's service worker blocker probes the sandboxed panel's navigator.
+    canvas.allowPageErrors();
+    let currentGame: GamePayload | null = COUNTER_GAME;
+    let isOrator = false;
+    await canvas.serveRoute('**/remote/game?theater_id=stage', (route) => route.fulfill({
+        path: path.join(TEMPLATES_DIR, 'remote_game.html'),
+    }));
+    await canvas.serveRoute('**/favicon.png', (route) => route.fulfill({ status: 204 }));
+    await canvas.serveRoute('**/api/theaters/stage/remote', (route) => route.fulfill({
+        json: { game_state: currentGame, is_orator: isOrator, is_contributor: false, viewer_collab_enabled: false },
+    }));
+    await canvas.serveRoute('**/api/game/action?theater_id=stage', async (route) => {
+        expect(route.request().method()).toBe('POST');
+        expect(route.request().postDataJSON()).toMatchObject({ name: 'increment', revision: 1 });
+        currentGame = {
+            ...COUNTER_GAME,
+            revision: 2,
+            view: COUNTER_GAME.view?.map((node) => ({ ...node, props: { count: 1 } })),
+        };
+        await route.fulfill({ json: currentGame });
+    });
+
+    await page.setViewportSize({ width: 390, height: 440 });
+    await page.goto(`${canvas.origin}/remote/game?theater_id=stage`);
+    const frame = page.frameLocator('#remote-game-content iframe');
+    const add = frame.getByRole('button', { name: 'Add one' });
+    await expect(frame.locator('p')).toHaveText('0');
+    await expect(page.getByRole('tablist')).toHaveCount(0);
+    await expect(add).toBeDisabled();
+
+    isOrator = true;
+    await expect(add).toBeEnabled();
+    await add.click();
+    await expect(frame.locator('p')).toHaveText('1');
+
+    currentGame = null;
+    await expect(page.getByRole('status').filter({ hasText: 'There is no active game.' })).toBeVisible();
+    await expect(page.locator('#remote-game-content iframe')).toHaveCount(0);
+});
 
 test('throws explicit error when required DOM elements are missing', async ({ canvas, page }) => {
     await canvas.mount({ html: '<div id="remote-game-viewport"></div>' });

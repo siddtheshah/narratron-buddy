@@ -61,6 +61,34 @@ def test_remote_shell_requires_authorized_theater(
     assert 'id="theater"' not in response.text
 
 
+def test_remote_game_page_requires_login_and_grants_viewer_access() -> None:
+    theater_id = "game_stage"
+    join_key = "STAGE-SECRET"
+    owner = object_registry.db.register_user("game-owner", "game-owner@example.com", "Password123")
+    viewer = object_registry.db.register_user("game-viewer", "game-viewer@example.com", "Password123")
+    object_registry.theater_manager.create_theater("Game Stage", theater_id)
+    object_registry.db.record_deployment(theater_id, owner["id"], join_key, cost=0.0)
+    client = TestClient(remote.app)
+    url = "/remote/game"
+    params = {"theater_id": theater_id, "join_key": join_key}
+
+    assert client.get(url, params=params).status_code == 401
+    token = object_registry.db.create_auth_session(viewer["id"])
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get(url, params={"theater_id": theater_id}, headers=headers).status_code == 403
+
+    response = client.get(url, params=params, headers=headers)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert 'id="remote-game-content"' in response.text
+    assert 'aria-label="Remote screens"' not in response.text
+    assert join_key not in response.text
+    assert "HttpOnly" in response.headers["set-cookie"]
+    client.cookies.set("auth_token", token)
+    assert client.get(f"/api/theaters/{theater_id}/remote").status_code == 200
+
+
 @pytest.mark.parametrize("query", ["", "?theater_id=", "?theater_id=bad/path"])
 def test_remote_page_requires_theater_parameter(query: str) -> None:
     assert TestClient(remote.app).get(f"/remote{query}").status_code == 422

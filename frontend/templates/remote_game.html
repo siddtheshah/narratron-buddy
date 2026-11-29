@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Theater Game</title>
+    <link rel="icon" href="/favicon.png">
+    <link rel="stylesheet" href="/static/css/remote.css">
+    <script type="module" src="/static/generated/remote/remote-game-page.js"></script>
+</head>
+<body class="remote-game-page">
+    <p id="game-status" role="status">Loading game…</p>
+    <main id="game-panel" aria-label="Theater game" hidden>
+        <div class="game-zoom-controls" role="group" aria-label="Game zoom">
+            <button id="game-zoom-out" type="button" aria-label="Zoom game out">−</button>
+            <output id="game-zoom-level" aria-live="polite">100%</output>
+            <button id="game-zoom-in" type="button" aria-label="Zoom game in">+</button>
+            <button id="game-zoom-fit" type="button">Fit</button>
+        </div>
+        <div id="remote-game-viewport" tabindex="0" aria-label="Scrollable game frame">
+            <div id="remote-game-stage"><div id="remote-game-content"></div></div>
+        </div>
+    </main>
+</body>
+</html>

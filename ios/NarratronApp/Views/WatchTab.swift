@@ -12,7 +12,7 @@ struct WatchTabView: View {
 
     @State private var chatDraft = ""
     @State private var bearerToken: String?
-    @State private var serverEnv: ServerEnvironment = .production
+    @State private var serverEnv: ServerEnvironment?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -231,7 +231,7 @@ struct WatchTabView: View {
                     let posterPath = "/theaters/\(store.theaterID)/avatars/\(avatar.package)/preview.webp"
                     VStack(spacing: 8) {
                         AuthenticatedImageView(
-                            url: serverEnv.resolveMediaURL(posterPath),
+                            url: serverEnv?.resolveMediaURL(posterPath),
                             apiClient: store.apiClient,
                             contentMode: .fit
                         )
@@ -322,23 +322,26 @@ struct WatchTabView: View {
         }
     }
 
+    @ViewBuilder
     private var gameSubtab: some View {
-        let query = [
-            URLQueryItem(name: "theater_id", value: store.theaterID),
-            store.joinKey.isEmpty ? nil : URLQueryItem(name: "join_key", value: store.joinKey),
-        ].compactMap { $0 }
-        let remoteURL = serverEnv.apiURL(path: "/remote", queryItems: query)
-        return AuthenticatedWebView(
-            url: remoteURL,
-            bearerToken: bearerToken,
-            serverOrigin: serverEnv.baseURL,
-            isInteractive: true
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(NarratronTheme.border, lineWidth: 1)
-        )
+        if let serverEnv {
+            let query = [
+                URLQueryItem(name: "theater_id", value: store.theaterID),
+                store.joinKey.isEmpty ? nil : URLQueryItem(name: "join_key", value: store.joinKey),
+            ].compactMap { $0 }
+            AuthenticatedWebView(
+                url: serverEnv.apiURL(path: "/remote/game", queryItems: query),
+                bearerToken: bearerToken,
+                serverOrigin: serverEnv.baseURL
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(NarratronTheme.border, lineWidth: 1)
+            )
+        } else {
+            ProgressView("Loading game…")
+        }
     }
 
     private func sendChat(asSuggestion: Bool) {
