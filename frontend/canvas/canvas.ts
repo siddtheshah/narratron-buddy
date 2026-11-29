@@ -815,15 +815,18 @@ canvasBookmarks = initializeCanvasBookmarks({
       ? { action: 'bookmark_page', page_id: pageId }
       : { action: 'bookmark_image', history_index: index });
     if (!response.ok) throw new Error('Bookmark navigation failed');
-    if (pageId) {
-      await fetchLatestImage();
-      return;
-    }
     const result = (await response.json()) as TheaterActionResponse;
     if (historyPaging) {
-      historyPaging.setOratorCursorIndex(Number(result.orator_cursor));
-      historyPaging.displayHistoryImage(historyPaging.getOratorCursorIndex(), 'none');
+      // The last poll may already show this page if it missed the local move away.
+      const cursor = pageId
+        ? historyPaging.getHistory().findIndex((page) => page.page_id === pageId)
+        : Number(result.orator_cursor);
+      if (cursor >= 0) {
+        historyPaging.setOratorCursorIndex(cursor);
+        historyPaging.displayHistoryImage(cursor, 'none');
+      }
     }
+    if (pageId) await fetchLatestImage();
   },
 });
 

@@ -5,8 +5,9 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from playwright.sync_api import Request, Response, Route, sync_playwright
+import pytest
 
-from testlab.server import app
+from testlab.server import PROJECT_ROOT, app
 
 _BASE_URL = "http://testlab.test"
 
@@ -152,6 +153,9 @@ def test_avatar_lab_serves_and_triggers_narratron_actions() -> None:
 
 def test_avatar_lab_serves_and_triggers_umbral_sigil_actions() -> None:
     """Verify /avatar-lab?avatar=umbral-sigil loads Umbral Sigil assets and triggers actions."""
+    avatar_dir = PROJECT_ROOT / "adventures" / "umbral-dungeon" / "avatars" / "umbral-sigil"
+    if not avatar_dir.is_dir():
+        pytest.skip("The local Umbral Dungeon adventure is required for this avatar integration test.")
     with TestClient(app) as client, sync_playwright() as playwright:
         manifest_resp = client.get("/avatar-assets/umbral-sigil/avatar.json")
         assert manifest_resp.status_code == 200

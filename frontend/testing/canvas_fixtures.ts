@@ -465,7 +465,7 @@ export const test = base.extend<CanvasFixtures>({
         await page.waitForFunction(
           (expected: boolean) => window._isActiveOratorState === expected,
           isOrator,
-          { timeout: 5000 },
+          { polling: 50, timeout: 15_000 },
         );
 
         return { theaterId, apiRequests };

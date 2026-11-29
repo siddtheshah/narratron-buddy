@@ -50,9 +50,13 @@ test('opening a game creates a bookmarkable page with independent annotations', 
   await canvas.openCanvas({
     isOrator: true,
     apiRoutes: {
-      '/api/latest': async (route) => route.fulfill({
-        json: { history, orator_cursor: cursor, latest: history[cursor]?.url ?? null, game_state: game },
-      }),
+      '/api/latest': async (route) => {
+        // The last published page stays the same when the client leaves and reopens the bookmark between polls.
+        const publishedCursor = history.length - 1;
+        await route.fulfill({
+          json: { history, orator_cursor: publishedCursor, latest: history[publishedCursor]?.url ?? null, game_state: game },
+        });
+      },
       '/api/doodles': async (route, url) =>
         route.fulfill({ json: doodleSnapshot(url.searchParams.get('page_id')) }),
       '/api/theaters/stage/orator-action': async (route) => {

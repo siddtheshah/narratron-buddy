@@ -2593,8 +2593,8 @@ class ReferenceManager:
 
         # 2. Check against all known character references from reference_manager
         for c_ref in self.get_character_references():
-            c_clean = str(c_ref).strip().lower()
-            if ref_norm == c_clean or ref_stem == Path(c_clean).stem.lower():
+            c_clean = str(c_ref).strip()
+            if ref_norm == c_clean.lower() or ref_stem == Path(c_clean).stem.lower():
                 return True
             if resolved_path and os.path.isabs(c_clean):
                 norm_c = os.path.normcase(os.path.abspath(c_clean))

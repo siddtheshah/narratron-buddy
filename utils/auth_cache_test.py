@@ -1,15 +1,23 @@
 """Unit coverage for the process-local authentication cache."""
 
-from types import SimpleNamespace
 import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import Request
 
 import object_registry
 from api_server import shared
 from utils.auth_cache import AuthSessionCache, auth_session_cache
 from api_server.theater_access_cache import TheaterAccessCache, theater_access_cache
+
+
+def request_with_cookie(name: str, value: str) -> Request:
+    return Request({
+        "type": "http",
+        "query_string": b"",
+        "headers": [(b"cookie", f"{name}={value}".encode("ascii"))],
+    })
 
 
 def test_session_cache_uses_token_digest_and_returns_copies():
@@ -50,9 +58,9 @@ def test_invalidating_a_user_removes_all_of_its_session_entries():
     assert cache.stale_account_invalidations == 2
 
 
-def test_current_user_is_memoized_on_the_request():
+def test_current_user_is_memoized_on_the_request() -> None:
     auth_session_cache.clear()
-    request = SimpleNamespace(cookies={"auth_token": "request-token"}, query_params={})
+    request = request_with_cookie("auth_token", "request-token")
     registry_db = MagicMock()
     registry_db.validate_session_token.return_value = {"id": 8, "username": "ada", "expires_at": "2099-01-01T00:00:00+00:00"}
 
@@ -64,13 +72,13 @@ def test_current_user_is_memoized_on_the_request():
 
 
 @pytest.mark.asyncio
-async def test_current_user_async_validates_on_a_worker_thread():
+async def test_current_user_async_validates_on_a_worker_thread() -> None:
     auth_session_cache.clear()
-    request = SimpleNamespace(cookies={"auth_token": "async-token"}, query_params={})
+    request = request_with_cookie("auth_token", "async-token")
     registry_db = MagicMock()
     worker_thread_ids = []
 
-    def validate(*args, **kwargs):
+    def validate(token: str, *, record_activity: bool) -> dict[str, int | str]:
         worker_thread_ids.append(threading.get_ident())
         return {"id": 8, "username": "ada", "expires_at": "2099-01-01T00:00:00+00:00"}
 
@@ -85,14 +93,14 @@ async def test_current_user_async_validates_on_a_worker_thread():
 
 
 @pytest.mark.asyncio
-async def test_canvas_access_async_resolves_deployment_on_a_worker_thread():
+async def test_canvas_access_async_resolves_deployment_on_a_worker_thread() -> None:
     auth_session_cache.clear()
     theater_access_cache.clear()
-    request = SimpleNamespace(cookies={"canvas_access": "eyJzdGFnZSI6IkpPSU4ifQ"}, query_params={})
+    request = request_with_cookie("canvas_access", "eyJzdGFnZSI6IkpPSU4ifQ")
     registry_db = MagicMock()
     worker_thread_ids = []
 
-    def get_deployment(theater_id):
+    def get_deployment(theater_id: str) -> dict[str, int | str]:
         worker_thread_ids.append(threading.get_ident())
         return {"theater_id": theater_id, "user_id": 3, "join_key": "JOIN"}
 
@@ -137,10 +145,10 @@ def test_theater_access_cache_rechecks_and_denies_after_invalidation():
     now_denied.assert_called_once()
 
 
-def test_canvas_access_check_is_memoized_for_repeated_theater_checks():
+def test_canvas_access_check_is_memoized_for_repeated_theater_checks() -> None:
     auth_session_cache.clear()
     theater_access_cache.clear()
-    request = SimpleNamespace(cookies={"canvas_access": "eyJzdGFnZSI6IkpPSU4ifQ"}, query_params={})
+    request = request_with_cookie("canvas_access", "eyJzdGFnZSI6IkpPSU4ifQ")
     registry_db = MagicMock()
     registry_db.get_deployment.return_value = {"theater_id": "stage", "user_id": 3, "join_key": "JOIN"}
 
@@ -151,7 +159,7 @@ def test_canvas_access_check_is_memoized_for_repeated_theater_checks():
     registry_db.get_deployment.assert_called_once_with("stage")
 
 
-def test_join_key_viewer_is_denied_after_theater_access_invalidation():
+def test_join_key_viewer_is_denied_after_theater_access_invalidation() -> None:
     """A cached grant must not survive a join-key rotation."""
     auth_session_cache.clear()
     theater_access_cache.clear()
@@ -163,14 +171,14 @@ def test_join_key_viewer_is_denied_after_theater_access_invalidation():
     ]
 
     with patch.object(object_registry, "db", registry_db):
-        first_request = SimpleNamespace(cookies={"canvas_access": old_grant}, query_params={})
+        first_request = request_with_cookie("canvas_access", old_grant)
         assert shared._require_canvas_access(first_request, "stage")["theater_id"] == "stage"
 
         # Simulate the join-key rotation mutation, which clears all cached
         # principals for this theater before the next request arrives.
         theater_access_cache.invalidate_theater("stage")
 
-        second_request = SimpleNamespace(cookies={"canvas_access": old_grant}, query_params={})
+        second_request = request_with_cookie("canvas_access", old_grant)
         with pytest.raises(shared.HTTPException) as error:
             shared._require_canvas_access(second_request, "stage")
 

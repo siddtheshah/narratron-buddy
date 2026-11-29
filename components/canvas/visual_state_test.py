@@ -939,10 +939,12 @@ def test_find_starting_reference(tmp_path: Path) -> None:
 
     theater.references_dir.return_value = ref_dir
 
-    # Exact filename match (case-insensitive)
-    assert VisualState._find_starting_reference(theater, "cover_image.png") == cover_file
+    # A case-insensitive filesystem can resolve the filename using the caller's spelling.
+    match = VisualState._find_starting_reference(theater, "cover_image.png")
+    assert match is not None
+    assert match.samefile(cover_file)
     # Stem match (case-insensitive)
-    assert VisualState._find_starting_reference(theater, "Cover_Image") == cover_file
+    assert VisualState._find_starting_reference(theater, "cover_image") == cover_file
     # Normalized stem match (spaces/punctuation to underscores)
     assert VisualState._find_starting_reference(theater, "royal guard v2") == guard_file
     # Non-image file match rejected

@@ -1310,6 +1310,12 @@ def _benchmark_one(provider_id: str, prompt: Any, repetition: int, provider_opti
     return item
 
 
+def _music_artifact_extension(mime_type: str) -> str:
+    if mime_type in {"audio/wav", "audio/x-wav"}:
+        return ".wav"
+    return mimetypes.guess_extension(mime_type) or ".mp3"
+
+
 def _benchmark_one_music(provider_id: str, prompt: Any, repetition: int, provider_options: dict[str, Any] | None = None, progress_callback: Any = None) -> dict[str, Any]:
     started = time.perf_counter()
     item: dict[str, Any] = {"id": uuid.uuid4().hex, "provider_id": provider_id, "prompt_id": prompt.id, "repetition": repetition, "started_at": time.time(), "status": "failed"}
@@ -1324,14 +1330,14 @@ def _benchmark_one_music(provider_id: str, prompt: Any, repetition: int, provide
             on_progress=progress_callback,
         )
         result = get_music_provider(provider_id, provider_options).generate(req)
-        extension = mimetypes.guess_extension(result.mime_type) or ".mp3"
+        extension = _music_artifact_extension(result.mime_type)
         filename = f"{item['id']}{extension}"
         (BENCHMARK_MUSIC_OUTPUT / filename).write_bytes(result.audio_bytes)
         base_artifact = result.artifacts.get("base")
         base_audio_url = None
         base_model = None
         if base_artifact:
-            base_extension = mimetypes.guess_extension(base_artifact.mime_type) or ".mp3"
+            base_extension = _music_artifact_extension(base_artifact.mime_type)
             base_filename = f"{item['id']}_base{base_extension}"
             (BENCHMARK_MUSIC_OUTPUT / base_filename).write_bytes(base_artifact.audio_bytes)
             base_audio_url = f"/benchmark-audio/{base_filename}"

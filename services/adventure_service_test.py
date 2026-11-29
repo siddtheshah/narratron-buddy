@@ -416,13 +416,13 @@ class TestAdventureService(unittest.TestCase):
         with patch.object(service, "_fetch_adventures", side_effect=fetch_during_refresh):
             self.assertTrue(service.refresh_if_changed(force_refresh=True))
 
-    def test_service_respects_constructor_overrides(self):
+    def test_service_respects_constructor_overrides(self) -> None:
         custom_dir = self.local_dir / "custom_adv"
         custom_dir.mkdir()
 
         # Constructor override
         service_custom = AdventureService(base_dir=custom_dir)
-        self.assertEqual(service_custom.base_dir, custom_dir)
+        self.assertEqual(service_custom.base_dir, custom_dir.resolve())
         self.assertEqual(service_custom.list_adventures(force_refresh=True), [])
 
     def test_has_game_rejects_non_boolean_metadata(self) -> None:

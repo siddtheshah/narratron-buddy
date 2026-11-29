@@ -270,11 +270,11 @@ class TestTheaterManager(unittest.TestCase):
         self.assertEqual(self.manager.get_theater_playlists("missing"), {})
         self.assertFalse(self.manager.theater("missing").directory().exists())
 
-    def test_theater_binds_workspace_paths_and_lifecycle_operations(self):
+    def test_theater_binds_workspace_paths_and_lifecycle_operations(self) -> None:
         self.manager.create_theater(name="Bound Theater", theater_id="bound")
         theater = self.manager.theater("bound")
 
-        self.assertEqual(theater.directory(), Path(self.temp_dir.name) / "bound")
+        self.assertEqual(theater.directory(), (Path(self.temp_dir.name) / "bound").resolve())
         self.assertEqual(theater.references_dir(), theater.directory() / "references")
         self.assertEqual(theater.image_artifacts_dir(), theater.directory() / "output" / "artifacts" / "images")
         self.assertEqual(theater.music_artifacts_dir(), theater.directory() / "output" / "music")

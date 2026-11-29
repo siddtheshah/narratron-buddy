@@ -72,7 +72,7 @@ def make_panel_game(tmp_path: Path) -> GameState:
         <img src="pieces/token.svg" alt="Token" width="32" height="32">
         <button data-panel-action="increment" data-panel-disabled="full">Add one</button>
         <button data-panel-action="unknown">Unknown action</button>
-        </body></html>''', encoding="utf-8")
+        </body></html>''', encoding="utf-8", newline="\n")
     game = GameState(tmp_path, Mock(), Mock(), backend="python")
     assert not game.error
     return game
@@ -105,12 +105,7 @@ SNAPSHOTS = TypeAdapter(dict[str, dict[str, JsonValue]]).validate_json(
 
 def assert_snapshot(name: str, payload: dict[str, JsonValue] | None) -> None:
     assert payload is not None
-    expected = dict(SNAPSHOTS[name])
-    # HTML authored on Windows was captured with CRLF in the migration fixture.
-    for data in (payload, expected):
-        if "panel_html" in data:
-            data["panel_html"] = str(data["panel_html"]).replace("\r\n", "\n")
-    assert payload == expected, name
+    assert payload == SNAPSHOTS[name], name
 
 
 class RuntimeStep(BaseModel):

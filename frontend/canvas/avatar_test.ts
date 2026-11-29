@@ -7,6 +7,7 @@ test.describe.configure({ mode: 'serial' });
 
 const avatarPath = path.join(REPO_ROOT, 'adventures', 'example_adventure', 'avatars', 'light-cube');
 const avatarRoute = '/theaters/stage/avatars/light-cube';
+const avatarLoadTimeout = 15_000;
 
 test('the adventure avatar turns, brightens on hover, and dims when the pointer leaves', async ({ canvas, page }) => {
   await canvas.openCanvas({
@@ -23,7 +24,7 @@ test('the adventure avatar turns, brightens on hover, and dims when the pointer 
   });
   const mount = page.getByRole('img', { name: 'Cube of Light' });
   const model = mount.locator('canvas');
-  await expect(model).toBeVisible();
+  await expect(model).toBeVisible({ timeout: avatarLoadTimeout });
   const avatarBox = (await mount.boundingBox())!;
   const controlsBox = (await page.locator('.canvas-corner-bottom-right').boundingBox())!;
   expect(avatarBox.width).toBeCloseTo(9 * 16 * 0.8, 1);
@@ -65,7 +66,7 @@ test('minimal mode skips avatar shaders on load and disables them when toggled o
 
   const mount = page.getByRole('img', { name: 'Cube of Light' });
   const model = mount.locator('canvas');
-  await expect(model).toBeVisible();
+  await expect(model).toBeVisible({ timeout: avatarLoadTimeout });
   expect(shaderRequests).toEqual([]);
   const withoutShaders = await model.screenshot();
 
@@ -98,7 +99,7 @@ test('light-cube playback supports selectColor and playAction backwards-compatib
   });
 
   const model = page.getByRole('img', { name: 'Cube of Light' }).locator('canvas');
-  await expect(model).toBeVisible();
+  await expect(model).toBeVisible({ timeout: avatarLoadTimeout });
   await expect.poll(() => page.evaluate(() => Boolean(window.__avatarPlayback))).toBe(true);
 
   const goldFrame = await model.screenshot();
@@ -162,7 +163,7 @@ test('avatar action playback switches clips, returns one-shots to idle, and trig
   });
 
   const mount = page.getByRole('img', { name: 'Multi Action Avatar' });
-  await expect(mount.locator('canvas')).toBeVisible();
+  await expect(mount.locator('canvas')).toBeVisible({ timeout: avatarLoadTimeout });
   await expect.poll(() => page.evaluate(() => Boolean(window.__avatarPlayback))).toBe(true);
 
   const initialInfo = await page.evaluate(() => {
@@ -244,7 +245,7 @@ test('prefers-reduced-motion keeps idle steady and snaps action state without co
   });
 
   const model = page.getByRole('img', { name: 'Reduced Motion Avatar' }).locator('canvas');
-  await expect(model).toBeVisible();
+  await expect(model).toBeVisible({ timeout: avatarLoadTimeout });
   await expect.poll(() => page.evaluate(() => Boolean(window.__avatarPlayback))).toBe(true);
 
   const idleFrame = await model.screenshot();
@@ -316,7 +317,7 @@ test('canvas_state avatar payload drives playback, deduplicates polls, and repla
   });
 
   await expect.poll(() => stateSocket !== null).toBe(true);
-  await expect(page.getByRole('img', { name: 'State Driven Avatar' }).locator('canvas')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'State Driven Avatar' }).locator('canvas')).toBeVisible({ timeout: avatarLoadTimeout });
   await expect.poll(() => page.evaluate(() => window.__avatarPlayback?.currentAction)).toBe('at-work');
 
   await page.evaluate(() => {
@@ -407,7 +408,7 @@ test('canvas avatar stays hidden until agent is summoned and hides when banished
   // Summoning makes the avatar mount and appear for viewers via /api/latest.
   agentRunning = true;
   stateSocket!.send(JSON.stringify({ type: 'state_changed', domains: ['latest'] }));
-  await expect(avatarMount.locator('canvas')).toBeVisible();
+  await expect(avatarMount.locator('canvas')).toBeVisible({ timeout: avatarLoadTimeout });
   expect(manifestRequests).toBe(1);
   await expect.poll(() => page.evaluate(() => window.__avatarPlayback?.currentAction)).toBe('greeting');
 

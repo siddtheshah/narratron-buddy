@@ -100,7 +100,7 @@ class TestReferenceManagerResolution(unittest.TestCase):
 
     def test_is_character_reference_matches_reference_manager_get_character_references(self) -> None:
         manager = self.manager
-        elena_file = os.path.abspath(self._create_dummy_image_file("elena.png"))
+        elena_file = os.path.abspath(self._create_dummy_image_file("Elena.png"))
         manager.get_character_references.return_value = ["morgan_v1", elena_file]
 
         self.assertTrue(manager.is_character_reference("morgan_v1"))
