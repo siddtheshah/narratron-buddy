@@ -11,9 +11,12 @@ from fastapi import File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field, JsonValue
 
 import object_registry
-from api_server.shared import app, get_current_user, get_current_user_async
+from api_server.shared import _auth_token_from_request, app, get_current_user, get_current_user_async
+from api_server.theater_access_cache import theater_access_cache
 
+from services.account_lifecycle import AccountLifecycleService
 from services.generation_billing import billing_locks, MAX_CONCURRENT_GENERATION_JOBS, GENERATION_SLOT_TTL_SECONDS
+from services.theater_checkout import checkout_locks
 from services.theater_image_generation import generate_theater_image
 from storage.stamp_storage import process_stamp_image
 from storage.storage_limits import MAX_FILE_UPLOAD_BYTES
@@ -184,18 +187,32 @@ def claim_credit_gift(token: str, request: Request):
     return {"status": "claimed", **gift}
 
 
+def _build_account_lifecycle_service() -> AccountLifecycleService:
+    """Build the account lifecycle coordinator from the active application services."""
+    return AccountLifecycleService(
+        database_manager=object_registry.db,
+        theater_manager=object_registry.theater_manager,
+        theater_repository=object_registry.theater_repository,
+        live_agent_manager=object_registry.live_agent_manager,
+        canvas_state_service=object_registry.canvas_states,
+        suggestion_service=object_registry.suggestion_service,
+        stamp_storage=object_registry.stamp_storage,
+        theater_access_cache=theater_access_cache,
+        auth_session_cache=auth_session_cache,
+        checkout_locks=checkout_locks,
+        billing_locks=billing_locks,
+    )
+
+
 @app.delete("/api/users/me")
-def delete_my_account(request: Request, response: Response):
+def delete_my_account(request: Request, response: Response) -> dict[str, str]:
     user = get_current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required.")
-    user_id = user["id"]
-    token = request.cookies.get("auth_token")
-    if token:
-        object_registry.db.invalidate_session_token(token)
-        auth_session_cache.invalidate_token(token)
-    auth_session_cache.invalidate_user(user_id)
-    object_registry.db.delete_user(user_id)
+    user_id = int(user["id"])
+    token = _auth_token_from_request(request)
+    lifecycle = _build_account_lifecycle_service()
+    lifecycle.delete_account(user_id, auth_token=token)
     response.delete_cookie("auth_token")
     return {"status": "ok", "message": "Account deleted successfully."}
 

@@ -178,3 +178,35 @@ def test_catalog_save_copies_assets_without_uploading_them(tmp_path: Path, fail_
         }
 
 
+def test_gcs_delete_theater_removes_bucket_blobs_and_local_mount(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repository"
+    local_theater_dir = repo_root / "quest"
+    local_theater_dir.mkdir(parents=True)
+    (local_theater_dir / "theater.json").write_text('{"theater_id":"quest"}', encoding="utf-8")
+
+    blob_json = MagicMock(spec=storage.Blob)
+    blob_json.name = "theaters/quest/theater.json"
+    blob_yaml = MagicMock(spec=storage.Blob)
+    blob_yaml.name = "theaters/quest/theater.yaml"
+    bucket = MagicMock(spec=storage.Bucket)
+    bucket.list_blobs.return_value = [blob_json, blob_yaml]
+
+    changed: list[str] = []
+    repository = GCSTheaterRepository(repo_root, bucket, storage_changed=changed.append)
+
+    assert repository.delete_theater("quest") is True
+    bucket.list_blobs.assert_called_once_with(prefix="theaters/quest/")
+    blob_json.delete.assert_called_once_with()
+    blob_yaml.delete.assert_called_once_with()
+    assert not local_theater_dir.exists()
+    assert changed == ["quest"]
+
+
+def test_gcs_delete_theater_rejects_traversal_before_touching_bucket(tmp_path: Path) -> None:
+    bucket = MagicMock(spec=storage.Bucket)
+    repository = GCSTheaterRepository(tmp_path / "repository", bucket)
+    with pytest.raises(ValueError):
+        repository.delete_theater("..")
+    bucket.list_blobs.assert_not_called()
+
+

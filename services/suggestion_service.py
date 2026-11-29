@@ -49,6 +49,10 @@ class SuggestionService:
         # In-memory cache mapping theater_id -> (fingerprint, SuggestionsResponse)
         self._cache: Dict[str, Tuple[str, SuggestionsResponse]] = {}
 
+    def evict(self, theater_id: str) -> None:
+        """Evict cached scene suggestions for a theater."""
+        self._cache.pop(theater_id, None)
+
     def _get_client(self) -> genai.Client:
         if SuggestionService._client_cache is None:
             project_id = self.config.get("gcloud", {}).get("project_id", os.getenv("GOOGLE_CLOUD_PROJECT"))

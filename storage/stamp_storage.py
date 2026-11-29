@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 from typing import Optional, Tuple
 
 from absl import flags
@@ -163,6 +164,36 @@ class StampStorage:
                 blob.delete()
 
         return True
+
+    def delete_user_stamps(self, user_id: int) -> int:
+        """Delete all stamp files for a user from local storage and GCS."""
+        if user_id <= 0:
+            raise ValueError("user_id must be a positive integer.")
+        removed = 0
+        resolved_base = self._base_dir.resolve()
+        user_folder = (self._base_dir / str(user_id)).resolve()
+        if user_folder.parent != resolved_base or resolved_base not in user_folder.parents:
+            raise ValueError(f"Unsafe stamp directory for user {user_id}: {user_folder}")
+        if user_folder.exists():
+            removed += sum(1 for item in user_folder.rglob("*") if item.is_file())
+            shutil.rmtree(user_folder)
+
+        if self._gcs_client is not None:
+            prefix = f"stamps/{user_id}/"
+            bucket = self._gcs_client.bucket(self._bucket_name)
+            first_error: Exception | None = None
+            for blob in list(bucket.list_blobs(prefix=prefix)):
+                try:
+                    blob.delete()
+                    removed += 1
+                except Exception as exc:
+                    logger.exception("Failed to delete GCS stamp blob '%s' for user %d", blob.name, user_id)
+                    if first_error is None:
+                        first_error = exc
+            if first_error is not None:
+                raise first_error
+
+        return removed
 
     def read_stamp(self, user_id: int, filename: str) -> Optional[bytes]:
         """Read stamp image bytes from local storage or GCS."""

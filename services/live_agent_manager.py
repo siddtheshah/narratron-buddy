@@ -1503,6 +1503,14 @@ class LiveAgentSessionManager:
         """Retrieve an active agent session by theater_id if present."""
         return self._sessions.get(theater_id)
 
+    def get_theater_ids_for_owner(self, owner_user_id: int) -> list[str]:
+        """Return theater IDs for sessions owned by owner_user_id."""
+        return [
+            theater_id
+            for theater_id, session in list(self._sessions.items())
+            if session.owner_user_id == owner_user_id
+        ]
+
     def get_or_create_session(
         self,
         theater_id: str,

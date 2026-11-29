@@ -141,6 +141,34 @@ class TestStampStorage(unittest.TestCase):
         root = get_stamps_root()
         self.assertEqual(root, Path("/mnt/storage/stamps"))
 
+    @flagsaver.flagsaver(testing_use_local=True)
+    def test_delete_user_stamps_removes_local_directory_and_gcs_blobs(self) -> None:
+        from unittest.mock import MagicMock
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            storage_mgr = StampStorage(base_dir=tmp_dir)
+            test_bytes = self._create_test_image_bytes(32, 32, "PNG")
+            storage_mgr.save_stamp(user_id=77, filename="one.png", image_bytes=test_bytes, content_type="image/png")
+            storage_mgr.save_stamp(user_id=77, filename="two.png", image_bytes=test_bytes, content_type="image/png")
+            other_file = storage_mgr.save_stamp(
+                user_id=88, filename="keep.png", image_bytes=test_bytes, content_type="image/png"
+            )
+
+            blob_a = MagicMock()
+            blob_a.name = "stamps/77/one.png"
+            bucket = MagicMock()
+            bucket.list_blobs.return_value = [blob_a]
+            gcs_client = MagicMock()
+            gcs_client.bucket.return_value = bucket
+            storage_mgr._gcs_client = gcs_client
+
+            removed = storage_mgr.delete_user_stamps(77)
+            self.assertEqual(removed, 3)
+            self.assertFalse((Path(tmp_dir) / "77").exists())
+            bucket.list_blobs.assert_called_once_with(prefix="stamps/77/")
+            blob_a.delete.assert_called_once_with()
+            self.assertEqual(storage_mgr.read_stamp(88, other_file), test_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()

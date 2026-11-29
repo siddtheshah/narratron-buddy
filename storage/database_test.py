@@ -1409,6 +1409,66 @@ class TestPostgresSchemaAndTables(BaseTestCase):
         self.db.record_deployment("theater_beta", uid, "KEY-2", cost=0.0, name="Beta")
         self.assertEqual(sorted(self.db.get_user_theater_ids(uid)), ["theater_alpha", "theater_beta"])
 
+    def test_theater_ownership_tombstone_survives_deployment_and_account_deletion(self) -> None:
+        owner = self.db.register_user("tombstone_owner", "owner@example.com", "Password123")
+        attacker = self.db.register_user("tombstone_attacker", "attacker@example.com", "Password123")
+        owner_id = int(owner["id"])
+        attacker_id = int(attacker["id"])
+        self.db.add_user_credits(attacker_id, 50.0, 5.0)
+
+        self.db.record_deployment("theater_del_one", owner_id, "KEY-ONE", cost=0.0, name="One")
+        self.db.record_deployment("theater_del_two", owner_id, "KEY-TWO", cost=0.0, name="Two")
+
+        active_record = self.db.get_theater_ownership("theater_del_one")
+        self.assertIsNotNone(active_record)
+        assert active_record is not None
+        self.assertEqual(active_record["owner_user_id"], owner_id)
+        self.assertEqual(active_record["status"], "active")
+        self.assertIsNone(active_record["deleted_at"])
+
+        # Deleting a single deployment creates a persistent tombstone.
+        self.assertTrue(self.db.delete_deployment("theater_del_one"))
+        self.assertIsNone(self.db.get_deployment("theater_del_one"))
+        deleted_record = self.db.get_theater_ownership("theater_del_one")
+        self.assertIsNotNone(deleted_record)
+        assert deleted_record is not None
+        self.assertEqual(deleted_record["owner_user_id"], owner_id)
+        self.assertEqual(deleted_record["status"], "deleted")
+        self.assertEqual(deleted_record["deletion_reason"], "theater_deleted")
+        self.assertIsNotNone(deleted_record["deleted_at"])
+
+        # Another account cannot reclaim the deleted theater ID via record_deployment or update_theater_name.
+        with self.assertRaises(ValueError):
+            self.db.record_deployment("theater_del_one", attacker_id, "KEY-HIJACK", cost=5.0, name="Hijacked")
+        self.assertIsNone(self.db.get_deployment("theater_del_one"))
+        attacker_after = self.db.get_user_by_id(attacker_id)
+        self.assertIsNotNone(attacker_after)
+        assert attacker_after is not None
+        self.assertEqual(attacker_after["credits"], 50.0)
+        self.assertFalse(self.db.update_theater_name("theater_del_one", "Hijacked", user_id=attacker_id))
+        self.assertIsNone(self.db.get_deployment("theater_del_one"))
+
+        # Cleanup query includes both active and previously owned tombstoned theater IDs.
+        self.assertEqual(
+            self.db.get_owned_theater_ids_for_cleanup(owner_id),
+            ["theater_del_one", "theater_del_two"],
+        )
+
+        # Deleting the user account tombstones remaining theaters independently of the deleted user row.
+        self.assertTrue(self.db.delete_user(owner_id))
+        self.assertIsNone(self.db.get_user_by_id(owner_id))
+        self.assertIsNone(self.db.get_deployment("theater_del_two"))
+        account_tombstone = self.db.get_theater_ownership("theater_del_two")
+        self.assertIsNotNone(account_tombstone)
+        assert account_tombstone is not None
+        self.assertEqual(account_tombstone["owner_user_id"], owner_id)
+        self.assertEqual(account_tombstone["status"], "deleted")
+        self.assertEqual(account_tombstone["deletion_reason"], "account_deleted")
+
+        with self.assertRaises(ValueError):
+            self.db.record_deployment("theater_del_two", attacker_id, "KEY-HIJACK-2", cost=0.0, name="Hijacked 2")
+        self.assertIsNone(self.db.get_deployment("theater_del_two"))
+
 
 if __name__ == "__main__":
     unittest.main()

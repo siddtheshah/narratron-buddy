@@ -1761,7 +1761,8 @@ async def create_and_deploy_theater(request: Request):
             object_registry.db.delete_deployment(deployed_meta.theater_id)
         object_registry.theater_manager.destroy_theater(deployed_meta.theater_id)
         object_registry.theater_repository.delete_theater(deployed_meta.theater_id)
-        object_registry.canvas_states.states.pop(deployed_meta.theater_id, None)
+        object_registry.canvas_states.evict(deployed_meta.theater_id)
+        object_registry.suggestion_service.evict(deployed_meta.theater_id)
         checkout_locks.pop(deployed_meta.theater_id, None)
         raise
     auth_session_cache.invalidate_user(user["id"])
@@ -1772,38 +1773,54 @@ async def create_and_deploy_theater(request: Request):
     return {"status": "ok", "theater_id": deployed_meta.theater_id, "theater": res_dict}
 
 @app.post("/api/theaters/{theater_id}/deploy")
-def deploy_existing_theater(theater_id: str, request: Request):
-    """Deploy an existing created theater."""
+def deploy_existing_theater(theater_id: str, request: Request) -> dict[str, str | TheaterMetadata]:
+    """Deploy an existing theater owned by the authenticated user."""
     user = get_current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required.")
 
-    theater_dir = object_registry.theater_manager.theater(theater_id).directory()
-    if not theater_dir.exists() or not (theater_dir / "theater.json").exists():
-        object_registry.theater_repository.reconstruct_theater(theater_id, theater_dir)
+    try:
+        validate_theater_id(theater_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid theater identifier: {exc}") from exc
 
     dep = object_registry.db.get_deployment(theater_id)
-    if dep and dep["user_id"] != user["id"]:
+    ownership = object_registry.db.get_theater_ownership(theater_id)
+    if ownership is not None:
+        if ownership["status"] != "active":
+            raise HTTPException(status_code=404, detail="Theater not found.")
+        if ownership["owner_user_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Only the theater owner can deploy this theater.")
+
+    if not dep:
+        raise HTTPException(status_code=404, detail="Theater not found.")
+    if dep.get("user_id") is None or dep["user_id"] != user["id"]:
         raise HTTPException(status_code=403, detail="Only the theater owner can deploy this theater.")
 
-    # Stop any other currently deployed theaters
-    existing_theaters = object_registry.theater_manager.list_theaters()
-    for s in existing_theaters:
-        if s.theater_id != theater_id and s.status == "deployed":
-            try:
-                object_registry.theater_manager.stop_theater(s.theater_id)
-            except Exception:
-                pass
+    theater_dir = object_registry.theater_manager.theater(theater_id).directory()
+    if not theater_dir.exists() or not (theater_dir / "theater.json").exists():
+        reconstructed = object_registry.theater_repository.reconstruct_theater(theater_id, theater_dir)
+        if not reconstructed and not (theater_dir / "theater.json").exists():
+            raise HTTPException(status_code=404, detail="Theater files not found.")
 
-    meta = object_registry.theater_manager.deploy_theater(theater_id)
-    if not dep:
-        object_registry.db.record_deployment(
-            theater_id,
-            user["id"],
-            meta.join_key,
-            cost=0.0,
-            name=meta.name if meta else theater_id,
-        )
+    # Stop any other currently deployed theaters owned by the caller.
+    owned_theater_ids = set(object_registry.db.get_user_theater_ids(int(user["id"])))
+    existing_theaters = object_registry.theater_manager.list_theaters()
+    for theater_meta in existing_theaters:
+        if (
+            theater_meta.theater_id != theater_id
+            and theater_meta.theater_id in owned_theater_ids
+            and theater_meta.status == "deployed"
+        ):
+            try:
+                object_registry.theater_manager.stop_theater(theater_meta.theater_id)
+            except Exception:
+                logger.warning("Failed to stop previous theater '%s' during deploy", theater_meta.theater_id, exc_info=True)
+
+    try:
+        meta = object_registry.theater_manager.deploy_theater(theater_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Theater files not found.") from exc
     theater_access_cache.invalidate_theater(theater_id)
     return {"status": "ok", "theater": meta}
 
@@ -1831,7 +1848,8 @@ def destroy_theater(theater_id: str, request: Request) -> dict[str, str]:
     repo_removed = object_registry.theater_repository.delete_theater(theater_id)
     db_deleted = object_registry.db.delete_deployment(theater_id)
     theater_access_cache.invalidate_theater(theater_id)
-    object_registry.canvas_states.states.pop(theater_id, None)
+    object_registry.canvas_states.evict(theater_id)
+    object_registry.suggestion_service.evict(theater_id)
     checkout_locks.pop(theater_id, None)
 
     if not (disk_removed or repo_removed or db_deleted):

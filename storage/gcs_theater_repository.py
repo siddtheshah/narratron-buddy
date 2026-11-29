@@ -35,6 +35,33 @@ class GCSTheaterRepository(TheaterRepository):
     ) -> bool:
         return self._save(theater_id, source_dir, catalog_assets=catalog_assets)
 
+    def delete_theater(self, theater_id: str) -> bool:
+        """Delete theater objects from GCS and any local working mount."""
+        self.theater_path(theater_id)
+        prefix = f"theaters/{theater_id}/"
+        gcs_deleted = False
+        first_error: Exception | None = None
+        for blob in list(self._bucket.list_blobs(prefix=prefix)):
+            try:
+                blob.delete()
+                gcs_deleted = True
+            except Exception as exc:
+                logger.exception("Failed to delete GCS blob '%s' for theater '%s'", blob.name, theater_id)
+                if first_error is None:
+                    first_error = exc
+
+        local_deleted = False
+        try:
+            local_deleted = super().delete_theater(theater_id)
+        except FileNotFoundError:
+            local_deleted = False
+
+        if gcs_deleted and not local_deleted:
+            self._notify_storage_changed(theater_id)
+        if first_error is not None:
+            raise first_error
+        return gcs_deleted or local_deleted
+
     def _save(
         self, theater_id: str, source_dir: Path, *, catalog_assets: dict[str, storage.Blob] | None = None,
     ) -> bool:

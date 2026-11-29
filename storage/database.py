@@ -66,6 +66,15 @@ class TheaterStorageRecord(TypedDict):
     storage_revision: int
 
 
+class TheaterOwnershipRecord(TypedDict):
+    theater_id: str
+    owner_user_id: int
+    status: str
+    created_at: str
+    deleted_at: str | None
+    deletion_reason: str | None
+
+
 class _DictCursor:
     """Wraps a DB-API cursor so fetchone/fetchall return dicts keyed by column name.
 
@@ -658,12 +667,44 @@ class _DatabaseManagerBase:
             return dict(row) if row else None
 
     def delete_user(self, user_id: int) -> bool:
-        """Permanently delete a user account, cascading deletion to all dependent records."""
+        """Permanently delete a user account, tombstoning owned theaters and cascading dependent records."""
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
         with self._get_connection() as conn:
             cursor = conn.cursor()
+            cursor.execute(
+                "SELECT theater_id, created_at FROM theaters WHERE user_id = ?",
+                (user_id,),
+            )
+            owned_rows = cursor.fetchall()
+            for row in owned_rows:
+                theater_id = str(row["theater_id"])
+                created_at = str(row["created_at"] or now_iso)
+                cursor.execute(
+                    """
+                    INSERT INTO theater_ownership_records
+                        (theater_id, owner_user_id, status, created_at, deleted_at, deletion_reason)
+                    VALUES (?, ?, 'deleted', ?, ?, 'account_deleted')
+                    ON CONFLICT(theater_id) DO UPDATE SET
+                        status = 'deleted',
+                        deleted_at = COALESCE(theater_ownership_records.deleted_at, excluded.deleted_at),
+                        deletion_reason = COALESCE(theater_ownership_records.deletion_reason, excluded.deletion_reason)
+                    """,
+                    (theater_id, user_id, created_at, now_iso),
+                )
+            cursor.execute(
+                """
+                UPDATE theater_ownership_records
+                SET status = 'deleted',
+                    deleted_at = COALESCE(deleted_at, ?),
+                    deletion_reason = COALESCE(deletion_reason, 'account_deleted')
+                WHERE owner_user_id = ?
+                """,
+                (now_iso, user_id),
+            )
             cursor.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            deleted = bool(cursor.rowcount and cursor.rowcount > 0)
             conn.commit()
-            return bool(cursor.rowcount and cursor.rowcount > 0)
+            return deleted
 
     def get_users_by_ids(self, user_ids: Iterable[int]) -> Dict[int, Dict]:
         """Return the requested users in one batched lookup, keyed by user ID."""
@@ -1291,11 +1332,26 @@ class _DatabaseManagerBase:
 
             persistent_val = 1 if is_persistent else 0
             last_billed_val = now_iso if is_persistent else None
+            cursor.execute(
+                "SELECT owner_user_id, status FROM theater_ownership_records WHERE theater_id = ?",
+                (theater_id,),
+            )
+            existing_ownership = cursor.fetchone()
+            if existing_ownership is not None:
+                if str(existing_ownership["status"]) != "active":
+                    raise ValueError(f"Theater '{theater_id}' has been deleted and cannot be reclaimed.")
+                if int(existing_ownership["owner_user_id"]) != user_id:
+                    raise ValueError(f"Theater '{theater_id}' is owned by another account.")
             # Claim the durable theater ID before debiting.  A retry with the
             # same ID hits the primary-key constraint before it can deduct.
             cursor.execute(
                 "INSERT INTO theaters (theater_id, user_id, name, join_key, cost, created_at, is_persistent, last_billed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (theater_id, user_id, name, join_key, cost, now_iso, persistent_val, last_billed_val)
+            )
+            cursor.execute(
+                "INSERT INTO theater_ownership_records (theater_id, owner_user_id, status, created_at) "
+                "VALUES (?, ?, 'active', ?) ON CONFLICT (theater_id) DO NOTHING",
+                (theater_id, user_id, now_iso),
             )
             if cost > 0.0:
                 cursor.execute(
@@ -1727,6 +1783,67 @@ class _DatabaseManagerBase:
             rows = cursor.fetchall()
             return [str(row["theater_id"]) for row in rows]
 
+    def get_owned_theater_ids_for_cleanup(self, user_id: int) -> list[str]:
+        """Return all theater IDs currently or historically owned by the user."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT theater_id FROM theaters WHERE user_id = ?
+                UNION
+                SELECT theater_id FROM theater_ownership_records WHERE owner_user_id = ?
+                ORDER BY theater_id
+                """,
+                (user_id, user_id),
+            )
+            return [str(row["theater_id"]) for row in cursor.fetchall()]
+
+    def get_theater_ownership(self, theater_id: str) -> TheaterOwnershipRecord | None:
+        """Return persistent ownership or deletion tombstone metadata for a theater."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT theater_id, owner_user_id, status, created_at, deleted_at, deletion_reason "
+                "FROM theater_ownership_records WHERE theater_id = ?",
+                (theater_id,),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            return TheaterOwnershipRecord(
+                theater_id=str(row["theater_id"]),
+                owner_user_id=int(row["owner_user_id"]),
+                status=str(row["status"]),
+                created_at=str(row["created_at"]),
+                deleted_at=str(row["deleted_at"]) if row["deleted_at"] is not None else None,
+                deletion_reason=str(row["deletion_reason"]) if row["deletion_reason"] is not None else None,
+            )
+
+    def record_theater_tombstone(
+        self,
+        theater_id: str,
+        owner_user_id: int,
+        *,
+        reason: str = "deleted",
+    ) -> None:
+        """Persist a deletion tombstone independently of removable deployment rows."""
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO theater_ownership_records
+                    (theater_id, owner_user_id, status, created_at, deleted_at, deletion_reason)
+                VALUES (?, ?, 'deleted', ?, ?, ?)
+                ON CONFLICT(theater_id) DO UPDATE SET
+                    status = 'deleted',
+                    deleted_at = COALESCE(theater_ownership_records.deleted_at, excluded.deleted_at),
+                    deletion_reason = COALESCE(theater_ownership_records.deletion_reason, excluded.deletion_reason)
+                """,
+                (theater_id, owner_user_id, now_iso, now_iso, reason),
+            )
+            conn.commit()
+
     def get_user_theater_storage(self, user_id: int) -> list[TheaterStorageRecord]:
         """Read quota totals without touching theater directories."""
         with self._get_connection() as conn:
@@ -1770,6 +1887,22 @@ class _DatabaseManagerBase:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
+                "SELECT owner_user_id, status FROM theater_ownership_records WHERE theater_id = ?",
+                (theater_id,),
+            )
+            ownership = cursor.fetchone()
+            if ownership is not None:
+                if str(ownership["status"]) != "active":
+                    return False
+                if user_id is not None and int(ownership["owner_user_id"]) != user_id:
+                    return False
+            elif user_id is not None:
+                cursor.execute(
+                    "INSERT INTO theater_ownership_records (theater_id, owner_user_id, status, created_at) "
+                    "VALUES (?, ?, 'active', ?) ON CONFLICT (theater_id) DO NOTHING",
+                    (theater_id, user_id, now_iso),
+                )
+            cursor.execute(
                 """
                 INSERT INTO theaters (theater_id, user_id, name, exported_at)
                 VALUES (?, ?, ?, ?)
@@ -1783,11 +1916,39 @@ class _DatabaseManagerBase:
             conn.commit()
             return True
 
-    def delete_deployment(self, theater_id: str) -> bool:
+    def delete_deployment(self, theater_id: str, *, reason: str = "theater_deleted") -> bool:
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
         with self._get_connection() as conn:
             cursor = conn.cursor()
+            cursor.execute("SELECT user_id, created_at FROM theaters WHERE theater_id = ?", (theater_id,))
+            existing = cursor.fetchone()
             cursor.execute("DELETE FROM theaters WHERE theater_id = ?", (theater_id,))
             c1 = cursor.rowcount or 0
+            if existing is not None and existing["user_id"] is not None:
+                created_at = str(existing["created_at"] or now_iso)
+                cursor.execute(
+                    """
+                    INSERT INTO theater_ownership_records
+                        (theater_id, owner_user_id, status, created_at, deleted_at, deletion_reason)
+                    VALUES (?, ?, 'deleted', ?, ?, ?)
+                    ON CONFLICT(theater_id) DO UPDATE SET
+                        status = 'deleted',
+                        deleted_at = COALESCE(theater_ownership_records.deleted_at, excluded.deleted_at),
+                        deletion_reason = COALESCE(theater_ownership_records.deletion_reason, excluded.deletion_reason)
+                    """,
+                    (theater_id, int(existing["user_id"]), created_at, now_iso, reason),
+                )
+            else:
+                cursor.execute(
+                    """
+                    UPDATE theater_ownership_records
+                    SET status = 'deleted',
+                        deleted_at = COALESCE(deleted_at, ?),
+                        deletion_reason = COALESCE(deletion_reason, ?)
+                    WHERE theater_id = ?
+                    """,
+                    (now_iso, reason, theater_id),
+                )
             conn.commit()
             return c1 > 0
 

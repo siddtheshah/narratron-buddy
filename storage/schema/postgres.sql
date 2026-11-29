@@ -118,6 +118,20 @@ CREATE TABLE IF NOT EXISTS theaters (
 CREATE INDEX IF NOT EXISTS theaters_user_id_idx ON theaters(user_id);
 CREATE INDEX IF NOT EXISTS theaters_join_key_upper_idx ON theaters(UPPER(join_key));
 
+-- Persists theater ownership and deletion tombstones independently of removable
+-- deployment rows and accounts so deleted or orphaned theater packages cannot
+-- be reclaimed by another account.
+CREATE TABLE IF NOT EXISTS theater_ownership_records (
+    theater_id TEXT PRIMARY KEY,
+    owner_user_id BIGINT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted')),
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deletion_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS theater_ownership_records_owner_idx
+    ON theater_ownership_records(owner_user_id);
+
 -- NULL means this theater needs its size measured after an asset change.
 ALTER TABLE theaters ADD COLUMN IF NOT EXISTS storage_bytes BIGINT CHECK (storage_bytes >= 0);
 ALTER TABLE theaters ADD COLUMN IF NOT EXISTS storage_revision BIGINT NOT NULL DEFAULT 0;

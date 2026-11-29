@@ -1231,6 +1231,139 @@ music:
         # Deployment record must be removed
         self.assertIsNone(object_registry.db.get_deployment(theater_id))
 
+    def test_deploy_existing_theater_rejects_deleted_theater_with_retained_package(self) -> None:
+        reg_a = self.client.post("/api/auth/register", json={
+            "age_attested": True,
+            "username": "s16_owner",
+            "email": "s16_owner@example.com",
+            "password": "Password123",
+        })
+        self.assertEqual(reg_a.status_code, 200)
+        owner_id = int(reg_a.json()["user"]["id"])
+
+        create_res = self.client.post(
+            "/api/theaters/create-and-deploy",
+            data={"name": "Owner Private Stage", "style": "noir"},
+        )
+        self.assertEqual(create_res.status_code, 200)
+        theater_id: str = create_res.json()["theater_id"]
+
+        # Preserve a copy of the durable package to simulate a retained archive after deletion.
+        repo_dir: Path = object_registry.theater_repository.theater_path(theater_id)
+        ephemeral_dir: Path = object_registry.theater_manager.theater(theater_id).directory()
+        saved_meta_text = (repo_dir / "theater.json").read_text(encoding="utf-8")
+        saved_yaml_text = (repo_dir / "theater.yaml").read_text(encoding="utf-8")
+
+        # Delete the owner's account (full lifecycle cleanup + persistent deletion tombstone).
+        del_acc_res = self.client.delete("/api/users/me")
+        self.assertEqual(del_acc_res.status_code, 200)
+        self.assertFalse(ephemeral_dir.exists())
+        self.assertFalse(repo_dir.exists())
+
+        # Re-plant the durable package in repository storage to simulate a retained/quarantined package.
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        (repo_dir / "theater.json").write_text(saved_meta_text, encoding="utf-8")
+        (repo_dir / "theater.yaml").write_text(saved_yaml_text, encoding="utf-8")
+
+        # Another authenticated account knowing theater_id attempts to reclaim via deploy_existing_theater.
+        reg_b = self.client.post("/api/auth/register", json={
+            "age_attested": True,
+            "username": "s16_attacker",
+            "email": "s16_attacker@example.com",
+            "password": "Password123",
+        })
+        self.assertEqual(reg_b.status_code, 200)
+
+        with patch.object(
+            object_registry.theater_repository,
+            "reconstruct_theater",
+            wraps=object_registry.theater_repository.reconstruct_theater,
+        ) as spy_reconstruct:
+            hijack_res = self.client.post(f"/api/theaters/{theater_id}/deploy")
+
+        self.assertEqual(hijack_res.status_code, 404)
+        spy_reconstruct.assert_not_called()
+        self.assertFalse(ephemeral_dir.exists())
+        self.assertIsNone(object_registry.db.get_deployment(theater_id))
+        ownership = object_registry.db.get_theater_ownership(theater_id)
+        self.assertIsNotNone(ownership)
+        assert ownership is not None
+        self.assertEqual(ownership["owner_user_id"], owner_id)
+        self.assertEqual(ownership["status"], "deleted")
+
+    def test_deploy_existing_theater_rejects_unowned_orphan_package_without_deployment_row(self) -> None:
+        orphan_id = "orphan_pkg_999"
+        repo_dir: Path = object_registry.theater_repository.theater_path(orphan_id)
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        (repo_dir / "theater.json").write_text(
+            '{"theater_id":"orphan_pkg_999","name":"Orphan","join_key":"ORPHAN1","status":"stopped","config":{}}',
+            encoding="utf-8",
+        )
+        (repo_dir / "theater.yaml").write_text("live_agent: {}\n", encoding="utf-8")
+
+        reg_res = self.client.post("/api/auth/register", json={
+            "age_attested": True,
+            "username": "orphan_claimer",
+            "email": "orphan_claimer@example.com",
+            "password": "Password123",
+        })
+        self.assertEqual(reg_res.status_code, 200)
+
+        with patch.object(
+            object_registry.theater_repository,
+            "reconstruct_theater",
+            wraps=object_registry.theater_repository.reconstruct_theater,
+        ) as spy_reconstruct:
+            res = self.client.post(f"/api/theaters/{orphan_id}/deploy")
+
+        self.assertEqual(res.status_code, 404)
+        spy_reconstruct.assert_not_called()
+        self.assertIsNone(object_registry.db.get_deployment(orphan_id))
+        self.assertFalse(object_registry.theater_manager.theater(orphan_id).directory().exists())
+
+    def test_deploy_existing_theater_allows_owner_and_blocks_other_user(self) -> None:
+        reg_owner = self.client.post("/api/auth/register", json={
+            "age_attested": True,
+            "username": "redeploy_owner",
+            "email": "redeploy_owner@example.com",
+            "password": "Password123",
+        })
+        self.assertEqual(reg_owner.status_code, 200)
+        owner_cookies = dict(self.client.cookies)
+
+        create_res = self.client.post(
+            "/api/theaters/create-and-deploy",
+            data={"name": "Owner Redeploy Stage", "style": "fantasy"},
+        )
+        self.assertEqual(create_res.status_code, 200)
+        theater_id: str = create_res.json()["theater_id"]
+
+        # Simulate cold local working copy so owner must reconstruct from repository.
+        import shutil
+        ephemeral_dir = object_registry.theater_manager.theater(theater_id).directory()
+        shutil.rmtree(ephemeral_dir)
+        self.assertFalse(ephemeral_dir.exists())
+
+        # Another authenticated account receives 403 and does not trigger reconstruction.
+        reg_other = self.client.post("/api/auth/register", json={
+            "age_attested": True,
+            "username": "redeploy_other",
+            "email": "redeploy_other@example.com",
+            "password": "Password123",
+        })
+        self.assertEqual(reg_other.status_code, 200)
+        other_res = self.client.post(f"/api/theaters/{theater_id}/deploy")
+        self.assertEqual(other_res.status_code, 403)
+        self.assertFalse(ephemeral_dir.exists())
+
+        # Original owner can still deploy their own active theater cleanly.
+        self.client.cookies.clear()
+        self.client.cookies.update(owner_cookies)
+        owner_res = self.client.post(f"/api/theaters/{theater_id}/deploy")
+        self.assertEqual(owner_res.status_code, 200)
+        self.assertEqual(owner_res.json()["status"], "ok")
+        self.assertTrue(ephemeral_dir.exists())
+
     def test_export_assets_no_duplication(self):
         import zipfile
 

@@ -54,3 +54,7 @@ class CanvasStateService:
         state = self.states.get(theater_id)
         if state is not None:
             state.persist()
+
+    def evict(self, theater_id: str) -> bool:
+        """Evict cached canvas state for a theater."""
+        return self.states.pop(theater_id, None) is not None
