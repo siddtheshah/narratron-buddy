@@ -4,20 +4,34 @@ import { CANVAS_ORIGIN, expect, TEMPLATES_DIR, test } from '../testing/canvas_fi
 
 const AUTH_FLOW_MODULE_URL = '/static/generated/shared/auth-flow.js';
 
-test('docs sidebar and public footers link to Terms of Service and Privacy Policy', () => {
+test('docs sidebar, policy template, topbar, and public footers link to Terms of Service, Privacy Policy, and Support', () => {
   const sidebarHtml = fs.readFileSync(path.join(TEMPLATES_DIR, 'docs_sidebar.html'), 'utf-8');
   expect(sidebarHtml).toContain('href="/docs/terms"');
   expect(sidebarHtml).toContain('href="/docs/privacy"');
+  expect(sidebarHtml).toContain('href="/support"');
   expect(sidebarHtml).toContain('Terms of Service');
   expect(sidebarHtml).toContain('Privacy Policy');
+  expect(sidebarHtml).toContain('Support');
+
+  const policyHtml = fs.readFileSync(path.join(TEMPLATES_DIR, 'policy.html'), 'utf-8');
+  expect(policyHtml).toContain('href="/terms"');
+  expect(policyHtml).toContain('href="/privacy"');
+  expect(policyHtml).toContain('href="/support"');
+
+  const topbarHtml = fs.readFileSync(path.join(TEMPLATES_DIR, 'shared_topbar.html'), 'utf-8');
+  expect(topbarHtml).toContain('href="/terms"');
+  expect(topbarHtml).toContain('href="/privacy"');
+  expect(topbarHtml).toContain('href="/support"');
 
   const splashHtml = fs.readFileSync(path.join(TEMPLATES_DIR, 'join_splash.html'), 'utf-8');
   expect(splashHtml).toContain('href="/terms"');
   expect(splashHtml).toContain('href="/privacy"');
+  expect(splashHtml).toContain('href="/support"');
 
   const statsHtml = fs.readFileSync(path.join(TEMPLATES_DIR, 'stats.html'), 'utf-8');
   expect(statsHtml).toContain('href="/terms"');
   expect(statsHtml).toContain('href="/privacy"');
+  expect(statsHtml).toContain('href="/support"');
 });
 
 test('auth-flow sign up modal renders Terms of Service and Privacy Policy links', async ({

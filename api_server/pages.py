@@ -89,7 +89,11 @@ def render_shared_topbar(active_page: str = "", show_pricing: bool = False) -> s
         return template.render(active_page=active_page, show_pricing=show_pricing)
     except Exception:
         out = raw
-        docs_active = active_page in {"docs", "docs-about", "docs-ideas", "docs-theater-yaml", "docs-writing-adventures", "docs-game-packages", "docs-avatar-packages", "docs-adventures", "docs-beyond20", "docs-virtual-tabletop", "docs-terms", "docs-privacy"}
+        docs_active = active_page in {"docs", "docs-about", "docs-ideas", "docs-theater-yaml", "docs-writing-adventures", "docs-game-packages", "docs-avatar-packages", "docs-adventures", "docs-beyond20", "docs-virtual-tabletop", "docs-terms", "docs-privacy", "docs-support"}
+        out = out.replace(
+            "{% if active_page in ['docs', 'docs-about', 'docs-ideas', 'docs-theater-yaml', 'docs-writing-adventures', 'docs-game-packages', 'docs-avatar-packages', 'docs-adventures', 'docs-beyond20', 'docs-virtual-tabletop', 'docs-terms', 'docs-privacy', 'docs-support'] %}active{% endif %}",
+            "active" if docs_active else "",
+        )
         out = out.replace(
             "{% if active_page in ['docs', 'docs-about', 'docs-ideas', 'docs-theater-yaml', 'docs-writing-adventures', 'docs-game-packages', 'docs-avatar-packages', 'docs-adventures', 'docs-beyond20', 'docs-virtual-tabletop', 'docs-terms', 'docs-privacy'] %}active{% endif %}",
             "active" if docs_active else "",
@@ -110,7 +114,7 @@ def render_shared_topbar(active_page: str = "", show_pricing: bool = False) -> s
             "{% if active_page in ['docs', 'docs-about', 'docs-ideas', 'docs-theater-yaml', 'docs-writing-adventures', 'docs-adventures'] %}active{% endif %}",
             "active" if docs_active else "",
         )
-        for p in ["join", "demos", "adventures", "docs-about", "docs-ideas", "docs-virtual-tabletop", "docs-theater-yaml", "docs-writing-adventures", "docs-terms", "docs-privacy", "stats", "deploy"]:
+        for p in ["join", "demos", "adventures", "docs-about", "docs-ideas", "docs-virtual-tabletop", "docs-theater-yaml", "docs-writing-adventures", "docs-terms", "docs-privacy", "docs-support", "stats", "deploy"]:
             pattern = f"{{% if active_page == '{p}' %}}active{{% endif %}}"
             out = out.replace(pattern, "active" if active_page == p else "")
         out = re.sub(
@@ -226,6 +230,7 @@ def read_sitemap() -> Response:
         "/docs/feedback-and-reporting",
         "/terms",
         "/privacy",
+        "/support",
     ]
     locations = "".join(
         f"<url><loc>{PUBLIC_ORIGIN}{path}</loc></url>" for path in paths
@@ -498,8 +503,8 @@ def read_docs_feedback_and_reporting() -> str:
 @app.get("/terms-of-service", response_class=HTMLResponse)
 @app.get("/terms-of-use", response_class=HTMLResponse)
 @app.get("/docs/terms", response_class=HTMLResponse)
-def read_terms():
-    """Serve the Terms of Service placeholder page."""
+def read_terms() -> str:
+    """Serve the Terms of Service page."""
     doc_path = PROJECT_ROOT / "site_docs" / "terms_of_service.md"
     raw_content = doc_path.read_text(encoding="utf-8") if doc_path.exists() else ""
     terms_content = render_about_markdown(raw_content)
@@ -508,9 +513,11 @@ def read_terms():
         active_page="docs-terms",
         extra_replacements={
             "<!-- POLICY_TITLE -->": "Terms of Service",
+            "<!-- POLICY_BADGE -->": "Legal &amp; Policies",
             "<!-- POLICY_CONTENT -->": terms_content,
             "<!-- TERMS_ACTIVE -->": "active",
             "<!-- PRIVACY_ACTIVE -->": "",
+            "<!-- SUPPORT_ACTIVE -->": "",
         },
         seo_metadata=SeoMetadata(
             title="Narratron Terms of Service",
@@ -523,8 +530,8 @@ def read_terms():
 @app.get("/privacy", response_class=HTMLResponse)
 @app.get("/privacy-policy", response_class=HTMLResponse)
 @app.get("/docs/privacy", response_class=HTMLResponse)
-def read_privacy():
-    """Serve the Privacy Policy placeholder page."""
+def read_privacy() -> str:
+    """Serve the Privacy Policy page."""
     doc_path = PROJECT_ROOT / "site_docs" / "privacy_policy.md"
     raw_content = doc_path.read_text(encoding="utf-8") if doc_path.exists() else ""
     privacy_content = render_about_markdown(raw_content)
@@ -533,14 +540,42 @@ def read_privacy():
         active_page="docs-privacy",
         extra_replacements={
             "<!-- POLICY_TITLE -->": "Privacy Policy",
+            "<!-- POLICY_BADGE -->": "Legal &amp; Policies",
             "<!-- POLICY_CONTENT -->": privacy_content,
             "<!-- TERMS_ACTIVE -->": "",
             "<!-- PRIVACY_ACTIVE -->": "active",
+            "<!-- SUPPORT_ACTIVE -->": "",
         },
         seo_metadata=SeoMetadata(
             title="Narratron Privacy Policy",
             description="Read Narratron's privacy policy.",
             path="/privacy",
+        ),
+    )
+
+
+@app.get("/support", response_class=HTMLResponse)
+@app.get("/docs/support", response_class=HTMLResponse)
+def read_support() -> str:
+    """Serve the public Support page."""
+    doc_path = PROJECT_ROOT / "site_docs" / "support.md"
+    raw_content = doc_path.read_text(encoding="utf-8") if doc_path.exists() else ""
+    support_content = render_about_markdown(raw_content)
+    return render_page_template(
+        "policy.html",
+        active_page="docs-support",
+        extra_replacements={
+            "<!-- POLICY_TITLE -->": "Support",
+            "<!-- POLICY_BADGE -->": "Help &amp; Support",
+            "<!-- POLICY_CONTENT -->": support_content,
+            "<!-- TERMS_ACTIVE -->": "",
+            "<!-- PRIVACY_ACTIVE -->": "",
+            "<!-- SUPPORT_ACTIVE -->": "active",
+        },
+        seo_metadata=SeoMetadata(
+            title="Narratron Support",
+            description="Get help with Narratron accounts, billing, generation credits, abuse reporting, and data deletion.",
+            path="/support",
         ),
     )
 
@@ -560,6 +595,7 @@ def rebuild_docs_search_index() -> int:
         DocsSearchPage("Feedback and Reporting", "/docs/feedback-and-reporting", read_docs_feedback_and_reporting()),
         DocsSearchPage("Terms of Service", "/docs/terms", read_terms()),
         DocsSearchPage("Privacy Policy", "/docs/privacy", read_privacy()),
+        DocsSearchPage("Support", "/support", read_support()),
     ]
     return docs_search_index.build(pages)
 

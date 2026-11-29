@@ -88,14 +88,7 @@ const PRE_MERGE_SHIM_FILES = new Set([
 
 function renderSharedTopbar(activePage: string, showPricing: boolean): string {
   let html = fs.readFileSync(path.join(TEMPLATES_DIR, 'shared_topbar.html'), 'utf-8');
-  html = html.replace(
-    "{% if active_page == 'join' %}\r\n    <a href=\"/privacy\" class=\"deploy-nav-btn\">Privacy Policy</a>\r\n    <a href=\"/terms\" class=\"deploy-nav-btn\">Terms of Service</a>\r\n    {% endif %}",
-    '',
-  );
-  html = html.replace(
-    "{% if active_page == 'join' %}\n    <a href=\"/privacy\" class=\"deploy-nav-btn\">Privacy Policy</a>\n    <a href=\"/terms\" class=\"deploy-nav-btn\">Terms of Service</a>\n    {% endif %}",
-    '',
-  );
+  html = html.replace(/\{% if active_page == 'join' %\}([\s\S]*?)\{% endif %\}/g, '');
   html = html.replace(
     /\{% if show_pricing %\}([\s\S]*?)\{% endif %\}/g,
     showPricing ? '$1' : '',

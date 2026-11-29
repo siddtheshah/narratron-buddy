@@ -40,6 +40,7 @@ _DOC_URL_BY_FILE: dict[str, str] = {
     "docs.html": "/docs",
     "terms_of_service.md": "/docs/terms",
     "privacy_policy.md": "/docs/privacy",
+    "support.md": "/support",
 }
 
 _DOC_FILE_BY_URL: dict[str, str] = {
@@ -58,6 +59,8 @@ _DOC_FILE_BY_URL: dict[str, str] = {
     "/docs": "docs.html",
     "/docs/terms": "terms_of_service.md",
     "/docs/privacy": "privacy_policy.md",
+    "/support": "support.md",
+    "/docs/support": "support.md",
 }
 
 
@@ -79,7 +82,7 @@ def normalize_doc_links(answer: str) -> str:
 
 def ensure_doc_citation(answer: str, question: str) -> str:
     """Ensure the answer always contains a citation link to Narratron documentation."""
-    if re.search(r"\[[^\]]+\]\((?:/docs[^\)]*|https?://[^\)]*)\)", answer):
+    if re.search(r"\[[^\]]+\]\((?:/docs[^\)]*|/support[^\)]*|https?://[^\)]*)\)", answer):
         return answer
     lower = f"{question} {answer}".casefold()
     if any(k in lower for k in ["report", "feedback", "bug", "suggestion", "improvement", "malicious", "harassment"]):
@@ -98,6 +101,8 @@ def ensure_doc_citation(answer: str, question: str) -> str:
         fallback_link = "[Ideas & Recipes](/docs/ideas)"
     elif any(k in lower for k in ["terms", "policy", "privacy"]):
         fallback_link = "[Terms of Service](/docs/terms)"
+    elif any(k in lower for k in ["support", "contact", "delete account", "account deletion", "billing", "refund", "chargeback"]):
+        fallback_link = "[Narratron Support](/support)"
     else:
         fallback_link = "[Narratron Documentation](/docs)"
     return f"{answer.rstrip()}\n\nFor more details, see the {fallback_link}."

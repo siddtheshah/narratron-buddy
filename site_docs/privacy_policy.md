@@ -210,4 +210,4 @@ If you have questions, privacy requests, or concerns about this Privacy Policy, 
 
 - **Company**: Narratron LLC
 - **Privacy Email**: [narratron.app@gmail.com](mailto:narratron.app@gmail.com)
-- **Documentation & Support**: Visit our [About Page](/docs/about) or [Feedback and Reporting Guide](/docs/feedback-and-reporting).
+- **Documentation & Support**: Visit our [Support Page](/support), [About Page](/docs/about), or [Feedback and Reporting Guide](/docs/feedback-and-reporting).

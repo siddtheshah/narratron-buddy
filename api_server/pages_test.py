@@ -190,11 +190,13 @@ def test_docs_pages_render_persistent_navigation_and_search():
         pages.read_docs_virtual_tabletop(),
         pages.read_terms(),
         pages.read_privacy(),
+        pages.read_support(),
     ]:
         assert 'class="docs-sidebar"' in response
         assert 'id="docsSearch"' in response
         assert 'href="/docs/theater-yaml"' in response
         assert 'href="/docs/virtual-tabletop"' in response
+        assert 'href="/support"' in response
 
 
 def test_docs_search_indexes_rendered_content_and_returns_section_links():
@@ -601,6 +603,7 @@ class TestPolicyPages(unittest.TestCase):
                 self.assertIn("Local Canvas Recording &amp; Privacy Guarantees", html)
                 self.assertIn('id="tabTermsLink"', html)
                 self.assertIn('href="/privacy"', html)
+                self.assertIn('href="/support"', html)
 
     def test_privacy_policy_routes(self) -> None:
         """Verify all alias endpoints for Privacy Policy return 200 with expected content."""
@@ -616,13 +619,68 @@ class TestPolicyPages(unittest.TestCase):
                 self.assertIn("Microphone Access", html)
                 self.assertIn('id="tabPrivacyLink"', html)
                 self.assertIn('href="/terms"', html)
+                self.assertIn('href="/support"', html)
+
+    def test_support_routes(self) -> None:
+        """Verify /support and /docs/support return 200 with expected support content and links."""
+        support_routes = ["/support", "/docs/support"]
+        for route in support_routes:
+            with self.subTest(route=route):
+                response = self.client.get(route)
+                self.assertEqual(response.status_code, 200)
+                html = response.text
+                self.assertIn("Support · Narratron", html)
+                self.assertIn("Narratron LLC", html)
+                self.assertIn('href="mailto:narratron.app@gmail.com"', html)
+                self.assertIn("2 business days", html)
+                self.assertIn("Reporting Abuse &amp; Objectionable Content", html)
+                self.assertIn("Report Content", html)
+                self.assertIn("Feedback/Report Theater", html)
+                self.assertIn("Account &amp; Data Deletion", html)
+                self.assertIn("Delete Account", html)
+                self.assertIn("Danger zone", html)
+                self.assertIn("Billing &amp; Generation Credits Help", html)
+                self.assertIn('id="tabSupportLink"', html)
+                self.assertIn('href="/privacy"', html)
+                self.assertIn('href="/terms"', html)
+                self.assertIn('<link rel="canonical" href="https://narratron.app/support">', html)
+
+    def test_support_discoverable_in_navigation_sitemap_and_search(self) -> None:
+        """Verify /support is linked in public navigation/footers, sitemap, and docs search."""
+        join_html = self.client.get("/").text
+        self.assertIn('href="/support"', join_html)
+
+        stats_html = self.client.get("/stats").text
+        self.assertIn('href="/support"', stats_html)
+
+        about_html = self.client.get("/docs/about").text
+        self.assertIn('href="/support"', about_html)
+
+        sitemap_xml = pages.read_sitemap().body.decode()
+        self.assertIn("https://narratron.app/support", sitemap_xml)
+
+        pages.rebuild_docs_search_index()
+        results = pages.search_docs(q="narratron.app@gmail.com billing credits", limit=8)
+        self.assertTrue(
+            any(result["href"].startswith("/support") for result in results["results"]),
+            f"Expected /support in docs search results, got {results}",
+        )
 
     def test_navigation_tabs_active_states(self) -> None:
         """Verify active class toggle on the sub-nav tabs."""
         terms_res = self.client.get("/terms")
         self.assertIn('class="policy-tab active" id="tabTermsLink"', terms_res.text)
         self.assertIn('class="policy-tab " id="tabPrivacyLink"', terms_res.text)
+        self.assertIn('class="policy-tab " id="tabSupportLink"', terms_res.text)
 
         privacy_res = self.client.get("/privacy")
         self.assertIn('class="policy-tab " id="tabTermsLink"', privacy_res.text)
         self.assertIn('class="policy-tab active" id="tabPrivacyLink"', privacy_res.text)
+        self.assertIn('class="policy-tab " id="tabSupportLink"', privacy_res.text)
+
+        support_res = self.client.get("/support")
+        self.assertIn('class="policy-tab " id="tabTermsLink"', support_res.text)
+        self.assertIn('class="policy-tab " id="tabPrivacyLink"', support_res.text)
+        self.assertIn('class="policy-tab active" id="tabSupportLink"', support_res.text)
+        self.assertIn('href="/support" class="is-active"', support_res.text)
+        self.assertIn('href="/docs" class="deploy-nav-btn active"', support_res.text)

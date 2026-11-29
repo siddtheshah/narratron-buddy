@@ -200,7 +200,7 @@ If you download, install, or use the native **Narratron** mobile application (`a
 5. **Product Claims**: You and Narratron LLC acknowledge that Narratron LLC, not Apple, is responsible for addressing any claims by you or any third party relating to the Narratron app or your possession and/or use of it, including: (i) product liability claims; (ii) any claim that the app fails to conform to any applicable legal or regulatory requirement; and (iii) claims arising under consumer protection, privacy, or similar legislation.
 6. **Intellectual Property Claims**: In the event of any third-party claim that the Narratron app or your possession and use of it infringes that third party's intellectual property rights, Narratron LLC, not Apple, will be solely responsible for the investigation, defense, settlement, and discharge of any such intellectual property infringement claim.
 7. **Legal Compliance (Export Control & Sanctions)**: You represent and warrant that (i) you are not located in a country that is subject to a U.S. Government embargo, or that has been designated by the U.S. Government as a "terrorist supporting" country; and (ii) you are not listed on any U.S. Government list of prohibited or restricted parties.
-8. **Developer Name and Contact**: Any end-user questions, complaints, or claims regarding the Narratron app should be directed to **Narratron LLC** at [narratron.app@gmail.com](mailto:narratron.app@gmail.com).
+8. **Developer Name and Contact**: Any end-user questions, complaints, or claims regarding the Narratron app should be directed to **Narratron LLC** at [narratron.app@gmail.com](mailto:narratron.app@gmail.com) or through our [Support Page](/support).
 9. **Third-Party Terms of Agreement**: You must comply with applicable third-party terms of agreement when using the Narratron app (including your wireless data service agreement, AirPlay/external display terms, and the third-party provider terms listed in Section 4).
 10. **Third-Party Beneficiary**: You and Narratron LLC acknowledge and agree that **Apple, and Apple's subsidiaries, are third-party beneficiaries** of these Terms as they relate to the Narratron iOS/iPadOS app, and that upon your acceptance of these Terms, Apple will have the right (and will be deemed to have accepted the right) to enforce these Terms against you as a third-party beneficiary thereof.
 
@@ -259,4 +259,4 @@ If you have questions, support requests, or legal inquiries regarding these Term
 
 - **Operator**: Narratron LLC
 - **Support, General & Legal/DMCA Inquiries**: [narratron.app@gmail.com](mailto:narratron.app@gmail.com)
-- **Resources**: [About Narratron](/docs/about) · [Feedback and Reporting](/docs/feedback-and-reporting) · [Privacy Policy](/privacy)
+- **Resources**: [Support](/support) · [About Narratron](/docs/about) · [Feedback and Reporting](/docs/feedback-and-reporting) · [Privacy Policy](/privacy)

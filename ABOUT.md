@@ -22,6 +22,7 @@ Yes! On mobile browsers, opening a theater takes you to the touch-friendly **Nar
 ## Operator & Policies
 Hosted Narratron (`narratron.app`) is operated by **Narratron LLC**.
 
+- [Support](/support)
 - [Privacy Policy](/privacy)
 - [Terms of Service](/terms)
 - [Feedback and Reporting](/docs/feedback-and-reporting)

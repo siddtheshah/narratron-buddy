@@ -188,3 +188,14 @@ def test_avatar_packages_guide_is_discoverable_readable_and_citable(tmp_path: Pa
     for question in ("How do I build a theater avatar?", "How do avatar GLSL shaders work?"):
         assert "[Avatar Packages](/docs/avatar-packages)" in ensure_doc_citation("Use the Theater Editor.", question)
 
+
+def test_support_page_is_discoverable_readable_and_citable(tmp_path: Path) -> None:
+    tool = make_service(tmp_path)
+    tool.help_roots = tool._default_help_roots()
+    listed = tool.list_help_files()
+    assert "site_docs/support.md (doc URL: /support)" in listed
+    assert "narratron.app@gmail.com" in tool.read_help_file("/support")
+    assert normalize_doc_links("[Support](site_docs/support.md)") == "[Support](/support)"
+    assert ensure_doc_citation("See [Support](/support).", "How do I contact support?") == "See [Support](/support)."
+    assert "[Narratron Support](/support)" in ensure_doc_citation("Email us for help.", "How do I contact support?")
+
