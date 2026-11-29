@@ -220,6 +220,11 @@ struct RemoteControlsTabView: View {
                     DragGesture(minimumDistance: 0)
                         .onChanged { _ in
                             guard store.canControlLiveAgent, micHoldStart == nil else { return }
+                            if !voiceController.hasAIDataSharingConsent {
+                                micHoldStart = Date.distantPast
+                                Task { await voiceController.startTransmitting(reason: "ios_button_press") }
+                                return
+                            }
                             micHoldStart = Date()
                             if !voiceController.isTransmitting {
                                 Task { await voiceController.startTransmitting(reason: "ios_button_press") }

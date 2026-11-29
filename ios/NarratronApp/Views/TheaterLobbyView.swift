@@ -26,6 +26,7 @@ struct TheaterLobbyView: View {
     @State private var showCustomTheaterInfo = false
     @State private var storefrontCountryCode: String?
     @State private var showCreditPackages = false
+    @State private var showAIDataConsentSheet = false
     @State private var showDeleteAccountConfirmation = false
     @State private var isDeletingAccount = false
     @State private var deleteAccountError: String?
@@ -57,6 +58,9 @@ struct TheaterLobbyView: View {
             }
             .sheet(isPresented: $showCreditPackages) {
                 CreditPackagesSheet(sessionStore: sessionStore)
+            }
+            .sheet(isPresented: $showAIDataConsentSheet) {
+                AIDataConsentSheet(consentStore: sessionStore.aiConsentStore, mode: .manage())
             }
             .onChange(of: canBuyCredits) { _, allowed in
                 if !allowed { showCreditPackages = false }
@@ -92,6 +96,11 @@ struct TheaterLobbyView: View {
                         }
                         Link(destination: ServerEnvironment.production.supportURL) {
                             Label("Support", systemImage: "questionmark.circle")
+                        }
+                        Button {
+                            showAIDataConsentSheet = true
+                        } label: {
+                            Label("AI Data Sharing (\(sessionStore.aiConsentStore.statusLabel))", systemImage: "hand.raised.square")
                         }
                         Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                             Task { await sessionStore.logout() }
@@ -382,6 +391,25 @@ struct TheaterLobbyView: View {
                         .foregroundStyle(NarratronTheme.textPrimary)
                     Spacer()
                     Image(systemName: "arrow.up.right")
+                        .font(.caption)
+                        .foregroundStyle(NarratronTheme.textMuted)
+                }
+            }
+            Button {
+                showAIDataConsentSheet = true
+            } label: {
+                HStack {
+                    Label("AI Data Sharing", systemImage: "hand.raised.square")
+                        .foregroundStyle(NarratronTheme.textPrimary)
+                    Spacer()
+                    Text(sessionStore.aiConsentStore.statusLabel)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(
+                            sessionStore.aiConsentStore.hasConsent
+                                ? NarratronTheme.collabAccent
+                                : NarratronTheme.textMuted
+                        )
+                    Image(systemName: "chevron.right")
                         .font(.caption)
                         .foregroundStyle(NarratronTheme.textMuted)
                 }

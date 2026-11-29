@@ -301,3 +301,287 @@ struct ClipPreviewSheet: View {
         }
     }
 }
+
+enum AIDataConsentSheetMode {
+    case prompt(action: AIDataSharingAction, onAllow: () -> Void, onDecline: () -> Void)
+    case manage(onRevoked: (() -> Void)? = nil)
+}
+
+/// Explicit third-party AI data sharing disclosure and affirmative consent modal
+/// required by Apple App Review Guidelines 5.1.1(i) and 5.1.2(i).
+struct AIDataConsentSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var consentStore: AIDataSharingConsentStore
+    let mode: AIDataConsentSheetMode
+
+    @State private var didResolvePrompt = false
+
+    private var isPromptMode: Bool {
+        if case .prompt = mode { return true }
+        return false
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NarratronTheme.backgroundGradient
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        headerCard
+                        dataCategoriesCard
+                        providersCard
+                        privacyNoticeCard
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle(AIDataSharingDisclosure.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if isPromptMode {
+                        Button("Not Now") {
+                            declinePrompt()
+                        }
+                    } else {
+                        Button("Done") {
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                actionFooter
+            }
+            .onDisappear {
+                if case .prompt(_, _, let onDecline) = mode, !didResolvePrompt {
+                    didResolvePrompt = true
+                    onDecline()
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private var headerCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "hand.raised.square.fill")
+                    .font(.title2)
+                    .foregroundStyle(NarratronTheme.goldAccent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(AIDataSharingDisclosure.title)
+                        .font(.headline)
+                        .foregroundStyle(NarratronTheme.textPrimary)
+                    Text("Status: \(consentStore.statusLabel)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(
+                            consentStore.hasConsent
+                                ? NarratronTheme.collabAccent
+                                : NarratronTheme.goldAccent
+                        )
+                }
+                Spacer()
+            }
+
+            if case .prompt(let action, _, _) = mode {
+                Text(action.promptContextText)
+                    .font(.subheadline)
+                    .foregroundStyle(NarratronTheme.textPrimary)
+            } else {
+                Text(AIDataSharingDisclosure.summary)
+                    .font(.subheadline)
+                    .foregroundStyle(NarratronTheme.textPrimary)
+            }
+
+            if consentStore.needsReconsentForNewVersion {
+                Text("Our AI provider disclosures have been updated. Please review and re-confirm your choice.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(NarratronTheme.goldAccent)
+            }
+
+            if let updatedAt = consentStore.record?.updatedAt {
+                Text("Last updated \(updatedAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption2)
+                    .foregroundStyle(NarratronTheme.textMuted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .narratronCard(borderColor: NarratronTheme.goldAccent.opacity(0.45))
+    }
+
+    private var dataCategoriesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("What Data Is Sent to AI Providers")
+                .font(.headline)
+                .foregroundStyle(NarratronTheme.goldAccent)
+
+            ForEach(AIDataSharingDisclosure.dataCategories) { category in
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: category.systemImage)
+                        .font(.subheadline)
+                        .foregroundStyle(NarratronTheme.sceneAccent)
+                        .frame(width: 22, alignment: .center)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(category.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NarratronTheme.textPrimary)
+                        Text(category.detail)
+                            .font(.caption)
+                            .foregroundStyle(NarratronTheme.textMuted)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .narratronCard()
+    }
+
+    private var providersCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Third-Party AI Providers")
+                .font(.headline)
+                .foregroundStyle(NarratronTheme.goldAccent)
+
+            ForEach(AIDataSharingDisclosure.providers) { provider in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(provider.name)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(NarratronTheme.textPrimary)
+                    Text("Used for: \(provider.purpose)")
+                        .font(.caption)
+                        .foregroundStyle(NarratronTheme.textMuted)
+                    Text("Data shared: \(provider.dataShared)")
+                        .font(.caption)
+                        .foregroundStyle(NarratronTheme.textMuted)
+                    HStack(spacing: 14) {
+                        Link(destination: provider.privacyPolicyURL) {
+                            Label("Privacy Policy", systemImage: "arrow.up.right")
+                                .font(.caption.weight(.semibold))
+                        }
+                        if let termsURL = provider.termsURL {
+                            Link(destination: termsURL) {
+                                Label("API Terms", systemImage: "arrow.up.right")
+                                    .font(.caption.weight(.semibold))
+                            }
+                        }
+                    }
+                    .foregroundStyle(NarratronTheme.goldAccent)
+                    .padding(.top, 2)
+                }
+                if provider.id != AIDataSharingDisclosure.providers.last?.id {
+                    Divider().overlay(NarratronTheme.border)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .narratronCard()
+    }
+
+    private var privacyNoticeCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Privacy & Control")
+                .font(.headline)
+                .foregroundStyle(NarratronTheme.goldAccent)
+            Text(AIDataSharingDisclosure.termsNotice)
+                .font(.caption)
+                .foregroundStyle(NarratronTheme.textMuted)
+            Text(AIDataSharingDisclosure.revocationNotice)
+                .font(.caption)
+                .foregroundStyle(NarratronTheme.textMuted)
+            HStack(spacing: 16) {
+                Link(destination: AIDataSharingDisclosure.privacyPolicyURL()) {
+                    Label("Privacy Policy", systemImage: "hand.raised")
+                        .font(.footnote.weight(.semibold))
+                }
+                Link(destination: AIDataSharingDisclosure.termsOfUseURL()) {
+                    Label("Terms of Use", systemImage: "doc.text")
+                        .font(.footnote.weight(.semibold))
+                }
+            }
+            .foregroundStyle(NarratronTheme.goldAccent)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .narratronCard()
+    }
+
+    private var actionFooter: some View {
+        VStack(spacing: 10) {
+            switch mode {
+            case .prompt(_, let onAllow, _):
+                Button {
+                    didResolvePrompt = true
+                    consentStore.grantConsent()
+                    dismiss()
+                    onAllow()
+                } label: {
+                    Text("Allow AI Data Sharing")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(NarratronTheme.goldAccent)
+                .foregroundStyle(.black)
+
+                Button {
+                    declinePrompt()
+                } label: {
+                    Text("Not Now")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.bordered)
+                .foregroundStyle(NarratronTheme.textPrimary)
+
+            case .manage(let onRevoked):
+                if consentStore.hasConsent {
+                    Button(role: .destructive) {
+                        consentStore.revokeConsent()
+                        onRevoked?()
+                    } label: {
+                        Text("Revoke AI Data Sharing")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(NarratronTheme.dangerAccent)
+                } else {
+                    Button {
+                        consentStore.grantConsent()
+                    } label: {
+                        Text("Allow AI Data Sharing")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(NarratronTheme.goldAccent)
+                    .foregroundStyle(.black)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(NarratronTheme.surface.opacity(0.96))
+        .overlay(alignment: .top) {
+            Divider().overlay(NarratronTheme.border)
+        }
+    }
+
+    private func declinePrompt() {
+        guard case .prompt(_, _, let onDecline) = mode else {
+            dismiss()
+            return
+        }
+        if !didResolvePrompt {
+            didResolvePrompt = true
+            onDecline()
+        }
+        dismiss()
+    }
+}

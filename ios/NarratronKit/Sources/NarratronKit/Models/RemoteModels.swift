@@ -198,6 +198,16 @@ public enum OratorActionKind: String, Codable, Sendable {
     case newMusic = "new_music"
     case updateStory = "update_story"
     case updateUI = "update_ui"
+
+    /// Whether invoking this orator action transmits context/requests to third-party AI providers.
+    public var requiresAIDataSharingConsent: Bool {
+        switch self {
+        case .newImage, .newMusic, .updateStory, .updateUI:
+            return true
+        case .previousImage, .nextImage, .toggleCanvasPin, .previousMusic, .nextMusic, .toggleMusicPin:
+            return false
+        }
+    }
 }
 
 public enum VisualAssetKind: String, CaseIterable, Sendable {

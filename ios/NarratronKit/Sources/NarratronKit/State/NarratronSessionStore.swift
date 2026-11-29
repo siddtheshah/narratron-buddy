@@ -4,10 +4,19 @@ import Observation
 @MainActor
 @Observable
 public final class NarratronSessionStore {
-    public var environment: ServerEnvironment
+    public var environment: ServerEnvironment {
+        didSet {
+            if environment != oldValue {
+                aiConsentStore.setActiveAccount(userID: currentUser?.id, environment: environment)
+            }
+        }
+    }
     public var currentUser: AuthUser? {
         didSet {
-            if currentUser?.id != oldValue?.id { creditCheckoutMessage = nil }
+            if currentUser?.id != oldValue?.id {
+                creditCheckoutMessage = nil
+                aiConsentStore.setActiveAccount(userID: currentUser?.id, environment: environment)
+            }
         }
     }
     public var testingUseLocal: Bool = false
@@ -21,19 +30,23 @@ public final class NarratronSessionStore {
     public var friendTheaters: [FriendTheater] = []
 
     public let apiClient: NarratronAPIClient
+    public let aiConsentStore: AIDataSharingConsentStore
     private let userDefaults: UserDefaults
     @ObservationIgnored private var isRefreshingCreditBalance = false
     private static let serverDefaultsKey = "narratron.ios.server_origin"
 
     public init(
         apiClient: NarratronAPIClient? = nil,
-        userDefaults: UserDefaults = .standard
+        userDefaults: UserDefaults = .standard,
+        aiConsentStore: AIDataSharingConsentStore? = nil
     ) {
         self.userDefaults = userDefaults
         let savedOrigin = userDefaults.string(forKey: Self.serverDefaultsKey)
         let initialEnv = savedOrigin.flatMap(ServerEnvironment.parse) ?? .production
         self.environment = initialEnv
         self.apiClient = apiClient ?? NarratronAPIClient(environment: initialEnv)
+        self.aiConsentStore = aiConsentStore ?? AIDataSharingConsentStore(userDefaults: userDefaults)
+        self.aiConsentStore.setActiveAccount(userID: nil, environment: initialEnv)
     }
 
     public var isAuthenticated: Bool {
@@ -149,6 +162,7 @@ public final class NarratronSessionStore {
         let server = environment
         try await apiClient.deleteAccount()
         userDefaults.removeObject(forKey: pendingCreditCheckoutKey(userID: userID, server: server))
+        aiConsentStore.clearConsent(userID: userID, environment: server)
         guard environment == server, currentUser?.id == userID else { return }
         currentUser = nil
         myTheaters = []

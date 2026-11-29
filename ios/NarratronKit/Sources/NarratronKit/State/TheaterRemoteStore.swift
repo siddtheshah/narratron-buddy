@@ -73,6 +73,7 @@ public final class TheaterRemoteStore {
     public let currentUser: AuthUser?
     public let apiClient: NarratronAPIClient
     public let featureFlags: NarratronFeatureFlags
+    public let aiConsentStore: AIDataSharingConsentStore
 
     public var status: RemoteStatus?
     public var stageLatest: StageLatestState?
@@ -109,6 +110,7 @@ public final class TheaterRemoteStore {
     // Callbacks wired by the iOS app layer for native audio playback & external stage
     public var onSpeechReady: ((String, Int) -> Void)?
     public var onStatusUpdated: ((RemoteStatus) -> Void)?
+    public var onAIDataSharingConsentRequired: ((AIDataSharingAction) -> Void)?
 
     private let canvasSocket = TheaterWebSocketStream<CanvasStateSocketEvent>()
     private let doodleSocket = TheaterWebSocketStream<DoodleSocketEvent>()
@@ -128,13 +130,43 @@ public final class TheaterRemoteStore {
         joinKey: String = "",
         currentUser: AuthUser?,
         apiClient: NarratronAPIClient,
-        featureFlags: NarratronFeatureFlags = .default
+        featureFlags: NarratronFeatureFlags = .default,
+        aiConsentStore: AIDataSharingConsentStore = AIDataSharingConsentStore()
     ) {
         self.theaterID = theaterID
         self.joinKey = joinKey
         self.currentUser = currentUser
         self.apiClient = apiClient
         self.featureFlags = featureFlags
+        self.aiConsentStore = aiConsentStore
+    }
+
+    public var hasAIDataSharingConsent: Bool {
+        aiConsentStore.hasConsent
+    }
+
+    /// Checks whether the active user has granted third-party AI data sharing consent
+    /// for the current disclosure version. When denied, notifies the UI consent prompt
+    /// handler (or shows a toast if no interactive prompt handler is attached) and returns `false`.
+    @discardableResult
+    public func requireAIDataSharingConsent(for action: AIDataSharingAction) -> Bool {
+        guard aiConsentStore.hasConsent else {
+            if let handler = onAIDataSharingConsentRequired {
+                handler(action)
+            } else {
+                showToast("Allow third-party AI data sharing before using AI features.", kind: .error)
+            }
+            return false
+        }
+        return true
+    }
+
+    public static func isSuggestionMessage(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let firstToken = trimmed.split(maxSplits: 1, whereSeparator: \.isWhitespace).first else {
+            return false
+        }
+        return firstToken.lowercased() == "/suggest"
     }
 
     // MARK: - Role-Gated Permissions (matching frontend/remote/remote.ts)
@@ -395,12 +427,23 @@ public final class TheaterRemoteStore {
     public func toggleAgent() async {
         guard let current = status else { return }
         let start = !current.agentRunning
+        if start {
+            guard requireAIDataSharingConsent(for: .startAgent) else { return }
+        }
         await performControlAction(successMessage: start ? "Agent started." : "Agent stopped.") {
             if start {
                 try await self.apiClient.startAgent(theaterID: self.theaterID)
             } else {
                 try await self.apiClient.stopAgent(theaterID: self.theaterID)
             }
+        }
+    }
+
+    /// Stops an active live AI agent session when the active orator revokes AI data sharing consent.
+    public func stopAgentForConsentRevocation() async {
+        guard status?.agentRunning == true, isOrator else { return }
+        await performControlAction(successMessage: "AI data sharing revoked. Live agent stopped.") {
+            try await self.apiClient.stopAgent(theaterID: self.theaterID)
         }
     }
 
@@ -413,6 +456,9 @@ public final class TheaterRemoteStore {
     }
 
     public func triggerOratorAction(_ action: OratorActionKind) async {
+        if action.requiresAIDataSharingConsent {
+            guard requireAIDataSharingConsent(for: .generateMedia(action)) else { return }
+        }
         await performControlAction(successMessage: nil) {
             try await self.apiClient.triggerOratorAction(theaterID: self.theaterID, action: action)
         }
@@ -424,6 +470,7 @@ public final class TheaterRemoteStore {
             showToast("Enter an instruction first.", kind: .error)
             return false
         }
+        guard requireAIDataSharingConsent(for: .typedDirection) else { return false }
         return await performControlAction(successMessage: "Instruction sent.") {
             try await self.apiClient.sendOratorCommand(theaterID: self.theaterID, text: trimmed)
         }
@@ -647,6 +694,10 @@ public final class TheaterRemoteStore {
     public func sendChatMessage(_ text: String, asSuggestion: Bool = false) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        let isSuggestion = asSuggestion || Self.isSuggestionMessage(trimmed)
+        if isSuggestion {
+            guard requireAIDataSharingConsent(for: .chatSuggestion) else { return false }
+        }
         let body = asSuggestion ? "/suggest \(trimmed)" : trimmed
         let author = currentUser?.username ?? "Mobile Guest"
         do {

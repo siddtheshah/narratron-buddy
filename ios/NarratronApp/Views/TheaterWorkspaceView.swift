@@ -20,6 +20,9 @@ struct TheaterWorkspaceView: View {
     @State private var showCommandSheet = false
     @State private var showMirroringSheet = false
     @State private var showClipPreview = false
+    @State private var pendingConsentAction: AIDataSharingAction?
+    @State private var actionToResumeAfterConsent: AIDataSharingAction?
+    @State private var showManageAIDataConsent = false
     @State private var pathMonitor: NWPathMonitor?
     @State private var previewImage: UIImage?
     @FocusState private var isChatDraftFocused: Bool
@@ -32,7 +35,8 @@ struct TheaterWorkspaceView: View {
                 theaterID: route.theaterID,
                 joinKey: route.joinKey,
                 currentUser: sessionStore.currentUser,
-                apiClient: sessionStore.apiClient
+                apiClient: sessionStore.apiClient,
+                aiConsentStore: sessionStore.aiConsentStore
             )
         )
     }
@@ -76,6 +80,18 @@ struct TheaterWorkspaceView: View {
                 }
 
                 Button {
+                    showManageAIDataConsent = true
+                } label: {
+                    Image(systemName: sessionStore.aiConsentStore.hasConsent ? "hand.raised.square.fill" : "hand.raised.square")
+                        .foregroundStyle(
+                            sessionStore.aiConsentStore.hasConsent
+                                ? NarratronTheme.collabAccent
+                                : NarratronTheme.goldAccent
+                        )
+                }
+                .accessibilityLabel("AI Data Sharing Settings")
+
+                Button {
                     showMirroringSheet = true
                 } label: {
                     Image(systemName: externalDisplay.isExternalDisplayConnected ? "tv.fill" : "tv")
@@ -99,6 +115,35 @@ struct TheaterWorkspaceView: View {
                 externalDisplay: externalDisplay,
                 pipController: pipController,
                 voiceController: voiceController
+            )
+        }
+        .sheet(item: $pendingConsentAction, onDismiss: {
+            if let action = actionToResumeAfterConsent {
+                actionToResumeAfterConsent = nil
+                if sessionStore.aiConsentStore.hasConsent {
+                    resumeActionAfterConsent(action)
+                }
+            }
+        }) { action in
+            AIDataConsentSheet(
+                consentStore: sessionStore.aiConsentStore,
+                mode: .prompt(
+                    action: action,
+                    onAllow: {
+                        actionToResumeAfterConsent = action
+                        pendingConsentAction = nil
+                    },
+                    onDecline: {
+                        actionToResumeAfterConsent = nil
+                        pendingConsentAction = nil
+                    }
+                )
+            )
+        }
+        .sheet(isPresented: $showManageAIDataConsent) {
+            AIDataConsentSheet(
+                consentStore: sessionStore.aiConsentStore,
+                mode: .manage()
             )
         }
         .fullScreenCover(isPresented: $showClipPreview) {
@@ -133,14 +178,22 @@ struct TheaterWorkspaceView: View {
         .onChange(of: store.isOrator) { _, isOrator in
             if !isOrator { voiceController.endVoiceSession(reason: "baton_changed") }
         }
+        .onChange(of: sessionStore.aiConsentStore.hasConsent) { wasConsented, isConsented in
+            if wasConsented && !isConsented {
+                handleConsentRevoked()
+            }
+        }
         .onDisappear {
             store.stop()
             watchAudio.stopAll()
             pipController.stop()
             voiceController.endVoiceSession(reason: "view_closed")
+            voiceController.clearConsentObserver()
             voiceController.canStartVoice = nil
+            voiceController.onAIDataSharingConsentRequired = nil
             voiceController.onStateChanged = nil
             voiceController.onToast = nil
+            store.onAIDataSharingConsentRequired = nil
             store.onSpeechReady = nil
             store.onStatusUpdated = nil
             hardwareInput.onMicPressed = nil
@@ -262,7 +315,7 @@ struct TheaterWorkspaceView: View {
                     showMusicSheet = true
                     Task { await store.loadPlaylists() }
                 },
-                onOpenCommand: { showCommandSheet = true },
+                onOpenCommand: { openCommandComposerIfConsented() },
                 onPreviewClip: { showClipPreview = true }
             )
         case .watch:
@@ -272,7 +325,7 @@ struct TheaterWorkspaceView: View {
                 watchAudio: watchAudio,
                 previewImage: previewImage,
                 isChatDraftFocused: $isChatDraftFocused,
-                onOpenCommand: { showCommandSheet = true }
+                onOpenCommand: { openCommandComposerIfConsented() }
             )
         case .party:
             PartyTabView(store: store)
@@ -385,10 +438,17 @@ struct TheaterWorkspaceView: View {
         voiceController.configure(
             theaterID: route.theaterID,
             environment: env,
-            bearerToken: token
+            bearerToken: token,
+            aiConsentStore: sessionStore.aiConsentStore
         )
         voiceController.canStartVoice = { [weak store] in
             store?.canControlLiveAgent == true
+        }
+        voiceController.onAIDataSharingConsentRequired = { action in
+            presentConsentPrompt(for: action)
+        }
+        store.onAIDataSharingConsentRequired = { action in
+            presentConsentPrompt(for: action)
         }
         watchAudio.configure(environment: env, bearerToken: token)
 
@@ -472,5 +532,45 @@ struct TheaterWorkspaceView: View {
             }
         }
         monitor.start(queue: DispatchQueue.global(qos: .utility))
+    }
+
+    private func openCommandComposerIfConsented() {
+        if store.requireAIDataSharingConsent(for: .typedDirection) {
+            showCommandSheet = true
+        }
+    }
+
+    private func presentConsentPrompt(for action: AIDataSharingAction) {
+        if showCommandSheet {
+            showCommandSheet = false
+        }
+        if !showManageAIDataConsent && pendingConsentAction == nil {
+            pendingConsentAction = action
+        }
+    }
+
+    private func resumeActionAfterConsent(_ action: AIDataSharingAction) {
+        switch action {
+        case .startAgent:
+            Task { await store.toggleAgent() }
+        case .liveVoice:
+            Task { await voiceController.startTransmitting(reason: "ai_consent_granted") }
+        case .backgroundVoice:
+            Task { await voiceController.setBackgroundVoiceArmed(true) }
+        case .typedDirection:
+            showCommandSheet = true
+        case .chatSuggestion:
+            store.showToast("AI data sharing allowed. Tap Send to submit your suggestion.", kind: .info)
+        case .generateMedia(let kind):
+            Task { await store.triggerOratorAction(kind) }
+        }
+    }
+
+    private func handleConsentRevoked() {
+        showCommandSheet = false
+        actionToResumeAfterConsent = nil
+        pendingConsentAction = nil
+        voiceController.endVoiceSession(reason: "ai_consent_revoked")
+        Task { await store.stopAgentForConsentRevocation() }
     }
 }

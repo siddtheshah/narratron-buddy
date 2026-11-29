@@ -27,12 +27,16 @@ public final class LiveVoiceController {
 
     public var isTransmitting: Bool { mode == .transmitting }
     public var isSessionOpen: Bool { mode != .inactive }
+    public var hasAIDataSharingConsent: Bool { aiConsentStore?.hasConsent == true }
 
     public var onToast: ((String, RemoteToast.Kind) -> Void)?
     public var onStateChanged: ((VoiceSessionMode) -> Void)?
     public var canStartVoice: (() -> Bool)?
+    public var onAIDataSharingConsentRequired: ((AIDataSharingAction) -> Void)?
 
     private let agentSocket = AgentLiveSocketClient()
+    private var aiConsentStore: AIDataSharingConsentStore?
+    private var consentRevocationObserverID: UUID?
     private var audioEngine: AVAudioEngine?
     private var opusEncoder: OpusStreamEncoder?
     private var activeTheaterID: String?
@@ -69,11 +73,38 @@ public final class LiveVoiceController {
     public func configure(
         theaterID: String,
         environment: ServerEnvironment,
-        bearerToken: String?
+        bearerToken: String?,
+        aiConsentStore: AIDataSharingConsentStore? = nil
     ) {
+        clearConsentObserver()
         self.activeTheaterID = theaterID
         self.activeEnvironment = environment
         self.activeToken = bearerToken
+        self.aiConsentStore = aiConsentStore
+        if let aiConsentStore {
+            consentRevocationObserverID = aiConsentStore.addRevocationObserver { [weak self] in
+                self?.endVoiceSession(reason: "ai_consent_revoked")
+            }
+        }
+    }
+
+    public func clearConsentObserver() {
+        if let observerID = consentRevocationObserverID {
+            aiConsentStore?.removeRevocationObserver(observerID)
+            consentRevocationObserverID = nil
+        }
+    }
+
+    private func requireAIDataSharingConsent(for action: AIDataSharingAction) -> Bool {
+        guard hasAIDataSharingConsent else {
+            if let handler = onAIDataSharingConsentRequired {
+                handler(action)
+            } else {
+                onToast?("Allow third-party AI data sharing before using live voice.", .error)
+            }
+            return false
+        }
+        return true
     }
 
     public func toggleMicrophone(reason: String = "user_toggle") async {
@@ -97,6 +128,7 @@ public final class LiveVoiceController {
             return
         }
         guard pendingStart == nil, canStartVoice?() == true else { return }
+        guard requireAIDataSharingConsent(for: .backgroundVoice) else { return }
         isBackgroundVoiceArmed = true
         if mode == .inactive, await openVoiceSession(startMuted: true) {
             mode = .armedMuted
@@ -107,6 +139,7 @@ public final class LiveVoiceController {
 
     public func startTransmitting(reason: String = "ios_mic") async {
         guard mode != .transmitting, pendingStart == nil, canStartVoice?() == true else { return }
+        guard requireAIDataSharingConsent(for: .liveVoice) else { return }
         statusError = nil
 
         if mode == .inactive {
@@ -183,7 +216,7 @@ public final class LiveVoiceController {
     }
 
     public func sendScreenFrame(jpegData: Data) {
-        guard agentSocket.isConnected else { return }
+        guard hasAIDataSharingConsent, agentSocket.isConnected else { return }
         agentSocket.sendImageFrame(jpegData: jpegData)
     }
 
@@ -198,6 +231,10 @@ public final class LiveVoiceController {
     }
 
     private func openVoiceSession(startMuted: Bool) async -> Bool {
+        guard hasAIDataSharingConsent else {
+            isBackgroundVoiceArmed = false
+            return false
+        }
         let start = UUID()
         pendingStart = start
         preparingToTransmit = !startMuted
@@ -205,7 +242,7 @@ public final class LiveVoiceController {
         guard pendingStart == start else { return false }
         pendingStart = nil
         preparingToTransmit = false
-        guard !Task.isCancelled, canStartVoice?() == true, let theaterID = activeTheaterID else {
+        guard !Task.isCancelled, hasAIDataSharingConsent, canStartVoice?() == true, let theaterID = activeTheaterID else {
             isBackgroundVoiceArmed = false
             return false
         }

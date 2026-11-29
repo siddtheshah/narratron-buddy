@@ -356,9 +356,11 @@ struct WatchTabView: View {
 
     private func sendChat(asSuggestion: Bool) {
         let outgoing = chatDraft
-        chatDraft = ""
         Task {
-            _ = await store.sendChatMessage(outgoing, asSuggestion: asSuggestion)
+            let sent = await store.sendChatMessage(outgoing, asSuggestion: asSuggestion)
+            if sent {
+                chatDraft = ""
+            }
         }
     }
 }

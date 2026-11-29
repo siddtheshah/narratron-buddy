@@ -26,6 +26,9 @@ public final class NarratronCommandRouter {
             guard let voice = self?.activeVoiceController else {
                 return "Open a Narratron theater first."
             }
+            if !voice.isTransmitting && !voice.hasAIDataSharingConsent {
+                return "Allow third-party AI data sharing in Narratron first."
+            }
             await voice.toggleMicrophone(reason: "app_intent")
             return voice.isTransmitting ? "Narratron mic listening." : "Narratron mic muted."
         }
@@ -34,6 +37,9 @@ public final class NarratronCommandRouter {
                 return "Open a Narratron theater first."
             }
             if listening {
+                guard voice.hasAIDataSharingConsent else {
+                    return "Allow third-party AI data sharing in Narratron first."
+                }
                 await voice.startTransmitting(reason: "app_intent")
                 return voice.isTransmitting ? "Narratron mic listening." : "Narratron mic could not start."
             } else {
@@ -48,6 +54,9 @@ public final class NarratronCommandRouter {
         bridge.onOratorAction = { [weak self] action in
             guard let store = self?.activeRemoteStore else {
                 return "Open a Narratron theater first."
+            }
+            if action.requiresAIDataSharingConsent && !store.hasAIDataSharingConsent {
+                return "Allow third-party AI data sharing in Narratron first."
             }
             await store.triggerOratorAction(action)
             return "Sent \(action.rawValue)."
