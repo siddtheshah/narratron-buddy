@@ -24,8 +24,23 @@ class ChatManager:
         if len(self.messages) > 100:
             self.messages.pop(0)
 
-    def get_messages(self):
-        return self.messages
+    def get_messages(self, blocked_authors: frozenset[str] = frozenset()) -> list[dict]:
+        if not blocked_authors:
+            return self.messages
+        return [
+            message for message in self.messages
+            if not self._is_message_from_blocked_author(message, blocked_authors)
+        ]
+
+    @staticmethod
+    def _is_message_from_blocked_author(message: dict, blocked_authors: frozenset[str]) -> bool:
+        profile_username = message.get("profile_username")
+        if type(profile_username) is str and profile_username.strip().lower() in blocked_authors:
+            return True
+        author = message.get("author")
+        if type(author) is str and author.strip().lower() in blocked_authors:
+            return True
+        return False
 
     # ------------------------------------------------------------------
     # Suggestion engine
@@ -91,7 +106,7 @@ class ChatManager:
         suggestion["upvotes"].add(voter)
         return True
 
-    def get_suggestions(self) -> list[dict]:
+    def get_suggestions(self, blocked_authors: frozenset[str] = frozenset()) -> list[dict]:
         """Return all active suggestions sorted by descending upvote count
         then ascending creation time.
         """
@@ -99,7 +114,13 @@ class ChatManager:
             self.suggestions.values(),
             key=lambda s: (-len(s["upvotes"]), s["created_at"]),
         )
-        return [self._serialize_suggestion(s) for s in items]
+        if not blocked_authors:
+            return [self._serialize_suggestion(s) for s in items]
+        return [
+            self._serialize_suggestion(s)
+            for s in items
+            if str(s["author"]).strip().lower() not in blocked_authors
+        ]
 
     def consume_top_suggestion(self) -> Optional[dict]:
         """Accept the top-ranked suggestion, retaining its message in chat."""

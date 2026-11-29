@@ -352,6 +352,20 @@ def _extract_candidate_join_key(
     return _canvas_access_grants(request).get(theater_id)
 
 
+def _is_blocked_by_theater_owner(
+    deployment: Optional[dict],
+    current_user: Optional[dict],
+) -> bool:
+    """Return True when the authenticated viewer is blocked by the theater owner."""
+    if not deployment or not current_user:
+        return False
+    owner_id = deployment.get("user_id")
+    viewer_id = current_user.get("id")
+    if owner_id is None or viewer_id is None or int(owner_id) == int(viewer_id):
+        return False
+    return object_registry.db.is_user_blocked(int(owner_id), int(viewer_id)) is True
+
+
 def _require_canvas_access(
     request: Request, theater_id: str, join_key: Optional[str] = None
 ) -> dict:
@@ -371,6 +385,8 @@ def _require_canvas_access(
     else:
         def resolve() -> tuple[Optional[dict], bool]:
             deployment = object_registry.db.get_deployment(theater_id)
+            if _is_blocked_by_theater_owner(deployment, current_user):
+                return (deployment, False)
             return (
                 deployment,
                 bool(deployment) and can_access_agent_websocket(
@@ -412,6 +428,8 @@ async def _require_canvas_access_async(
     else:
         def resolve() -> tuple[Optional[dict], bool]:
             deployment = object_registry.db.get_deployment(theater_id)
+            if _is_blocked_by_theater_owner(deployment, current_user):
+                return (deployment, False)
             return (
                 deployment,
                 bool(deployment) and can_access_agent_websocket(

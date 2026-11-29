@@ -15,6 +15,7 @@ from api_server.shared import _auth_token_from_request, app, get_current_user, g
 from api_server.theater_access_cache import theater_access_cache
 
 from services.account_lifecycle import AccountLifecycleService
+from services.content_filter import DEFAULT_REJECTION_MESSAGE, default_content_filter
 from services.generation_billing import billing_locks, MAX_CONCURRENT_GENERATION_JOBS, GENERATION_SLOT_TTL_SECONDS
 from services.theater_checkout import checkout_locks
 from services.theater_image_generation import generate_theater_image
@@ -144,6 +145,9 @@ def update_my_profile(payload: ProfileUpdate, request: Request):
     user = get_current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required.")
+    moderation = default_content_filter.check_text(payload.bio)
+    if not moderation.allowed:
+        raise HTTPException(status_code=400, detail=moderation.reason or DEFAULT_REJECTION_MESSAGE)
     try:
         object_registry.db.update_user_profile(user["id"], payload.bio, payload.stats_visible, payload.profile_color)
     except ValueError as exc:

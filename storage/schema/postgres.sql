@@ -38,6 +38,14 @@ CREATE TABLE IF NOT EXISTS friendships (
     CHECK (requester_id = user_low OR requester_id = user_high)
 );
 CREATE INDEX IF NOT EXISTS friendships_high_idx ON friendships(user_high);
+CREATE TABLE IF NOT EXISTS user_blocks (
+    blocker_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    blocked_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (blocker_user_id, blocked_user_id),
+    CHECK (blocker_user_id <> blocked_user_id)
+);
+CREATE INDEX IF NOT EXISTS user_blocks_blocked_idx ON user_blocks(blocked_user_id);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS total_live_agent_tool_calls INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS total_character_voiced_turns INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS total_interactive_canvas_used INTEGER NOT NULL DEFAULT 0;

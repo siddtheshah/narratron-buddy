@@ -75,6 +75,12 @@ class TheaterOwnershipRecord(TypedDict):
     deletion_reason: str | None
 
 
+class BlockedUserRecord(TypedDict):
+    user_id: int
+    username: str
+    blocked_at: str
+
+
 class _DictCursor:
     """Wraps a DB-API cursor so fetchone/fetchall return dicts keyed by column name.
 
@@ -775,6 +781,15 @@ class _DatabaseManagerBase:
             if user_id == target_id:
                 raise ValueError("You cannot friend yourself.")
             pair = (min(user_id, target_id), max(user_id, target_id))
+            if action in {"request", "accept"}:
+                cursor.execute(
+                    "SELECT 1 FROM user_blocks "
+                    "WHERE (blocker_user_id = ? AND blocked_user_id = ?) "
+                    "   OR (blocker_user_id = ? AND blocked_user_id = ?) LIMIT 1",
+                    (user_id, target_id, target_id, user_id),
+                )
+                if cursor.fetchone() is not None:
+                    raise ValueError("Cannot update friendship while a user block is active.")
             if action == "request":
                 cursor.execute(
                     "INSERT INTO friendships (user_low, user_high, requester_id) VALUES (?, ?, ?) ON CONFLICT (user_low, user_high) DO NOTHING",
@@ -791,6 +806,155 @@ class _DatabaseManagerBase:
                 cursor.execute("DELETE FROM friendships WHERE user_low = ? AND user_high = ?", pair)
             else:
                 raise ValueError("Unknown friend action.")
+
+    def block_user(self, blocker_user_id: int, blocked_username: str) -> BlockedUserRecord:
+        """Persistently block *blocked_username* for *blocker_user_id* (idempotent)."""
+        clean_username = blocked_username.strip()
+        if not clean_username:
+            raise ValueError("Username is required.")
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT id, username FROM users WHERE LOWER(username) = LOWER(?)",
+                (clean_username,),
+            )
+            target = cursor.fetchone()
+            if target is None:
+                raise LookupError("User not found.")
+            target_id = int(target["id"])
+            target_username = str(target["username"])
+            if blocker_user_id == target_id:
+                raise ValueError("You cannot block yourself.")
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            cursor.execute(
+                "INSERT INTO user_blocks (blocker_user_id, blocked_user_id, created_at) "
+                "VALUES (?, ?, ?) ON CONFLICT (blocker_user_id, blocked_user_id) DO NOTHING",
+                (blocker_user_id, target_id, now_iso),
+            )
+            pair = (min(blocker_user_id, target_id), max(blocker_user_id, target_id))
+            cursor.execute(
+                "DELETE FROM friendships WHERE user_low = ? AND user_high = ?",
+                pair,
+            )
+            cursor.execute(
+                "SELECT created_at FROM user_blocks WHERE blocker_user_id = ? AND blocked_user_id = ?",
+                (blocker_user_id, target_id),
+            )
+            row = cursor.fetchone()
+            blocked_at = str(row["created_at"]) if row is not None else now_iso
+            conn.commit()
+            return {
+                "user_id": target_id,
+                "username": target_username,
+                "blocked_at": blocked_at,
+            }
+
+    def block_user_by_id(self, blocker_user_id: int, blocked_user_id: int) -> BlockedUserRecord:
+        """Persistently block *blocked_user_id* for *blocker_user_id* (idempotent)."""
+        if blocker_user_id == blocked_user_id:
+            raise ValueError("You cannot block yourself.")
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT id, username FROM users WHERE id = ?", (blocked_user_id,))
+            target = cursor.fetchone()
+            if target is None:
+                raise LookupError("User not found.")
+            target_id = int(target["id"])
+            target_username = str(target["username"])
+            now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            cursor.execute(
+                "INSERT INTO user_blocks (blocker_user_id, blocked_user_id, created_at) "
+                "VALUES (?, ?, ?) ON CONFLICT (blocker_user_id, blocked_user_id) DO NOTHING",
+                (blocker_user_id, target_id, now_iso),
+            )
+            pair = (min(blocker_user_id, target_id), max(blocker_user_id, target_id))
+            cursor.execute(
+                "DELETE FROM friendships WHERE user_low = ? AND user_high = ?",
+                pair,
+            )
+            cursor.execute(
+                "SELECT created_at FROM user_blocks WHERE blocker_user_id = ? AND blocked_user_id = ?",
+                (blocker_user_id, target_id),
+            )
+            row = cursor.fetchone()
+            blocked_at = str(row["created_at"]) if row is not None else now_iso
+            conn.commit()
+            return {
+                "user_id": target_id,
+                "username": target_username,
+                "blocked_at": blocked_at,
+            }
+
+    def unblock_user(self, blocker_user_id: int, blocked_username: str) -> bool:
+        """Idempotently remove a user block by username."""
+        clean_username = blocked_username.strip()
+        if not clean_username:
+            return False
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM user_blocks "
+                "WHERE blocker_user_id = ? "
+                "  AND blocked_user_id IN (SELECT id FROM users WHERE LOWER(username) = LOWER(?))",
+                (blocker_user_id, clean_username),
+            )
+            conn.commit()
+            return bool(cursor.rowcount and cursor.rowcount > 0)
+
+    def unblock_user_by_id(self, blocker_user_id: int, blocked_user_id: int) -> bool:
+        """Idempotently remove a user block by user ID."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "DELETE FROM user_blocks WHERE blocker_user_id = ? AND blocked_user_id = ?",
+                (blocker_user_id, blocked_user_id),
+            )
+            conn.commit()
+            return bool(cursor.rowcount and cursor.rowcount > 0)
+
+    def list_blocked_users(self, blocker_user_id: int) -> list[BlockedUserRecord]:
+        """List all users blocked by *blocker_user_id*, newest first."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """SELECT u.id AS user_id, u.username, b.created_at AS blocked_at
+                FROM user_blocks b
+                JOIN users u ON u.id = b.blocked_user_id
+                WHERE b.blocker_user_id = ?
+                ORDER BY b.created_at DESC, LOWER(u.username) ASC""",
+                (blocker_user_id,),
+            )
+            return [
+                {
+                    "user_id": int(row["user_id"]),
+                    "username": str(row["username"]),
+                    "blocked_at": str(row["blocked_at"]),
+                }
+                for row in cursor.fetchall()
+            ]
+
+    def get_blocked_usernames(self, blocker_user_id: int) -> frozenset[str]:
+        """Return lowercased usernames of users blocked by *blocker_user_id*."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """SELECT LOWER(u.username) AS username_lower
+                FROM user_blocks b
+                JOIN users u ON u.id = b.blocked_user_id
+                WHERE b.blocker_user_id = ?""",
+                (blocker_user_id,),
+            )
+            return frozenset(str(row["username_lower"]) for row in cursor.fetchall())
+
+    def is_user_blocked(self, blocker_user_id: int, target_user_id: int) -> bool:
+        """Return True when *blocker_user_id* has blocked *target_user_id*."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT 1 FROM user_blocks WHERE blocker_user_id = ? AND blocked_user_id = ? LIMIT 1",
+                (blocker_user_id, target_user_id),
+            )
+            return cursor.fetchone() is not None
 
     def get_friendships(self, user_id: int) -> list[dict[str, JsonValue]]:
         """List accepted friends and incoming/outgoing requests without private data."""
@@ -817,8 +981,13 @@ class _DatabaseManagerBase:
                 JOIN theaters t ON t.user_id = u.id
                 WHERE (f.user_low = ? OR f.user_high = ?) AND f.status = 'accepted'
                   AND t.join_key IS NOT NULL AND t.join_key <> ''
+                  AND NOT EXISTS (
+                      SELECT 1 FROM user_blocks b
+                      WHERE (b.blocker_user_id = ? AND b.blocked_user_id = u.id)
+                         OR (b.blocker_user_id = u.id AND b.blocked_user_id = ?)
+                  )
                 ORDER BY LOWER(u.username), t.name, t.theater_id""",
-                (user_id, user_id, user_id),
+                (user_id, user_id, user_id, user_id, user_id),
             )
             return [dict(row) for row in cursor.fetchall()]
 
@@ -2456,6 +2625,27 @@ class _DatabaseManagerBase:
 
     async def delete_user_stamp_async(self, stamp_id: int, user_id: int) -> bool:
         return await asyncio.to_thread(self.delete_user_stamp, stamp_id, user_id)
+
+    async def block_user_async(self, blocker_user_id: int, blocked_username: str) -> BlockedUserRecord:
+        return await asyncio.to_thread(self.block_user, blocker_user_id, blocked_username)
+
+    async def block_user_by_id_async(self, blocker_user_id: int, blocked_user_id: int) -> BlockedUserRecord:
+        return await asyncio.to_thread(self.block_user_by_id, blocker_user_id, blocked_user_id)
+
+    async def unblock_user_async(self, blocker_user_id: int, blocked_username: str) -> bool:
+        return await asyncio.to_thread(self.unblock_user, blocker_user_id, blocked_username)
+
+    async def unblock_user_by_id_async(self, blocker_user_id: int, blocked_user_id: int) -> bool:
+        return await asyncio.to_thread(self.unblock_user_by_id, blocker_user_id, blocked_user_id)
+
+    async def list_blocked_users_async(self, blocker_user_id: int) -> list[BlockedUserRecord]:
+        return await asyncio.to_thread(self.list_blocked_users, blocker_user_id)
+
+    async def get_blocked_usernames_async(self, blocker_user_id: int) -> frozenset[str]:
+        return await asyncio.to_thread(self.get_blocked_usernames, blocker_user_id)
+
+    async def is_user_blocked_async(self, blocker_user_id: int, target_user_id: int) -> bool:
+        return await asyncio.to_thread(self.is_user_blocked, blocker_user_id, target_user_id)
 
     def acquire_generation_slot(
         self,

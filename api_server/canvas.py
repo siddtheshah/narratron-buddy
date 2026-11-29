@@ -29,6 +29,7 @@ from components.canvas.doodle_state import DoodleSnapshot
 from components.canvas.ui_state import CanvasGameAction
 from game_engine.game_state import GameAction, StaleGameAction, UnauthorizedGameAction
 from pydantic import JsonValue, ValidationError
+from services.content_filter import DEFAULT_REJECTION_MESSAGE, default_content_filter
 
 logger = logging.getLogger(__name__)
 
@@ -513,6 +514,17 @@ async def _apply_doodle_message(state: CanvasStateManager, data: dict[str, JsonV
             or font not in allowed_fonts or type(color) is not str or len(str(color)) > 32
         ):
             return
+        moderation = default_content_filter.check_text(str(text))
+        if not moderation.allowed:
+            await sender.send_json(
+                {
+                    "type": "text_annotation_rejected",
+                    "client_message_id": message_id,
+                    "detail": moderation.reason or DEFAULT_REJECTION_MESSAGE,
+                }
+            )
+            await acknowledge()
+            return
         action: dict[str, str | float] = {
             "type": "text", "id": annotation_id, "x": x, "y": y, "text": str(text).strip(),
             "color": str(color), "size": size, "font": str(font),
@@ -781,17 +793,30 @@ def get_page_doodles(request: Request, theater_id: str, page_id: str,
     return doodles.snapshot()
 
 
+def _blocked_usernames_for_request(request: Request) -> frozenset[str]:
+    """Return lowercased usernames blocked by the authenticated caller, if any."""
+    user = get_current_user(request, record_activity=False)
+    if type(user) is not dict:
+        return frozenset()
+    raw_user_id = user.get("id")
+    if raw_user_id is None:
+        return frozenset()
+    blocked = object_registry.db.get_blocked_usernames(int(raw_user_id))
+    return blocked if type(blocked) is frozenset else frozenset()
+
+
 @app.get("/api/chat")
 def get_chat(
     request: Request,
     theater_id: str,
     join_key: Optional[str] = None,
-):
+) -> list[dict]:
     if not theater_id or not theater_id.strip():
         raise HTTPException(status_code=400, detail="theater_id is required.")
     theater_id = theater_id.strip()
     _require_canvas_access(request, theater_id, join_key=join_key)
-    return _state(theater_id).chat.get_messages()
+    blocked_authors = _blocked_usernames_for_request(request)
+    return _state(theater_id).chat.get_messages(blocked_authors=blocked_authors)
 
 
 @app.post("/api/a2ui/action")
@@ -1183,6 +1208,12 @@ def post_chat(msg: ChatMessage, request: Request, theater_id: str) -> dict[str, 
         suggestion_text = command_parts[1] if len(command_parts) > 1 else ""
         if not suggestion_text:
             raise HTTPException(status_code=400, detail="A suggestion must include text after /suggest.")
+        moderation = default_content_filter.check_text(suggestion_text)
+        if not moderation.allowed:
+            raise HTTPException(
+                status_code=400,
+                detail=moderation.reason or DEFAULT_REJECTION_MESSAGE,
+            )
         try:
             suggestion_kwargs: dict[str, str] = {}
             if profile_username:
@@ -1195,6 +1226,13 @@ def post_chat(msg: ChatMessage, request: Request, theater_id: str) -> dict[str, 
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"status": "ok", "type": "suggestion", "suggestion": suggestion}
+
+    moderation = default_content_filter.check_text(msg.text)
+    if not moderation.allowed:
+        raise HTTPException(
+            status_code=400,
+            detail=moderation.reason or DEFAULT_REJECTION_MESSAGE,
+        )
 
     chat_kwargs: dict[str, JsonValue] = {"author": author}
     if profile_username:
@@ -1224,12 +1262,13 @@ def post_chat(msg: ChatMessage, request: Request, theater_id: str) -> dict[str, 
 
 
 @app.get("/api/suggestions")
-def get_suggestions(request: Request, theater_id: str):
+def get_suggestions(request: Request, theater_id: str) -> list[dict]:
     if not theater_id or not theater_id.strip():
         raise HTTPException(status_code=400, detail="theater_id is required.")
     theater_id = theater_id.strip()
     _require_canvas_access(request, theater_id)
-    return _state(theater_id).chat.get_suggestions()
+    blocked_authors = _blocked_usernames_for_request(request)
+    return _state(theater_id).chat.get_suggestions(blocked_authors=blocked_authors)
 
 
 @app.get("/api/sticky-notes")
