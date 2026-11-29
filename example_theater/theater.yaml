@@ -14,7 +14,7 @@ starting_image: "narratron_avatar.webp"
 
 avatar:
     enabled: true
-    package: example_avatar
+    package: narratron
 
 observability_tool:
     enabled: false
