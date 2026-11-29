@@ -96,6 +96,78 @@ class TestPaymentsFlow(BaseTestCase):
         }])
         self.assertNotIn("payment_method_types", create.call_args.kwargs)
 
+    def test_native_checkout_uses_the_catalog_and_credits_only_after_settlement(self) -> None:
+        native = TestClient(app)
+        self.assertEqual(native.get("/api/payments/packages").status_code, 401)
+        login = native.post(
+            "/api/auth/login",
+            json={"username_or_email": self.username, "password": "Password123!"},
+            headers={"X-Narratron-Client": "native"},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['auth_token']}", "X-Narratron-Client": "native"}
+        user = login.json()["user"]
+        object_registry.FLAGS.allow_mock_payments = False
+        object_registry.FLAGS.testing_use_local = False
+        session = MagicMock(
+            id="cs_test_native", url="https://checkout.stripe.com/c/pay/cs_test_native",
+            amount_total=1800, currency="usd",
+        )
+        with (
+            patch.dict(os.environ, {
+                "STRIPE_SECRET_KEY": "sk_test_example",
+                "STRIPE_PRO_PRICE_ID": "price_test_pro",
+                "PUBLIC_BASE_URL": "https://narratron.example",
+            }),
+            patch("api_server.payments.stripe.checkout.Session.create", return_value=session) as create,
+            patch("api_server.payments.stripe.checkout.Session.retrieve", return_value=session),
+        ):
+            catalog = native.get("/api/payments/packages", headers=headers)
+            self.assertEqual(catalog.json(), [
+                {"id": "starter", "name": "Starter Pack", "credits": 100.0, "amount_usd": 5.0},
+                {"id": "pro", "name": "Pro Pack", "credits": 400.0, "amount_usd": 18.0},
+                {"id": "ultra", "name": "Ultra Pack", "credits": 1000.0, "amount_usd": 40.0},
+            ])
+            purchase = native.post(
+                "/api/payments/buy-credits",
+                json={"package_id": "pro", "checkout_source": "ios"},
+                headers={**headers, "Host": "evil.example"},
+            )
+            self.assertEqual(purchase.status_code, 200)
+            self.assertEqual(purchase.json()["checkout_url"], session.url)
+            params = create.call_args.kwargs
+            self.assertEqual(params["line_items"], [{"price": "price_test_pro", "quantity": 1}])
+            self.assertEqual(params["origin_context"], "mobile_app")
+            self.assertEqual(params["adaptive_pricing"], {"enabled": False})
+            self.assertNotIn("payment_method_types", params)
+            self.assertEqual(params["success_url"], "https://narratron.example/mobile/checkout-return")
+            self.assertEqual(params["cancel_url"], f"{params['success_url']}?cancelled=true")
+            for url in (params["success_url"], params["cancel_url"]):
+                returned = TestClient(app).get(url)
+                self.assertEqual(returned.status_code, 200)
+                self.assertIn('href="narratron://checkout"', returned.text)
+            self.assertEqual(object_registry.db.get_user_by_id(user["id"])["credits"], user["credits"])
+
+            session.metadata = params["metadata"]
+            session.mode = "payment"
+            session.status = "open"
+            session.payment_status = "unpaid"
+            verify_url = f"/api/payments/verify-session?session_id={session.id}"
+            self.assertEqual(native.get(verify_url, headers=headers).json()["status"], "pending")
+            session.payment_status = "paid"
+            settled = native.get(verify_url, headers=headers).json()
+            self.assertTrue(settled["verified"])
+            self.assertEqual(settled["user"]["credits"], user["credits"] + 400)
+            self.assertEqual(native.get(verify_url, headers=headers).json()["credits_added"], 0)
+
+            session.amount_total = 1900
+            mispriced = native.post(
+                "/api/payments/buy-credits",
+                json={"package_id": "pro", "checkout_source": "ios"},
+                headers=headers,
+            )
+            self.assertEqual(mispriced.status_code, 502)
+            self.assertNotIn("checkout_url", mispriced.json())
+
     def test_verify_session_endpoint(self):
         """Verify verify-session endpoint handles mock and unauthenticated calls."""
         anon_client = TestClient(app)

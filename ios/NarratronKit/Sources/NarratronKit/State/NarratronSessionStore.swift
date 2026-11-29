@@ -5,11 +5,17 @@ import Observation
 @Observable
 public final class NarratronSessionStore {
     public var environment: ServerEnvironment
-    public var currentUser: AuthUser?
+    public var currentUser: AuthUser? {
+        didSet {
+            if currentUser?.id != oldValue?.id { creditCheckoutMessage = nil }
+        }
+    }
     public var testingUseLocal: Bool = false
     public var isCheckingSession: Bool = false
     public var isLoadingLobby: Bool = false
     public var errorMessage: String?
+    public private(set) var isCheckingCreditCheckout = false
+    public private(set) var creditCheckoutMessage: String?
 
     public var myTheaters: [TheaterSummary] = []
     public var friendTheaters: [FriendTheater] = []
@@ -17,6 +23,7 @@ public final class NarratronSessionStore {
 
     public let apiClient: NarratronAPIClient
     private let userDefaults: UserDefaults
+    @ObservationIgnored private var isRefreshingCreditBalance = false
     private static let serverDefaultsKey = "narratron.ios.server_origin"
 
     public init(
@@ -32,6 +39,11 @@ public final class NarratronSessionStore {
 
     public var isAuthenticated: Bool {
         currentUser != nil
+    }
+
+    public var hasPendingCreditCheckout: Bool {
+        guard let userID = currentUser?.id else { return false }
+        return userDefaults.string(forKey: pendingCreditCheckoutKey(userID: userID)) != nil
     }
 
     public func setServer(rawOrigin: String) async -> Bool {
@@ -131,6 +143,80 @@ public final class NarratronSessionStore {
         friendTheaters = []
         adventures = []
         await apiClient.logout()
+    }
+
+    public func startCreditCheckout(packageID: String) async throws -> URL? {
+        guard let userID = currentUser?.id else {
+            throw NarratronAPIError.unauthorized("Sign in to buy credits.")
+        }
+        let server = environment
+        let checkout = try await apiClient.createCreditCheckout(packageID: packageID)
+        guard currentUser?.id == userID, environment == server else { throw CancellationError() }
+        switch checkout {
+        case .hosted(let sessionID, let url):
+            userDefaults.set(sessionID, forKey: pendingCreditCheckoutKey(userID: userID))
+            creditCheckoutMessage = "Complete payment in your browser, then return here."
+            return url
+        case .credited(let user):
+            try updateCreditBalance(from: user)
+            creditCheckoutMessage = "Credits added to your account."
+            return nil
+        }
+    }
+
+    public func checkPendingCreditCheckout() async {
+        guard !isCheckingCreditCheckout, let userID = currentUser?.id else { return }
+        let server = environment
+        let key = pendingCreditCheckoutKey(userID: userID)
+        guard let sessionID = userDefaults.string(forKey: key) else { return }
+
+        isCheckingCreditCheckout = true
+        defer { isCheckingCreditCheckout = false }
+        do {
+            let status = try await apiClient.verifyCreditCheckout(sessionID: sessionID)
+            guard currentUser?.id == userID, environment == server,
+                  userDefaults.string(forKey: key) == sessionID else { return }
+            switch status {
+            case .credited(let user):
+                try updateCreditBalance(from: user)
+                userDefaults.removeObject(forKey: key)
+                creditCheckoutMessage = "Credits added to your account."
+            case .pending:
+                creditCheckoutMessage = "Payment hasn’t completed. You can check again after paying."
+            case .expired:
+                userDefaults.removeObject(forKey: key)
+                creditCheckoutMessage = "Checkout expired. Choose a pack to start again."
+            }
+        } catch {
+            guard !Task.isCancelled, currentUser?.id == userID, environment == server,
+                  userDefaults.string(forKey: key) == sessionID else { return }
+            creditCheckoutMessage = "Couldn’t check your payment. Please try again."
+        }
+    }
+
+    private func pendingCreditCheckoutKey(userID: Int) -> String {
+        "narratron.ios.checkout.\(environment.baseURL.absoluteString).\(userID)"
+    }
+
+    public func refreshCreditBalance() async {
+        guard let user = currentUser, !isRefreshingCreditBalance else { return }
+        let server = environment
+        isRefreshingCreditBalance = true
+        defer { isRefreshingCreditBalance = false }
+
+        guard let me = try? await apiClient.fetchAuthMe(), me.authenticated, let updatedUser = me.user,
+              !Task.isCancelled, environment == server, currentUser == user else { return }
+        try? updateCreditBalance(from: updatedUser)
+    }
+
+    private func updateCreditBalance(from updatedUser: AuthUser) throws {
+        guard let user = currentUser, updatedUser.id == user.id, let credits = updatedUser.credits else {
+            throw NarratronAPIError.invalidResponse
+        }
+        currentUser = AuthUser(
+            id: user.id, username: user.username, email: user.email, credits: credits,
+            profileColor: user.profileColor, micSensitivity: user.micSensitivity
+        )
     }
 
     public func loadLobby() async {

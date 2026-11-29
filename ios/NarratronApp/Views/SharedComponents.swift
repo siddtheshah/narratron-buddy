@@ -5,6 +5,12 @@ import SwiftUI
 import UIKit
 import WebKit
 
+extension NarratronSessionStore {
+    var creditBalanceText: String {
+        currentUser?.credits?.formatted(.number.precision(.fractionLength(0...2))) ?? "—"
+    }
+}
+
 /// Native AirPlay route picker button (`AVRoutePickerView`).
 struct AirPlayRoutePicker: UIViewRepresentable {
     var tintColor: UIColor = UIColor(NarratronTheme.textPrimary)

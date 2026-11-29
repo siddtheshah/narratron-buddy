@@ -4,9 +4,11 @@ import json
 import logging
 import os
 from decimal import Decimal
-from typing import Optional, TypedDict
+from typing import Literal, Optional, TypedDict
+from urllib.parse import urlsplit
 
 from fastapi import Request, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict
 import stripe
 
@@ -29,6 +31,7 @@ class BuyCreditsRequest(BaseModel):
     card_cvc: Optional[str] = None
     card_name: Optional[str] = None
     checkout_mode: Optional[bool] = False
+    checkout_source: Literal["ios"] | None = None
 
 
 # ========================================
@@ -56,6 +59,26 @@ CREDIT_PACKAGES: dict[str, CreditPackage] = {
         "price_id": "price_1TzbjORjBSgVFVM6cWJZy8xb",
     },
 }
+
+
+class CreditPackageOffer(TypedDict):
+    id: str
+    name: str
+    credits: float
+    amount_usd: float
+
+
+@app.get("/api/payments/packages")
+def list_credit_packages(request: Request) -> list[CreditPackageOffer]:
+    if not get_current_user(request):
+        raise HTTPException(status_code=401, detail="Authentication required to purchase credits.")
+    if not _is_mock_payment_mode() and not os.getenv("STRIPE_SECRET_KEY"):
+        raise HTTPException(status_code=503, detail="Payment service unavailable.")
+    return [
+        {"id": package_id, "name": package["name"], "credits": package["credits"],
+         "amount_usd": package["amount_usd"]}
+        for package_id, package in CREDIT_PACKAGES.items()
+    ]
 
 
 def _usd_cents(amount: Decimal) -> int:
@@ -116,7 +139,8 @@ def buy_credits(req: BuyCreditsRequest, request: Request) -> dict:
     # Older clients submit card fields without naming a payment method.  Keep
     # those requests on the card-validation path; package-only requests use
     # hosted Stripe Checkout by default.
-    payment_method = req.payment_method or (
+    mobile_checkout = req.checkout_source == "ios"
+    payment_method = "stripe_checkout" if mobile_checkout else req.payment_method or (
         "card_mock" if req.card_number else "stripe_checkout"
     )
 
@@ -171,10 +195,19 @@ def buy_credits(req: BuyCreditsRequest, request: Request) -> dict:
     # Stripe Checkout Session (Redirect flow)
     if req.checkout_mode or payment_method in ("stripe_checkout", "stripe"):
         base_url = _public_base_url()
+        success_url = f"{base_url}/deploy?payment=success&session_id={{CHECKOUT_SESSION_ID}}"
+        cancel_url = f"{base_url}/deploy?payment=cancelled"
+        if mobile_checkout:
+            if urlsplit(base_url).scheme != "https":
+                raise HTTPException(status_code=503, detail="Mobile checkout requires a public HTTPS server URL.")
+            success_url = f"{base_url}/mobile/checkout-return"
+            cancel_url = f"{success_url}?cancelled=true"
+
+        # Sandbox and production use different Stripe Price IDs for the same bundles.
+        price_id = os.getenv(f"STRIPE_{package_id.upper()}_PRICE_ID") or pkg["price_id"]
         try:
-            line_item = {"price": pkg["price_id"], "quantity": 1}
             session = stripe.checkout.Session.create(
-                line_items=[line_item],
+                line_items=[{"price": price_id, "quantity": 1}],
                 mode="payment",
                 metadata={
                     "user_id": str(user["id"]),
@@ -182,9 +215,12 @@ def buy_credits(req: BuyCreditsRequest, request: Request) -> dict:
                     "usd_amount": str(usd_amount),
                     "package_id": package_id,
                 },
-                success_url=f"{base_url}/deploy?payment=success&session_id={{CHECKOUT_SESSION_ID}}",
-                cancel_url=f"{base_url}/deploy?payment=cancelled",
+                success_url=success_url,
+                cancel_url=cancel_url,
+                **({"origin_context": "mobile_app", "adaptive_pricing": {"enabled": False}} if mobile_checkout else {}),
             )
+            if mobile_checkout and (session.amount_total != amount_cents or session.currency != "usd"):
+                raise ValueError(f"Stripe Price {price_id} does not match the {package_id} bundle.")
             return {
                 "status": "ok",
                 "mode": "stripe_checkout",
@@ -195,6 +231,8 @@ def buy_credits(req: BuyCreditsRequest, request: Request) -> dict:
             }
         except Exception as err:
             logger.error(f"Stripe Checkout Error: {err}")
+            if mobile_checkout:
+                raise HTTPException(status_code=502, detail="Stripe Checkout is temporarily unavailable.") from err
             raise HTTPException(status_code=400, detail=f"Stripe Checkout Error: {err}")
 
     # Direct card payment processing via Stripe PaymentIntent API
@@ -269,11 +307,36 @@ def verify_stripe_session(session_id: str, request: Request) -> dict:
                 auth_session_cache.invalidate_user(user["id"])
                 return {"status": "ok", "verified": True, "credits_added": credits_to_add, **result}
             raise HTTPException(status_code=403, detail="Checkout belongs to another user.")
+        if session.status == "expired":
+            return {"status": "expired", "verified": False, "detail": "Checkout expired."}
         return {"status": "pending", "verified": False, "detail": "Payment not completed."}
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to verify Stripe session: {e}")
+
+
+@app.get("/mobile/checkout-return", response_class=HTMLResponse)
+def mobile_checkout_return(cancelled: bool = False) -> HTMLResponse:
+    title = "Checkout canceled" if cancelled else "Return to Narratron"
+    return HTMLResponse(
+        f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{title}</title>
+  <style>main {{ max-width: 32rem; margin: 4rem auto; padding: 0 1.5rem; font: 1.15rem system-ui; }}</style>
+</head>
+<body><main>
+  <h1>{title}</h1>
+  <p>Open Narratron to check your credit balance.</p>
+  <a href="narratron://checkout">Open Narratron</a>
+</main></body>
+</html>""",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.post("/api/payments/webhook")

@@ -142,6 +142,63 @@ public actor NarratronAPIClient {
         )
     }
 
+    // MARK: - Credits
+
+    public func listCreditPackages() async throws -> [CreditPackage] {
+        try await send(method: "GET", path: "/api/payments/packages")
+    }
+
+    public func createCreditCheckout(packageID: String) async throws -> CreditCheckout {
+        struct Body: Encodable {
+            let package_id: String
+            let checkout_source = "ios"
+        }
+        struct Response: Decodable {
+            let mode: String?
+            let session_id: String?
+            let checkout_url: URL?
+            let user: AuthUser?
+        }
+        let response: Response = try await send(
+            method: "POST",
+            path: "/api/payments/buy-credits",
+            body: Body(package_id: packageID)
+        )
+        if response.mode == "stripe_checkout" {
+            guard let sessionID = response.session_id, !sessionID.isEmpty,
+                  let url = response.checkout_url, url.scheme == "https",
+                  url.host == "checkout.stripe.com", url.user == nil, url.password == nil else {
+                throw NarratronAPIError.invalidResponse
+            }
+            return .hosted(sessionID: sessionID, url: url)
+        }
+        if response.mode == nil, let user = response.user {
+            return .credited(user)
+        }
+        throw NarratronAPIError.invalidResponse
+    }
+
+    public func verifyCreditCheckout(sessionID: String) async throws -> CreditCheckoutStatus {
+        struct Response: Decodable {
+            let status: String
+            let verified: Bool
+            let user: AuthUser?
+        }
+        let response: Response = try await send(
+            method: "GET",
+            path: "/api/payments/verify-session",
+            queryItems: [URLQueryItem(name: "session_id", value: sessionID)]
+        )
+        if response.verified, let user = response.user {
+            return .credited(user)
+        }
+        switch response.status {
+        case "pending": return .pending
+        case "expired": return .expired
+        default: throw NarratronAPIError.invalidResponse
+        }
+    }
+
     // MARK: - Lobby & Theaters
 
     public func listTheaters() async throws -> [TheaterSummary] {

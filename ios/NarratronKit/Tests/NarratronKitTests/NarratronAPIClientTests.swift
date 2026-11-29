@@ -65,6 +65,86 @@ struct NarratronAPIClientTests {
         }
     }
 
+    @MainActor
+    @Test("Checkout resumes for the purchasing account and refreshes its confirmed balance")
+    func resumesCreditCheckout() async throws {
+        let suite = "narratron-checkout-test-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        await client.setToken("tok_credits")
+        let user = AuthUser(id: 7, username: "ada", credits: 10, profileColor: "gold")
+        let sessionStore = NarratronSessionStore(apiClient: client, userDefaults: defaults)
+        sessionStore.currentUser = user
+
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok_credits")
+            let body: String
+            if url.path == "/api/payments/packages" {
+                body = #"[{"id":"pro","name":"Pro Pack","credits":400.0,"amount_usd":18.0}]"#
+            } else {
+                #expect(request.httpMethod == "POST")
+                #expect(url.path == "/api/payments/buy-credits")
+                let payload = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+                #expect(payload == ["package_id": "pro", "checkout_source": "ios"])
+                body = #"{"mode":"stripe_checkout","session_id":"cs_test_pro","checkout_url":"https://checkout.stripe.com/c/pay/cs_test_pro"}"#
+            }
+            return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+
+        let package = try #require(try await client.listCreditPackages().first)
+        #expect(package.credits == 400)
+        #expect(package.amountUSD == 18)
+        let checkoutURL = try await sessionStore.startCreditCheckout(packageID: package.id)
+        #expect(checkoutURL?.host == "checkout.stripe.com")
+        #expect(sessionStore.currentUser?.credits == 10)
+
+        let restored = NarratronSessionStore(apiClient: client, userDefaults: defaults)
+        restored.currentUser = AuthUser(id: 9, username: "bea", credits: 50)
+        #expect(!restored.hasPendingCreditCheckout)
+        restored.currentUser = user
+        #expect(restored.hasPendingCreditCheckout)
+
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/payments/verify-session")
+            #expect(url.query == "session_id=cs_test_pro")
+            let body = #"{"status":"ok","verified":true,"credits_added":0,"user":{"id":7,"username":"ada","credits":410}}"#
+            return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await restored.checkPendingCreditCheckout()
+        #expect(!restored.hasPendingCreditCheckout)
+        #expect(restored.currentUser?.credits == 410)
+        #expect(restored.currentUser?.profileColor == "gold")
+    }
+
+    @MainActor
+    @Test("Balance refresh shows a zero balance and preserves it during a failed refresh")
+    func refreshesCreditBalance() async {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        await client.setToken("tok_credits")
+        let sessionStore = NarratronSessionStore(apiClient: client)
+        sessionStore.currentUser = AuthUser(id: 7, username: "ada", credits: 1.25, profileColor: "gold")
+
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/auth/me")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok_credits")
+            let body = #"{"authenticated":true,"user":{"id":7,"username":"ada","credits":0}}"#
+            return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        await sessionStore.refreshCreditBalance()
+        #expect(sessionStore.currentUser?.credits == 0)
+        #expect(sessionStore.currentUser?.profileColor == "gold")
+
+        transport.handler = { _ in throw URLError(.notConnectedToInternet) }
+        await sessionStore.refreshCreditBalance()
+        #expect(sessionStore.currentUser?.credits == 0)
+    }
+
     @Test("ServerEnvironment normalizes origins, builds WS URLs, and parses deep links")
     func environmentAndDeepLinks() {
         let prodHost = ServerEnvironment.parse("narratron.app")

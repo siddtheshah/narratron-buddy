@@ -1,7 +1,9 @@
 import NarratronKit
+import StoreKit
 import SwiftUI
 
 struct TheaterLobbyView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var sessionStore: NarratronSessionStore
     @Binding var pendingTheaterRoute: TheaterRoute?
 
@@ -9,12 +11,15 @@ struct TheaterLobbyView: View {
     @State private var joinKeyInput = ""
     @State private var isJoining = false
     @State private var deployingAdventureID: String?
+    @State private var isUSStorefront = false
+    @State private var showCreditPackages = false
 
     var body: some View {
         NavigationStack(path: $navigationPath) {
             ZStack {
                 NarratronTheme.backgroundGradient
                 List {
+                    creditsSection
                     joinByKeySection
                     myTheatersSection
                     if !sessionStore.friendTheaters.isEmpty {
@@ -26,10 +31,19 @@ struct TheaterLobbyView: View {
                 }
                 .scrollContentBackground(.hidden)
                 .refreshable {
-                    await sessionStore.loadLobby()
+                    await refreshLobby()
                 }
             }
             .navigationTitle("Narratron")
+            .task(id: scenePhase) {
+                if scenePhase == .active { await sessionStore.refreshCreditBalance() }
+            }
+            .sheet(isPresented: $showCreditPackages) {
+                CreditPackagesSheet(sessionStore: sessionStore)
+            }
+            .onChange(of: canBuyCredits) { _, allowed in
+                if !allowed { showCreditPackages = false }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if let user = sessionStore.currentUser {
@@ -42,7 +56,7 @@ struct TheaterLobbyView: View {
                     Menu {
                         Text(sessionStore.environment.baseURL.absoluteString)
                         Button("Refresh", systemImage: "arrow.clockwise") {
-                            Task { await sessionStore.loadLobby() }
+                            Task { await refreshLobby() }
                         }
                         Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                             Task { await sessionStore.logout() }
@@ -71,6 +85,34 @@ struct TheaterLobbyView: View {
                 }
             }
         }
+        .task {
+            isUSStorefront = await Storefront.current?.countryCode == "USA"
+            for await storefront in Storefront.updates {
+                isUSStorefront = storefront.countryCode == "USA"
+            }
+        }
+    }
+
+    private var creditsSection: some View {
+        Section("Credits") {
+            LabeledContent("Balance", value: sessionStore.creditBalanceText)
+            if canBuyCredits {
+                Button("Buy Credits", systemImage: "plus.circle") {
+                    showCreditPackages = true
+                }
+            }
+        }
+        .listRowBackground(NarratronTheme.surface.opacity(0.9))
+    }
+
+    private var canBuyCredits: Bool {
+        sessionStore.useSimulatedCreditCheckout || sessionStore.canOpenCreditCheckout(isUSStorefront: isUSStorefront)
+    }
+
+    private func refreshLobby() async {
+        async let balance: Void = sessionStore.refreshCreditBalance()
+        await sessionStore.loadLobby()
+        await balance
     }
 
     private var joinByKeySection: some View {
@@ -250,5 +292,138 @@ struct TheaterLobbyView: View {
                 )
             )
         }
+    }
+}
+
+private struct CreditPackagesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    let sessionStore: NarratronSessionStore
+
+    @State private var packages: [CreditPackage] = []
+    @State private var isLoading = true
+    @State private var buyingPackageID: String?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    LabeledContent("Balance", value: sessionStore.creditBalanceText)
+                    if let message = sessionStore.creditCheckoutMessage {
+                        Text(message).foregroundStyle(NarratronTheme.textMuted)
+                    }
+                    if sessionStore.hasPendingCreditCheckout {
+                        Button("Check Payment Status") {
+                            Task { await sessionStore.checkPendingCreditCheckout() }
+                        }
+                        .disabled(sessionStore.isCheckingCreditCheckout || buyingPackageID != nil)
+                    }
+                }
+                if isLoading {
+                    ProgressView("Loading credit packs…")
+                }
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage).foregroundStyle(NarratronTheme.dangerAccent)
+                        if packages.isEmpty {
+                            Button("Try Again") { Task { await loadPackages() } }
+                        }
+                    }
+                }
+                if !packages.isEmpty {
+                    Section {
+                        ForEach(packages) { package in
+                            Button {
+                                Task { await buy(package) }
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(package.name).font(.headline)
+                                        Text("\(package.credits, format: .number) credits")
+                                            .font(.subheadline)
+                                            .foregroundStyle(NarratronTheme.textMuted)
+                                    }
+                                    Spacer()
+                                    if buyingPackageID == package.id {
+                                        ProgressView()
+                                    } else {
+                                        Text(package.amountUSD, format: .currency(code: "USD"))
+                                            .fontWeight(.semibold)
+                                    }
+                                }
+                            }
+                            .disabled(buyingPackageID != nil || sessionStore.isCheckingCreditCheckout)
+                        }
+                    } footer: {
+                        if sessionStore.useSimulatedCreditCheckout {
+                            Text("Local testing simulates purchases without charging you.")
+                        } else {
+                            Text("Stripe opens in your browser. Pay by card or with Apple Pay when available.")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Buy Credits")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .disabled(buyingPackageID != nil)
+                }
+            }
+        }
+        .interactiveDismissDisabled(buyingPackageID != nil)
+        .task { await loadPackages() }
+    }
+
+    private func loadPackages() async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            packages = try await sessionStore.apiClient.listCreditPackages()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func buy(_ package: CreditPackage) async {
+        guard buyingPackageID == nil else { return }
+        buyingPackageID = package.id
+        errorMessage = nil
+        defer { buyingPackageID = nil }
+        if !sessionStore.useSimulatedCreditCheckout {
+            let isUSStorefront = await Storefront.current?.countryCode == "USA"
+            guard sessionStore.canOpenCreditCheckout(isUSStorefront: isUSStorefront) else {
+                errorMessage = "Purchases aren’t available on this device."
+                return
+            }
+        }
+        do {
+            if let url = try await sessionStore.startCreditCheckout(packageID: package.id) {
+                openURL(url) { accepted in
+                    if !accepted { errorMessage = "Couldn’t open checkout. Please try again." }
+                }
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private extension NarratronSessionStore {
+    func canOpenCreditCheckout(isUSStorefront: Bool) -> Bool {
+        isUSStorefront && environment.baseURL.scheme == "https" && AppStore.canMakePayments
+    }
+
+    var useSimulatedCreditCheckout: Bool {
+        #if DEBUG
+        testingUseLocal
+        #else
+        false
+        #endif
     }
 }

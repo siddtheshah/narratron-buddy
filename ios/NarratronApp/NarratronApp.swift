@@ -24,6 +24,10 @@ struct NarratronApp: App {
     }
 
     private func handleIncomingURL(_ url: URL) {
+        if url.absoluteString == "narratron://checkout" {
+            Task { await sessionStore.checkPendingCreditCheckout() }
+            return
+        }
         guard let link = DeepLinkDestination.parse(url) else { return }
         Task {
             if let server = link.server, server != sessionStore.environment {
@@ -53,6 +57,7 @@ public struct TheaterRoute: Hashable, Identifiable, Sendable {
 }
 
 struct RootContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var sessionStore: NarratronSessionStore
     @Binding var pendingTheaterRoute: TheaterRoute?
 
@@ -80,6 +85,14 @@ struct RootContentView: View {
         }
         .task {
             await sessionStore.checkSession()
+        }
+        .task(id: sessionStore.currentUser?.id) {
+            await sessionStore.checkPendingCreditCheckout()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await sessionStore.checkPendingCreditCheckout() }
+            }
         }
     }
 }

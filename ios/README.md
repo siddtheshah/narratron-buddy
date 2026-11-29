@@ -41,3 +41,10 @@ providing parity with the web mobile remote (`frontend/remote/`) plus native cap
    - In the iOS app sign-in screen, expand **Server** and enter `http://<your-mac-lan-ip>:8000`, then tap **Quick Sign In as localtest**.
 5. **Binding the iPhone Action Button**:
    - On iPhone 15 Pro / 16+, open **Settings → Action Button → Shortcut → Narratron → Toggle Narratron Microphone**.
+
+## Credit purchases
+
+The theater lobby shows the account balance and offers **Buy Credits** on the U.S. App Store storefront. Selecting a pack opens Stripe Checkout in the default browser. Stripe displays Apple Pay on eligible devices when it is enabled in Checkout. After paying, tap **Open Narratron** to return and refresh the balance.
+
+- Configure `PUBLIC_BASE_URL` to the server's public HTTPS origin, set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, and subscribe `/api/payments/webhook` to `checkout.session.completed` and `checkout.session.async_payment_succeeded`.
+- For a Stripe sandbox, set `STRIPE_STARTER_PRICE_ID`, `STRIPE_PRO_PRICE_ID`, and `STRIPE_ULTRA_PRICE_ID` to one-time USD Prices matching the amounts in `api_server/payments.py`. Exercise the browser handoff on a physical iPhone with Apple Pay set up. A Debug build connected to `--testing_use_local` instead simulates purchases for testing the lobby and balance update.

@@ -122,6 +122,13 @@ struct TheaterWorkspaceView: View {
             await configureServices()
             if !Task.isCancelled { store.start() }
         }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await sessionStore.refreshCreditBalance()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
         .task(id: store.status?.previewURL) {
             await updatePreviewImage()
         }
@@ -161,12 +168,24 @@ struct TheaterWorkspaceView: View {
 
     private var statusHeaderBar: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(store.isConnected ? NarratronTheme.collabAccent : NarratronTheme.goldAccent)
-                .frame(width: 8, height: 8)
-            Text(connectionLabel)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(NarratronTheme.textMuted)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(store.isConnected ? NarratronTheme.collabAccent : NarratronTheme.goldAccent)
+                        .frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
+                    Text(connectionLabel)
+                        .foregroundStyle(NarratronTheme.textMuted)
+                }
+
+                HStack(spacing: 5) {
+                    Text("Your credits")
+                    Text(sessionStore.creditBalanceText).monospacedDigit()
+                }
+                .foregroundStyle(NarratronTheme.goldAccent)
+                .accessibilityElement(children: .combine)
+            }
+            .font(.caption.weight(.semibold))
 
             Spacer()
 
