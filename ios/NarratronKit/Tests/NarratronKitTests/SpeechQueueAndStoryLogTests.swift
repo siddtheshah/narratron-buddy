@@ -92,14 +92,15 @@ struct SpeechQueueAndStoryLogTests {
         #expect(store.visibleTabs == [.watch, .party])
         #expect(store.selectedTab == .party)
 
-        // Pure viewer sees Watch only.
+        // Pure viewer sees Watch + Party (for reporting) and reconciles non-visible tabs to Watch.
+        store.selectedTab = .remote
         store.status = RemoteStatus(theaterID: "stage", isOwner: false, isOrator: false)
         store.batonState = BatonState(
             owner: BatonUser(id: 9, username: "host"),
             activeOrator: BatonUser(id: 9, username: "host")
         )
         store.reconcileSelectedTabs()
-        #expect(store.visibleTabs == [.watch])
+        #expect(store.visibleTabs == [.watch, .party])
         #expect(store.selectedTab == .watch)
     }
 }

@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import Foundation
 
@@ -26,14 +27,29 @@ public final class OpusStreamEncoder: @unchecked Sendable {
     public static let bitRate: Int = 24_000
 
     private let pcmFormat: AVAudioFormat
+    private let opusInputFormat: AVAudioFormat
     private let opusFormat: AVAudioFormat
     private let opusConverter: AVAudioConverter
+    private let maxCompressedPacketSize: Int
     private var resampler: AVAudioConverter?
     private var resamplerInputFormat: AVAudioFormat?
     private var pendingSamples: [Float] = []
     private let lock = NSLock()
 
+    /// Reports whether CoreAudio exposes an Opus encoder component in the current process.
+    public static var isSystemOpusEncoderAvailable: Bool {
+        var desc = AudioComponentDescription(
+            componentType: kAudioEncoderComponentType,
+            componentSubType: kAudioFormatOpus,
+            componentManufacturer: 0,
+            componentFlags: 0,
+            componentFlagsMask: 0
+        )
+        return AudioComponentFindNext(nil, &desc) != nil
+    }
+
     public init(bitRate: Int = OpusStreamEncoder.bitRate) throws {
+        let monoLayout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Mono)
         guard let pcm = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: Self.sampleRate,
@@ -43,28 +59,88 @@ public final class OpusStreamEncoder: @unchecked Sendable {
             throw OpusEncoderError.formatCreationFailed
         }
 
+        let (resolvedInput, resolvedOpus, converter) = try Self.makeOpusConverter(
+            preferredFloatPCM: pcm,
+            monoLayout: monoLayout,
+            bitRate: bitRate
+        )
+
+        self.pcmFormat = pcm
+        self.opusInputFormat = resolvedInput
+        self.opusFormat = resolvedOpus
+        self.opusConverter = converter
+        self.maxCompressedPacketSize = max(1024, converter.maximumOutputPacketSize)
+    }
+
+    private static func makeOpusFormat(
+        framesPerPacket: UInt32,
+        channelLayout: AVAudioChannelLayout?
+    ) -> AVAudioFormat? {
         var asbd = AudioStreamBasicDescription(
             mSampleRate: Self.sampleRate,
             mFormatID: kAudioFormatOpus,
             mFormatFlags: 0,
             mBytesPerPacket: 0,
-            mFramesPerPacket: UInt32(Self.frameSamples),
+            mFramesPerPacket: framesPerPacket,
             mBytesPerFrame: 0,
             mChannelsPerFrame: 1,
             mBitsPerChannel: 0,
             mReserved: 0
         )
-        guard let opus = AVAudioFormat(streamDescription: &asbd) else {
+        if let channelLayout {
+            return AVAudioFormat(streamDescription: &asbd, channelLayout: channelLayout)
+        }
+        return AVAudioFormat(streamDescription: &asbd)
+    }
+
+    private static func makeOpusConverter(
+        preferredFloatPCM: AVAudioFormat,
+        monoLayout: AVAudioChannelLayout?,
+        bitRate: Int
+    ) throws -> (AVAudioFormat, AVAudioFormat, AVAudioConverter) {
+        let floatPCMWithLayout: AVAudioFormat? = monoLayout.map {
+            AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: Self.sampleRate,
+                interleaved: false,
+                channelLayout: $0
+            )
+        }
+        let int16PCM = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: Self.sampleRate,
+            channels: 1,
+            interleaved: true
+        )
+
+        var candidates: [(AVAudioFormat, AVAudioFormat)] = []
+        if let floatPCMWithLayout, let opus320Layout = makeOpusFormat(framesPerPacket: UInt32(Self.frameSamples), channelLayout: monoLayout) {
+            candidates.append((floatPCMWithLayout, opus320Layout))
+        }
+        if let opus320 = makeOpusFormat(framesPerPacket: UInt32(Self.frameSamples), channelLayout: nil) {
+            candidates.append((preferredFloatPCM, opus320))
+        }
+        if let opusAuto = makeOpusFormat(framesPerPacket: 0, channelLayout: monoLayout) {
+            candidates.append((floatPCMWithLayout ?? preferredFloatPCM, opusAuto))
+        }
+        if let int16PCM, let opus320 = makeOpusFormat(framesPerPacket: UInt32(Self.frameSamples), channelLayout: nil) {
+            candidates.append((int16PCM, opus320))
+        }
+        if let int16PCM, let opusAuto = makeOpusFormat(framesPerPacket: 0, channelLayout: nil) {
+            candidates.append((int16PCM, opusAuto))
+        }
+
+        guard !candidates.isEmpty else {
             throw OpusEncoderError.formatCreationFailed
         }
-        guard let converter = AVAudioConverter(from: pcm, to: opus) else {
-            throw OpusEncoderError.converterCreationFailed
-        }
-        converter.bitRate = bitRate
 
-        self.pcmFormat = pcm
-        self.opusFormat = opus
-        self.opusConverter = converter
+        for (inputFormat, outputFormat) in candidates {
+            if let converter = AVAudioConverter(from: inputFormat, to: outputFormat) {
+                converter.bitRate = bitRate
+                return (inputFormat, outputFormat, converter)
+            }
+        }
+        throw OpusEncoderError.converterCreationFailed
     }
 
     public struct EncodedBatch: Sendable {
@@ -80,6 +156,10 @@ public final class OpusStreamEncoder: @unchecked Sendable {
     public func encode(buffer: AVAudioPCMBuffer) throws -> EncodedBatch {
         lock.lock()
         defer { lock.unlock() }
+
+        guard buffer.frameLength > 0 else {
+            return EncodedBatch(packets: [], rmsLevel: 0)
+        }
 
         let mono16k = try convertToMono16k(buffer)
         guard let channelData = mono16k.floatChannelData?[0], mono16k.frameLength > 0 else {
@@ -178,11 +258,16 @@ public final class OpusStreamEncoder: @unchecked Sendable {
     }
 
     private func encodeFrame(_ samples: [Float]) throws -> Data? {
-        guard let pcm = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: AVAudioFrameCount(Self.frameSamples)) else {
+        guard let pcm = AVAudioPCMBuffer(pcmFormat: opusInputFormat, frameCapacity: AVAudioFrameCount(Self.frameSamples)) else {
             throw OpusEncoderError.formatCreationFailed
         }
         pcm.frameLength = AVAudioFrameCount(Self.frameSamples)
-        if let dst = pcm.floatChannelData?[0] {
+        if opusInputFormat.commonFormat == .pcmFormatInt16, let dst = pcm.int16ChannelData?[0] {
+            for i in 0..<Self.frameSamples {
+                let clamped = max(-1.0, min(1.0, samples[i]))
+                dst[i] = Int16((clamped * Float(Int16.max)).rounded())
+            }
+        } else if let dst = pcm.floatChannelData?[0] {
             samples.withUnsafeBufferPointer { src in
                 if let base = src.baseAddress {
                     dst.update(from: base, count: Self.frameSamples)
@@ -193,7 +278,7 @@ public final class OpusStreamEncoder: @unchecked Sendable {
         let compressed = AVAudioCompressedBuffer(
             format: opusFormat,
             packetCapacity: 1,
-            maximumPacketSize: 1024
+            maximumPacketSize: maxCompressedPacketSize
         )
         var provided = false
         var err: NSError?
