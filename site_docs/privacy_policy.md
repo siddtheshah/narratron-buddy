@@ -120,7 +120,7 @@ We use your browser's `localStorage` to remember local client preferences and co
 ### Native iOS & iPadOS App Storage
 
 - **Apple Keychain**: Stores your Bearer authentication token securely on-device (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) so you remain signed in between app launches.
-- **UserDefaults**: Stores app-scoped preferences and workflow state (such as your configured server origin and pending credit checkout verification state) solely for app functionality (`NSPrivacyAccessedAPICategoryUserDefaults`, reason `CA92.1`).
+- **UserDefaults**: Stores app-scoped preferences and workflow state (such as your configured server origin, per-account third-party AI data sharing consent status, and pending credit checkout verification state) solely for app functionality (`NSPrivacyAccessedAPICategoryUserDefaults`, reason `CA92.1`).
 
 ---
 
@@ -134,15 +134,15 @@ We use your browser's `localStorage` to remember local client preferences and co
 
 ### Self-Service Account Deletion
 
-You may delete your account at any time from your account settings on the web or in the iOS app. When you use self-service deletion, Narratron immediately invalidates your current session and permanently deletes your user row and cascading database records—including authentication sessions, friendships, theater deployment rows, payment transaction rows, usage event logs, password-reset tokens, credit referrals you sent, stamp database metadata, and generation slot leases.
+You may delete your account at any time from your account settings on the web or in the iOS app. When you use self-service deletion, Narratron immediately invalidates your current session (both web cookies and Bearer tokens), stops active live sessions for your theaters, evicts cached theater state, deletes your local and durable theater files, editor drafts, and personal stamp image blobs, and permanently deletes your user row and cascading database records—including authentication sessions, friendships, user block lists, theater deployment rows, payment transaction rows, usage event logs, password-reset tokens, credit referrals you sent, stamp database metadata, and generation slot leases.
 
 ### Data Retained After Self-Service Deletion
 
-To be transparent about how the Service currently operates:
+To be transparent about how the Service operates:
 
 - **Moderation Reports, Evidence Snapshots & Feedback**: Theater abuse reports, their immutable archived theater snapshots, and submitted product feedback deliberately survive account and theater deletion—retaining numeric user IDs and archived evidence—for safety enforcement, abuse investigation, and legal compliance.
 - **De-Identified Theater View Logs**: Historical `theater_views` rows remain with your `user_id` cleared, while preserving theater ID, view timestamp, and IP address for aggregate analytics and security history.
-- **Residual Durable Files & Active Sessions**: Self-service account deletion currently removes your database records as described above, but does **not** automatically stop an already-running in-memory live session or purge residual durable theater archive files, draft workspaces, or stamp image files stored on disk or Google Cloud Storage. Before deleting your account, we recommend deleting any individual theaters and stamps you want removed, or contacting us at [narratron.app@gmail.com](mailto:narratron.app@gmail.com) to request manual deletion of any remaining durable files.
+- **Deletion Tombstones & Transient Storage Errors**: Before removing files, Narratron records durable deletion tombstones (`theater_ownership_records`) storing the theater ID, prior numeric owner ID, deletion timestamp, and deletion reason so deleted theater IDs are permanently quarantined and cannot be reclaimed by another account—including if a transient storage error occurs while purging durable files. If you want confirmation or manual follow-up on any storage artifact, contact [narratron.app@gmail.com](mailto:narratron.app@gmail.com).
 - **Third-Party Providers**: Information previously transmitted to Stripe (for billing, tax, and fraud compliance), TikTok, or AI providers (OpenAI, Google, fal.ai) is retained according to each provider's own retention policies.
 
 ---
@@ -174,7 +174,9 @@ Depending on where you live, you may have specific rights regarding your persona
 ### Controls Available to All Users
 
 - **Profile & Content Controls**: Edit your bio, profile color, and stats visibility in your profile settings; upload or delete personal stamps; manage friendships; and delete individual theaters.
-- **Account Deletion**: Delete your account through your web or iOS account settings, or email [narratron.app@gmail.com](mailto:narratron.app@gmail.com) to request manual cleanup of residual durable files.
+- **AI Data Sharing Consent (iOS / iPadOS)**: In the native iOS/iPadOS app, review third-party AI provider disclosures and grant or revoke AI data sharing consent per account at any time from **AI Data Sharing** in the Theater Lobby or active theater settings. Revoking consent immediately stops active live voice and AI agent sessions and blocks subsequent AI requests until you opt back in.
+- **User Blocking & Reporting**: Block or unblock other accounts at any time from the **Party** tab, **Chat** message actions, or **Blocked Users** in your account settings to immediately hide their messages and prevent them from joining theaters you own, and report abusive theater activity in-app.
+- **Account Deletion**: Delete your account through your web or iOS account settings to automatically stop active live sessions, remove your theaters, drafts, and personal stamp files, and delete your account records, or email [narratron.app@gmail.com](mailto:narratron.app@gmail.com) for assistance.
 - **Device & Browser Permissions**: Revoke microphone, Photos, or Local Network permissions at any time through your browser or iOS system settings, and clear cookies or `localStorage` through your browser settings.
 
 ### California Residents (CCPA / CPRA)

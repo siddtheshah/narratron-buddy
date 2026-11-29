@@ -1,6 +1,6 @@
 # Project audit — open findings
 
-Originated from the **2026-10-19** security and architecture audit; cleaned up on **2026-11-22** to remove resolved findings (S01–S06, S10, S12, S14, S17) and retain only items still open in the codebase.
+Originated from the **2026-10-19** security and architecture audit; cleaned up on **2026-11-22** and updated on **2026-11-29** to remove resolved findings (S01–S06, S10, S12, S14, S16, S17) and retain only items still open in the codebase.
 
 Priorities reflect this application's exposure and the stated prerequisites, rather than a formal CVSS assessment: **P1** means address promptly; **P2** means schedule a targeted fix; **P3** means maintenance.
 
@@ -78,18 +78,6 @@ Priorities reflect this application's exposure and the stated prerequisites, rat
 
 **Regression check:** limits hold across workers, rotations revoke old capabilities, and duplicate short codes cannot bind two theaters.
 
-### S16 — [P2] Account deletion and theater redeployment have remaining lifecycle and ownership gaps
-
-**Status: Partially resolved.** Theater reset (`reset_theater_draft`) now stops the live session and calls `canvas_states.reset(theater_id)`, and theater deletion (`destroy_theater`) now stops the live session, removes local files, deletes the durable repository package, and evicts cached canvas state.
-
-**Remaining gaps:**
-- `delete_my_account` (`api_server/profiles.py`) deletes the database user row and cascading records without stopping active sessions or cleaning up local/durable theater files and drafts.
-- `deploy_existing_theater` (`api_server/theaters.py`) still reconstructs from durable storage and assigns ownership (`record_deployment`) to the caller when no deployment row exists. Any retained durable package without a deployment row remains reclaimable by another authenticated account that knows its ID.
-
-**Patch scope:** apply explicit lifecycle cleanup on account deletion (quiesce sessions/workers and apply the intended retention policy to durable packages and drafts). Never reconstruct or reassign ownership when a deployment row is absent; persist ownership/tombstones independently of removable deployment rows.
-
-**Regression check:** account deletion cleans up or quarantines owned live/durable theaters as documented, and another account cannot redeploy a retained package without ownership.
-
 ## Valuable refactorings
 
 ### R01 — [P2] Give theater documents a single writer and atomic persistence
@@ -141,6 +129,5 @@ Priorities reflect this application's exposure and the stated prerequisites, rat
 ## Suggested patch order
 
 1. **S07**: bound unmetered scene-suggestion generation.
-2. **S16**: prevent ownership takeover via `deploy_existing_theater` and close account-deletion lifecycle cleanup.
-3. **S08, S09, S11, S13, S15**: patch independently with the listed regression checks.
-4. **R01–R04**: follow-up changes to strengthen persistence, concurrency, settlement, and service contracts.
+2. **S08, S09, S11, S13, S15**: patch independently with the listed regression checks.
+3. **R01–R04**: follow-up changes to strengthen persistence, concurrency, settlement, and service contracts.

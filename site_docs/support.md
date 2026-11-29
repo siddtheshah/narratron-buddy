@@ -47,6 +47,13 @@ When submitting a report:
 
 For a complete walkthrough, see our [Feedback and Reporting Guide](/docs/feedback-and-reporting).
 
+### Block Abusive Users
+
+Signed-in users can also block abusive accounts directly in-app:
+
+- **iOS / iPadOS App & Mobile Web Remote**: Block a user from the **Party** tab (orator, connected viewers, or contributors) or from the action menu on any **Chat** message. Their chat messages and suggestions are hidden immediately, friendships are removed, and blocked accounts cannot join theaters you own.
+- **Manage Blocked Users**: View, add, or unblock accounts anytime from **Blocked Users** in the Theater Lobby (**Legal & Account**) or inside a theater's **Party** tab (**Safety & Feedback**).
+
 ### Report by Email
 
 If you cannot access the theater in-app, need to report conduct outside a theater, or have an urgent safety, underage-user, or copyright/DMCA concern, email [narratron.app@gmail.com](mailto:narratron.app@gmail.com) with the relevant theater ID, username, URL, and details. For formal DMCA notices, use the subject line `"DMCA Takedown Notice"` and follow the notice requirements in Section 8 of our [Terms of Service](/terms).
@@ -71,7 +78,7 @@ You can permanently delete your Narratron account yourself at any time from eith
 
 ### What Happens When You Delete Your Account
 
-- **Immediate Removal**: Self-service deletion immediately invalidates your active session and permanently deletes your user record and associated account data—including authentication sessions, friendships, theater deployment records, payment transaction records, usage event logs, password-reset tokens, credit referrals you sent, personal stamps, and generation slot leases. Any unused credits are forfeited without refund.
+- **Immediate Removal**: Self-service deletion immediately invalidates your active session (web cookie and Bearer token), stops active live sessions for your theaters, deletes your local and durable theater files, editor drafts, and personal stamp files, records durable deletion tombstones quarantining deleted theater IDs against reuse, and permanently deletes your user record and cascading account data—including authentication sessions, friendships, user block lists, theater deployment records, payment transaction records, usage event logs, password-reset tokens, credit referrals you sent, personal stamp metadata, and generation slot leases. Any unused credits are forfeited without refund.
 - **Additional Data & Privacy Requests**: If you cannot sign in and need assistance deleting your account, want confirmation that all theater or stamp files associated with your account have been cleared, or want to exercise data access, correction, or erasure rights, email [narratron.app@gmail.com](mailto:narratron.app@gmail.com) from your registered email address with your username and request details.
 - **Safety & Legal Retention**: Moderation reports, preserved theater evidence snapshots, and submitted product feedback are retained for trust, safety, abuse investigation, and legal compliance as described in our [Privacy Policy](/privacy).
 
@@ -82,7 +89,7 @@ You can permanently delete your Narratron account yourself at any time from eith
 ### How Credits Work
 
 - **Starting Balance**: New Narratron accounts begin with **0.0 credits**. Joining someone else's theater as a viewer or contributor, reading documentation, and using free basic help do not require credits.
-- **Credit Packs**: Generation credits are sold as one-time prepaid USD packages (**Starter Pack**: 100 credits / $5.00; **Pro Pack**: 400 credits / $18.00; **Ultra Pack**: 1,000 credits / $40.00) processed securely via **Stripe** (hosted Stripe Checkout on web and browser checkout handoff from the iOS/iPadOS app). Narratron does not charge recurring subscriptions.
+- **Credit Packs**: Generation credits are sold as one-time prepaid USD packages (**Starter Pack**: 100 credits / $5.00; **Pro Pack**: 400 credits / $18.00; **Ultra Pack**: 1,000 credits / $40.00) processed securely via **Stripe** (hosted Stripe Checkout on web and browser checkout handoff from the iOS/iPadOS app in supported storefronts). Narratron does not charge recurring subscriptions.
 - **Usage & Storage Metering**: Credits cover metered AI generation (live voice minutes, scene/reference/stamp images, music, story planning, character voices, animations, and opt-in personalized AI help) as well as theater storage exceeding the **50 MB** free allowance per account.
 - **Baton Handoffs & Settling Balances**: When a theater owner passes the active orator **baton** to a contributor, AI usage is billed to the theater owner's credit balance. Because in-flight voice usage and hourly storage charges can settle slightly after work occurs, a balance may occasionally dip below zero until credits are added.
 
