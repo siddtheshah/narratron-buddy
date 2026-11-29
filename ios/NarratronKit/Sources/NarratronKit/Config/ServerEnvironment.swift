@@ -13,7 +13,13 @@ public struct ServerEnvironment: Equatable, Hashable, Codable, Sendable {
     public static func parse(_ rawValue: String) -> ServerEnvironment? {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        let candidate: String
+        if trimmed.contains("://") {
+            candidate = trimmed
+        } else {
+            let defaultScheme = Self.isLikelyLocalAddress(trimmed) ? "http" : "https"
+            candidate = "\(defaultScheme)://\(trimmed)"
+        }
         guard var components = URLComponents(string: candidate),
               let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
@@ -28,6 +34,32 @@ public struct ServerEnvironment: Equatable, Hashable, Codable, Sendable {
         components.fragment = nil
         guard let url = components.url else { return nil }
         return ServerEnvironment(baseURL: url)
+    }
+
+    private static func isLikelyLocalAddress(_ rawHostAndPath: String) -> Bool {
+        guard let host = URLComponents(string: "http://\(rawHostAndPath)")?.host?.lowercased() else {
+            return false
+        }
+        if host == "localhost"
+            || host == "::1"
+            || host == "0.0.0.0"
+            || host.hasSuffix(".local")
+            || host.hasSuffix(".localhost")
+        {
+            return true
+        }
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        guard octets.count == 4 else { return false }
+        if octets[0] == 127 || octets[0] == 10 {
+            return true
+        }
+        if octets[0] == 192 && octets[1] == 168 {
+            return true
+        }
+        if octets[0] == 172 && (16...31).contains(octets[1]) {
+            return true
+        }
+        return false
     }
 
     public func apiURL(path: String, queryItems: [URLQueryItem] = []) -> URL {

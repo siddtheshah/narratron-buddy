@@ -67,9 +67,20 @@ struct NarratronAPIClientTests {
 
     @Test("ServerEnvironment normalizes origins, builds WS URLs, and parses deep links")
     func environmentAndDeepLinks() {
-        let env = ServerEnvironment.parse("192.168.1.40:8000")
-        #expect(env?.baseURL.absoluteString == "https://192.168.1.40:8000")
-        #expect(env?.webSocketURL(path: "/ws/stage/agent").absoluteString == "wss://192.168.1.40:8000/ws/stage/agent")
+        let prodHost = ServerEnvironment.parse("narratron.app")
+        #expect(prodHost?.baseURL.absoluteString == "https://narratron.app")
+        #expect(prodHost?.webSocketURL(path: "/ws/stage/agent").absoluteString == "wss://narratron.app/ws/stage/agent")
+
+        let localhost = ServerEnvironment.parse("localhost:8000")
+        #expect(localhost?.baseURL.absoluteString == "http://localhost:8000")
+        #expect(localhost?.webSocketURL(path: "/ws/stage/agent").absoluteString == "ws://localhost:8000/ws/stage/agent")
+
+        let lanHost = ServerEnvironment.parse("192.168.1.40:8000")
+        #expect(lanHost?.baseURL.absoluteString == "http://192.168.1.40:8000")
+        #expect(lanHost?.webSocketURL(path: "/ws/stage/agent").absoluteString == "ws://192.168.1.40:8000/ws/stage/agent")
+
+        let explicitHTTPS = ServerEnvironment.parse("https://192.168.1.40:8000")
+        #expect(explicitHTTPS?.baseURL.absoluteString == "https://192.168.1.40:8000")
 
         let local = ServerEnvironment.parse("http://192.168.1.40:8000/remote?theater_id=abc")
         #expect(local?.baseURL.absoluteString == "http://192.168.1.40:8000")

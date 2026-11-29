@@ -146,9 +146,9 @@ struct AuthView: View {
     }
 
     private var serverCard: some View {
-        DisclosureGroup("Server: \(sessionStore.environment.baseURL.host ?? sessionStore.environment.baseURL.absoluteString)", isExpanded: $showServerSettings) {
+        DisclosureGroup("Server: \(sessionStore.environment.baseURL.absoluteString)", isExpanded: $showServerSettings) {
             VStack(spacing: 10) {
-                TextField("https://narratron.app or http://192.168.1.x:8000", text: $serverInput)
+                TextField("https://narratron.app or http://127.0.0.1:8000", text: $serverInput)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -157,12 +157,28 @@ struct AuthView: View {
                 HStack(spacing: 8) {
                     Button("Production") {
                         serverInput = ServerEnvironment.production.baseURL.absoluteString
-                        Task { _ = await sessionStore.setServer(rawOrigin: serverInput) }
+                        Task {
+                            _ = await sessionStore.setServer(rawOrigin: serverInput)
+                            serverInput = sessionStore.environment.baseURL.absoluteString
+                        }
                     }
                     .buttonStyle(.bordered)
 
-                    Button("Apply Server") {
-                        Task { _ = await sessionStore.setServer(rawOrigin: serverInput) }
+                    Button("Localhost") {
+                        serverInput = ServerEnvironment.localDefault.baseURL.absoluteString
+                        Task {
+                            _ = await sessionStore.setServer(rawOrigin: serverInput)
+                            serverInput = sessionStore.environment.baseURL.absoluteString
+                        }
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button("Apply") {
+                        Task {
+                            if await sessionStore.setServer(rawOrigin: serverInput) {
+                                serverInput = sessionStore.environment.baseURL.absoluteString
+                            }
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(NarratronTheme.musicAccent)
