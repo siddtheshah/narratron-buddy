@@ -27,6 +27,9 @@ struct TheaterLobbyView: View {
     @State private var showCustomTheaterInfo = false
     @State private var isUSStorefront = false
     @State private var showCreditPackages = false
+    @State private var showDeleteAccountConfirmation = false
+    @State private var isDeletingAccount = false
+    @State private var deleteAccountError: String?
 
     var body: some View {
         let isLobbyActive = scenePhase == .active && navigationPath.isEmpty
@@ -58,6 +61,22 @@ struct TheaterLobbyView: View {
             .onChange(of: canBuyCredits) { _, allowed in
                 if !allowed { showCreditPackages = false }
             }
+            .alert("Delete your Narratron account?", isPresented: $showDeleteAccountConfirmation) {
+                Button("Delete Account", role: .destructive) {
+                    Task { await deleteAccount() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your account and credit balance will be permanently deleted.")
+            }
+            .alert("Couldn’t delete your account", isPresented: Binding(
+                get: { deleteAccountError != nil },
+                set: { if !$0 { deleteAccountError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(deleteAccountError ?? "")
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -65,13 +84,20 @@ struct TheaterLobbyView: View {
                         Button("Refresh", systemImage: "arrow.clockwise") {
                             Task { await refreshLobby() }
                         }
+                        Link(destination: ServerEnvironment.production.apiURL(path: "/privacy")) {
+                            Label("Privacy Policy", systemImage: "hand.raised")
+                        }
                         Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                             Task { await sessionStore.logout() }
+                        }
+                        Button("Delete Account", systemImage: "trash", role: .destructive) {
+                            showDeleteAccountConfirmation = true
                         }
                     } label: {
                         Label("Account Options", systemImage: "ellipsis")
                             .labelStyle(.iconOnly)
                     }
+                    .disabled(isDeletingAccount)
                 }
             }
             .navigationDestination(for: Destination.self) { destination in
@@ -144,6 +170,16 @@ struct TheaterLobbyView: View {
         async let balance: Void = sessionStore.refreshCreditBalance()
         await sessionStore.loadLobby()
         await balance
+    }
+
+    private func deleteAccount() async {
+        isDeletingAccount = true
+        defer { isDeletingAccount = false }
+        do {
+            try await sessionStore.deleteAccount()
+        } catch {
+            deleteAccountError = error.localizedDescription
+        }
     }
 
     private var deployTheaterSection: some View {

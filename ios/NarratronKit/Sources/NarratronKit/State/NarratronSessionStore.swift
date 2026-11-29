@@ -142,6 +142,19 @@ public final class NarratronSessionStore {
         await apiClient.logout()
     }
 
+    public func deleteAccount() async throws {
+        guard let userID = currentUser?.id else {
+            throw NarratronAPIError.unauthorized("Sign in to delete your account.")
+        }
+        let server = environment
+        try await apiClient.deleteAccount()
+        userDefaults.removeObject(forKey: pendingCreditCheckoutKey(userID: userID, server: server))
+        guard environment == server, currentUser?.id == userID else { return }
+        currentUser = nil
+        myTheaters = []
+        friendTheaters = []
+    }
+
     public func startCreditCheckout(packageID: String) async throws -> URL? {
         guard let userID = currentUser?.id else {
             throw NarratronAPIError.unauthorized("Sign in to buy credits.")
@@ -191,8 +204,8 @@ public final class NarratronSessionStore {
         }
     }
 
-    private func pendingCreditCheckoutKey(userID: Int) -> String {
-        "narratron.ios.checkout.\(environment.baseURL.absoluteString).\(userID)"
+    private func pendingCreditCheckoutKey(userID: Int, server: ServerEnvironment? = nil) -> String {
+        "narratron.ios.checkout.\((server ?? environment).baseURL.absoluteString).\(userID)"
     }
 
     public func refreshCreditBalance() async {

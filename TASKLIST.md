@@ -84,9 +84,30 @@ TV/projector mirroring and Picture-in-Picture.
 - [x] Implement Screen Mirroring, Second-Screen Clean Stage, AirPlay, and Picture-in-Picture.
   - Implemented `ExternalDisplayManager` + `ExternalDisplaySceneDelegate` + `ExternalStageView` (automatic secondary `UIWindowScene` clean 16:9 TV/projector stage with Native Clean Stage and Full `/obs` Stage modes), `AirPlayRoutePicker`, and `CanvasPictureInPictureController` (`AVSampleBufferDisplayLayer` floating canvas preview).
   - *(Optional follow-up)* ReplayKit Screen Share to Agent (`RPBroadcastUploadExtension`) streaming throttled JPEG frames via `LiveVoiceController.sendScreenFrame`.
-- [ ] Verify end-to-end on physical iPhone and prepare TestFlight distribution.
-  - Automated unit & compiler checks passing: `swift test --package-path ios/NarratronKit` (8 tests), zero-warning `iPhoneOS` arm64 Swift 6 verification for `NarratronKit`, `NarratronApp`, and `NarratronWidgetExtension`, plus backend pytest & ruff checks.
-  - Remaining on-device QA: run `sudo xcodebuild -runFirstLaunch`, set Apple Developer Team in Xcode, and validate on a physical iPhone (15+ minute minimized/screen-locked voice session with call interruption recovery, AirPods stem mute, Action Button toggle, AirPlay/HDMI dual-screen mirroring, PiP + voice multitasking, and Wi-Fi-to-cellular handoff) before TestFlight archiving.
+
+### App Store review
+
+See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing draft, upload steps, and reviewer walkthrough.
+
+- [x] Build and verify an unsigned iOS Release archive for version `1.0`, build `1`, with the app icon, widget extension, and UserDefaults privacy manifest.
+- [x] Add native account deletion and privacy policy links. The Swift API tests passed, including deletion success and failure handling.
+- [ ] Sign and upload a build to App Store Connect.
+  - Configure automatic signing for `app.narratron.mobile` and `app.narratron.mobile.widgets` under the enrolled Apple Developer team. Accept the current agreement, create the app record, and upload a signed archive for internal TestFlight and App Store review.
+- [ ] Provision and verify the production App Review demo account.
+  - Choose a project-controlled email for registration. Give the account ownership of a seeded demo theater and credits for repeated live voice and scene generation tests. Verify username and password sign-in from a fresh install, then enter the credentials and reviewer contact details in App Store Connect.
+- [ ] Finish the product page and App Store Connect declarations.
+  - Capture final-build screenshots for a large iPhone and a 13-inch iPad. Finalize the listing copy, copyright, content rights, age rating, export compliance, availability, pricing, and release settings. Complete the Digital Goods and Services questionnaire and DSA trader status when applicable.
+- [ ] Publish a final privacy policy and a support page with a monitored contact.
+  - Verify how Narratron and its providers collect, share, and retain account data, payments, diagnostics, live voice, and user content. Use those findings to complete App Privacy and update the public policy.
+- [ ] Disclose third-party AI sharing and obtain explicit permission before sending personal data. Verify the consent flow for live voice and text inputs.
+- [ ] Verify that account deletion cleans up or quarantines the user's data per the policy.
+  - Use a disposable account to test the native flow. Resolve the live session, theater file, and draft cleanup gaps in [audit item S16](AUDIT.md#s16--p2-account-deletion-and-theater-redeployment-have-remaining-lifecycle-and-ownership-gaps).
+- [ ] Verify filtering, reporting, and blocking for shared and AI-generated content. Provide a reviewer-accessible path to those controls. If **Watch → Game** ships, address the hosted-game index, universal links, and age restrictions under App Review Guideline 4.7.
+- [ ] Confirm how users buy and use generation credits in each launch storefront.
+  - The iOS app currently links to browser-based Stripe checkout from the U.S. storefront. Test that handoff. If the release includes StoreKit credits, create the product records and review screenshots and submit the first products with the app.
+- [ ] Investigate the macOS Opus encoder test failure (`.converterCreationFailed`), reproduced on the unchanged branch.
+- [ ] Run the reviewer walkthrough against production on a physical iPhone and iPad using the signed TestFlight build.
+  - Verify live voice and microphone permission recovery, a 15-minute background and lock-screen session, call interruption, Wi-Fi-to-cellular handoff, AirPods mute, Action Button, widget controls, AirPlay/HDMI mirroring, and Picture-in-Picture. Select the verified build and submit after the open review requirements are addressed.
 
 ## Quality Testing
 - [ ] Test Deepseek V4.1-flash as an alternative to gemini.

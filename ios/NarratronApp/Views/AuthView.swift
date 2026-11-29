@@ -27,6 +27,9 @@ struct AuthView: View {
                             localAutoLoginButton
                         }
                         serverCard
+                        Link("Privacy Policy", destination: ServerEnvironment.production.apiURL(path: "/privacy"))
+                            .font(.footnote)
+                            .foregroundStyle(NarratronTheme.textMuted)
                     }
                     .padding(20)
                 }

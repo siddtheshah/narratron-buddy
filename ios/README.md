@@ -24,6 +24,8 @@ providing parity with the web mobile remote (`frontend/remote/`) plus native cap
 
 ## Running & Testing
 
+For TestFlight and App Store submission, see the [App Store review checklist](AppStoreReview.md).
+
 1. **Run `NarratronKit` unit tests** (fast, runs natively on macOS):
    ```bash
    swift test --package-path ios/NarratronKit

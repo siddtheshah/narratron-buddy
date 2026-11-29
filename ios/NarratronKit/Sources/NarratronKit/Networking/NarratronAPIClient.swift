@@ -121,6 +121,19 @@ public actor NarratronAPIClient {
         _ = try? await perform(request)
     }
 
+    public func deleteAccount() async throws {
+        guard let token = cachedToken else {
+            throw NarratronAPIError.unauthorized("Sign in to delete your account.")
+        }
+        let origin = environment.baseURL.absoluteString
+        _ = try await sendRaw(method: "DELETE", path: "/api/users/me")
+        if environment.baseURL.absoluteString == origin, cachedToken == token {
+            setToken(nil)
+        } else if tokenStore.loadToken(forServer: origin) == token {
+            tokenStore.deleteToken(forServer: origin)
+        }
+    }
+
     private func beginAuthentication() -> Int {
         sessionRevision += 1
         return sessionRevision

@@ -66,6 +66,44 @@ struct NarratronAPIClientTests {
     }
 
     @MainActor
+    @Test("Account deletion keeps the session on failure and clears it on success")
+    func deletesAccount() async throws {
+        let suite = "narratron-account-deletion-test-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tokens = InMemoryTokenStore()
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: tokens)
+        let session = NarratronSessionStore(apiClient: client, userDefaults: defaults)
+        session.currentUser = AuthUser(id: 7, username: "reviewer")
+        await client.setToken("tok_review")
+
+        transport.handler = { request in
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil, headerFields: nil))
+            return (Data(), response)
+        }
+        await #expect(throws: NarratronAPIError.httpError(statusCode: 503, message: "Request failed (503).")) {
+            try await session.deleteAccount()
+        }
+        #expect(session.isAuthenticated)
+        #expect(await client.currentToken() == "tok_review")
+
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/users/me")
+            #expect(request.httpMethod == "DELETE")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok_review")
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"status":"ok"}"#.utf8), response)
+        }
+        try await session.deleteAccount()
+        #expect(!session.isAuthenticated)
+        #expect(await client.currentToken() == nil)
+        #expect(tokens.loadToken(forServer: ServerEnvironment.production.baseURL.absoluteString) == nil)
+    }
+
+    @MainActor
     @Test("Checkout resumes for the purchasing account and refreshes its confirmed balance")
     func resumesCreditCheckout() async throws {
         let suite = "narratron-checkout-test-\(UUID())"
