@@ -22,6 +22,7 @@ struct TheaterWorkspaceView: View {
     @State private var showClipPreview = false
     @State private var pathMonitor: NWPathMonitor?
     @State private var previewImage: UIImage?
+    @FocusState private var isChatDraftFocused: Bool
 
     init(route: TheaterRoute, sessionStore: NarratronSessionStore) {
         self.route = route
@@ -113,7 +114,7 @@ struct TheaterWorkspaceView: View {
             }
         }
         .onKeyPress(.space) {
-            guard store.canControlLiveAgent else { return .ignored }
+            guard !isChatDraftFocused, !showCommandSheet, store.canControlLiveAgent else { return .ignored }
             Task { await voiceController.toggleMicrophone(reason: "keyboard_space") }
             return .handled
         }
@@ -269,6 +270,7 @@ struct TheaterWorkspaceView: View {
                 voiceController: voiceController,
                 watchAudio: watchAudio,
                 previewImage: previewImage,
+                isChatDraftFocused: $isChatDraftFocused,
                 onOpenCommand: { showCommandSheet = true }
             )
         case .party:

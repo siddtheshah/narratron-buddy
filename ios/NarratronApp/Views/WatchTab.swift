@@ -7,6 +7,7 @@ struct WatchTabView: View {
     @Bindable var voiceController: LiveVoiceController
     @Bindable var watchAudio: WatchAudioPlayer
     let previewImage: UIImage?
+    @FocusState.Binding var isChatDraftFocused: Bool
     let onOpenCommand: () -> Void
 
     @State private var chatDraft = ""
@@ -131,6 +132,7 @@ struct WatchTabView: View {
             HStack(spacing: 8) {
                 TextField("Type an idea…", text: $chatDraft)
                     .textFieldStyle(.roundedBorder)
+                    .focused($isChatDraftFocused)
                     .submitLabel(.send)
                     .onSubmit { sendChat(asSuggestion: false) }
 
