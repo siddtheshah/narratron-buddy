@@ -16,7 +16,7 @@ You need all of the following:
 1. Install or update the Beyond20 extension in your browser, then open the extension's **Options** or **Settings** page (e.g. via your browser's extension manager or the Beyond20 toolbar menu).
 2. Scroll to the bottom of the Beyond20 settings page and click the blue **ADVANCED OPTIONS** button:
 
-   ![Beyond20 Advanced Options](images/beyond20_advanced_options.png)
+![Beyond20 Advanced Options](/docs/images/beyond20_advanced_options.png)
 
 3. On the Advanced Options page, locate the **List of custom domains to load Beyond20** text area. Enter the Narratron domain URLs (one per line):
    ```text
@@ -25,7 +25,7 @@ You need all of the following:
    ```
 4. Click the blue **APPLY** button directly next to the text box to request and grant the required browser site permissions:
 
-   ![Beyond20 Custom Domains](images/beyond20_custom_domains.png)
+![Beyond20 Custom Domains](/docs/images/beyond20_custom_domains.png)
 
 5. Open the Narratron canvas for the theater in one browser tab and sign in with an account that has orator or contributor access. Keep this tab open for the session.
 6. Open your D&D Beyond character sheet in a separate tab within the same browser profile.
@@ -40,7 +40,7 @@ Narratron adds the completed result to the canvas chat as a dice card. It includ
 
 ## Let the narrative assistant react to rolls
 
-In the canvas, turn on **Viewer collaboration** for the theater. When it is enabled, an authorized orator's completed Beyond20 roll is also sent to the live narrative assistant as a concise D&D dice-roll message. With collaboration turned off, rolls remain visible in chat but are not sent to the narrative assistant.
+In the canvas toolbar, turn on **Viewer collaboration** (the **👥 Collab** toggle) for the theater. When it is enabled and the live agent session is running, any authorized participant's (theater owner, active orator, or contributor) completed Beyond20 roll is also sent to the live narrative assistant as a concise D&D dice-roll message. With collaboration turned off, rolls remain visible in chat but are not sent to the narrative assistant.
 
 This division is deliberate: the extension can be useful as a public dice log without triggering the narrative assistant unless the host has enabled collaborative input.
 
@@ -49,9 +49,8 @@ This division is deliberate: the extension can be useful as a public dice log wi
 ### No roll appears in the canvas
 
 - Confirm that the canvas and D&D Beyond are open in the same browser profile where Beyond20 is installed.
-- Confirm the extension has permission to run on the Narratron host, then reload both tabs.
-- Verify that you are the theater owner, active orator, or are listed as an contributor. Viewer accounts are blocked from publishing extension roll events.
-- Check that the Narratron-enabled build is installed. A standard Beyond20 release without the Narratron destination cannot deliver events to the canvas.
+- Confirm that your Narratron custom domain patterns (such as the `https://narratron.app` or `http://localhost:8000` wildcard entries from step 3) are saved under **List of custom domains to load Beyond20** in **Advanced Options**, that you clicked **APPLY** to grant site permissions, and that you reloaded both tabs.
+- Verify that you are the theater owner, active orator, or listed as a contributor. Viewer accounts are blocked from publishing extension roll events.
 
 ### The roll appears in chat but Narratron does not react
 

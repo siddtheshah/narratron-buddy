@@ -10,8 +10,8 @@ A **Narratron Adventure** is a self-contained content package that turns Narratr
 
 - **Narrative Logic & Agent Persona (`theater.yaml`)**: Custom instructions, story planning rules, persistent "sticky note" tracking, art direction, and pacing controls for Google Gemini.
 - **Package Metadata (`metadata.json`)**: Title, description, genre tags, author credits, difficulty, and player count.
-- **Optional Game (`game/game.yaml`)**: State, rules, actions and board layout for turn-based transactional games. Main transactions require player and Narratron acceptance, or rules that strongly bound each side's actions before the other acts. Real-time game environments are unsupported. YAML supports comments and multiline expressions; `game.yml` and existing `game.json` packages also work. See the [interaction model and conceptual tests](game_packages.md#interaction-model-turn-based-transactional-games), [package format](game_packages.md), and commented example adventure.
-- **Optional Avatar (`avatars/<package>/avatar.json`)**: Self-contained 3D glTF companion (`model.glb`), static poster fallback (`preview.webp`), named actions and mood light colors, hover glow, and optional custom GLSL shaders enabled via the `avatar` section of `theater.yaml`. See the [avatar package guide](avatar_packages.md).
+- **Optional Game (`game/game.yaml`)**: State, rules, actions and board layout for turn-based transactional games. Main transactions require player and Narratron acceptance, or rules that strongly bound each side's actions before the other acts. Real-time game environments are unsupported. YAML supports comments and multiline expressions; `game.yml` and existing `game.json` packages also work. See the [game packages overview](/docs/game-packages), the [full game package specification on GitHub](https://github.com/siddtheshah/narratron-buddy/blob/main/site_docs/game_packages.md), and the commented example adventure.
+- **Optional Avatar (`avatars/<package>/avatar.json`)**: Self-contained 3D glTF companion (`model.glb`), static poster fallback (`preview.webp`), named actions and mood light colors, hover glow, and optional custom GLSL shaders enabled via the `avatar` section of `theater.yaml`. See the [avatar packages overview](/docs/avatar-packages) and the [full avatar package specification on GitHub](https://github.com/siddtheshah/narratron-buddy/blob/main/site_docs/avatar_packages.md).
 - **Lore Context (`lore/`)**: Deep backstory, world lore, factions, secrets, and NPC motivations provided directly to the language model.
 - **Characters (`references/characters/`)**: One folder per character containing its portrait iterations.
 - **Visual References (`references/`)**: Maps, item designs, environment images, and cover artwork used to guide generative image tools.
@@ -41,7 +41,7 @@ To build an adventure with the recommended workflow:
 ### Step 1: Download an IDE
 We recommend using a modern code editor such as:
 - [Visual Studio Code](https://code.visualstudio.com/)
-- [Google Antigravity](https://github.com/google/antigravity)
+- [Google Antigravity](https://antigravity.google/)
 - [Cursor](https://www.cursor.com/)
 
 ### Step 2: Clone the Git Repository
@@ -84,11 +84,13 @@ A complete adventure package looks like this:
 adventures/my-custom-adventure/
 ├── metadata.json           # Package metadata & UI display attributes
 ├── theater.yaml            # Story planning rules, agent persona & tool config
+├── planning.yaml           # Persistent sticky-note schema & ownership contracts
 ├── README.md               # (Optional) Notes for players/developers
 ├── lore/                   # Lore text files read by the agent
 │   ├── RESPONDER.md         # Pinned immediate-response instructions
 │   ├── PLANNER.md           # Pinned background-planning instructions
-│   ├── RECORDER.md          # Pinned factual recording and game-action instructions
+│   ├── RECORDER.md          # Pinned factual recording instructions
+│   ├── GAME.md              # (Optional) Pinned game-control instructions when game/ is present
 │   ├── factions/
 │   │   └── rebels.txt
 │   └── locations/
@@ -144,9 +146,7 @@ adventures/my-custom-adventure/
 
 Adventures use Narratron's standard theater configuration schema to define the live agent persona, art direction, audio pacing, and state preservation. Live-agent behavior belongs under the `live_agent` section; the former `agent` section is no longer used.
 
-> [!NOTE]
-> **Canonical Configuration Reference**:
-> Rather than maintaining a separate explanation here, please refer to the **[theater.yaml Reference](/docs/theater-yaml)** for comprehensive documentation on all available sections and options—including `live_agent`, `visuals`, `image_generation`, `animation`, `interactive_canvas`, `music`, `story_planning`, and `chat`.
+**Canonical Configuration Reference:** Rather than maintaining a separate explanation here, please refer to the **[theater.yaml Reference](/docs/theater-yaml)** for comprehensive documentation on all available sections and options—including `live_agent`, `visuals`, `image_generation`, `animation`, `interactive_canvas`, `music`, `story_planning`, and `chat`.
 
 Adventures specifically rely on the **`story_planning`** section to govern the interactive adventure loop. Here is an adventure-focused configuration example:
 
@@ -187,8 +187,7 @@ The top-level `notepad` section is solely for normal narration and configures
 `initial_stickies`, `max_stickies`, `required_stickies`, and `hidden_stickies`.
 Adventure Mode ignores these settings; all adventure topics are required and
 pinned in `planning.yaml` order, and capacity includes every declared topic.
-With `story_planning.enforce_structured: true` (the default), a missing or empty
-contract is a configuration error.
+With `story_planning.enforce_structured: true` (recommended for structured adventures; `theater_default.yaml` sets it to `false`), a missing or empty `planning.yaml` contract is a configuration error.
 
 ### 4.3. `planning.yaml` Specification
 
@@ -241,24 +240,25 @@ labels or layout, add a template such as `render: "Name: {name} | Objective: {ob
 using that topic's field names.
 
 
-For full details on every field, default values, and advanced features (such as `character_voicing`, `require_voice_input`, interactive canvas surfaces, and video animation techniques), see the **[canonical theater.yaml reference](/docs/theater-yaml)**.
+For full details on every field, default values, and advanced features (such as `character_voicing`, `narration_voicing`, `require_user_input`, interactive canvas surfaces, and video animation techniques), see the **[canonical theater.yaml reference](/docs/theater-yaml)**.
 
 ---
 
-### 4.3. Authoring Lore (`lore/`)
+### 4.4. Authoring Lore (`lore/`)
 
 Files in `lore/` are indexed and made available to the Gemini story planner to ground storytelling in your world's backstory, characters, and rules.
 
-#### Pinned role guides: `RESPONDER.md`, `PLANNER.md`, and `RECORDER.md`
+#### Pinned role guides: `RESPONDER.md`, `PLANNER.md`, `RECORDER.md`, and `GAME.md`
 
-Every adventure has three independent instruction files in `lore/`. The complete `RESPONDER.md` is pinned in the responder's instructions; the complete `PLANNER.md` is pinned in the planner's instructions; and the complete `RECORDER.md` is pinned in the recorder's instructions. Each module cannot list, search, or read the others' guides. Give each file its own priorities and enough context to perform its role independently.
+Every adventure has three core independent instruction files in `lore/`—plus an optional fourth guide (`lore/GAME.md`) when the adventure includes a `game/` package. Each module has only its own complete guide pinned in its instructions (`RESPONDER.md` for the responder, `PLANNER.md` for the planner, `RECORDER.md` for the recorder, and `GAME.md` for the game module). Each module cannot list, search, or read the others' guides. Give each file its own priorities and enough context to perform its role independently.
 
 - **`lore/RESPONDER.md`**: Premise, opening scene, tone, immediate action resolution, dice rules, disclosure limits, local lore roadmap, and factual planning signals. The responder owns narration and NPC dialogue and never writes sticky notes or takes game actions.
 - **`lore/PLANNER.md`**: Campaign milestones, off-screen motives, clocks, consequences, outcomes, and planner-owned sticky notes. The planner never narrates a parallel scene, rolls dice, or takes game actions.
-- **`lore/RECORDER.md`**: Factual note reconciliation, recorder-owned sticky tracking, and validated Narratron game actions. The recorder reconciles completed responses and committed player events against established facts.
+- **`lore/RECORDER.md`**: Factual note reconciliation, recorder-owned sticky tracking, and canonical character/scene reference updates. The recorder reconciles completed responses and committed player/game events against established facts and never mutates game state.
+- **`lore/GAME.md`** *(optional, for adventures with a `game/` package)*: Game-specific rules, Narratron opponent strategy, validated Narratron game actions, and game-to-story narration gating handled by the dedicated game module.
 - **Shared lore (`.txt` or `.md`)**: World facts, detailed mechanics, NPCs, locations, and factions that roles may fetch on demand. Put shared rules here rather than linking one private guide from another.
 
-The planner starts immediately when `StoryTool.process_user_action` receives an action. The initial event is unresolved player intent: research and preparation can begin, but action-dependent changes await the responder's separate result event. Reconcile that result once; these events do not represent two player turns. Each planner run allows eight lore reads and eight searches; the responder retains three of each. Ordinary lore is indexed and fetched on demand, with no filename-prefix preloading.
+The planner starts immediately when `StoryTool.process_user_action` receives an action. The initial event is unresolved player intent: research and preparation can begin, but action-dependent changes await the responder's separate result event. Reconcile that result once; these events do not represent two player turns. Each planner run allows eight lore reads and eight searches; the recorder allows four of each; and the responder retains three of each. Ordinary lore is indexed and fetched on demand, with no filename-prefix preloading.
 
 #### Best Practices for Authoring Lore
 
@@ -278,7 +278,8 @@ The planner starts immediately when `StoryTool.process_user_action` receives an 
 2. **Organize by Domain**: Split detailed worldbuilding into clear subdirectories:
    - `lore/RESPONDER.md`: Pinned immediate-resolution guide.
    - `lore/PLANNER.md`: Pinned campaign and tracking guide.
-   - `lore/RECORDER.md`: Pinned factual note reconciliation and game actions guide.
+   - `lore/RECORDER.md`: Pinned factual note reconciliation and reference tracking guide.
+   - `lore/GAME.md`: *(Optional)* Pinned game-control and story-to-game integration guide when using a `game/` package.
    - `lore/characters/*.txt`: Key NPCs, personalities, secrets, dialogue habits, and their annotated `image_reference`.
    - `lore/locations/*.txt`: Sensory descriptions, secrets, hazard triggers, and interactable elements.
    - `lore/factions/*.txt`: Groups, motives, rivalries, and allegiances.
@@ -298,7 +299,7 @@ The planner starts immediately when `StoryTool.process_user_action` receives an 
 
 ---
 
-### 4.4. Visual References (`references/`)
+### 4.5. Visual References (`references/`)
 
 The `references/` folder contains environment images, maps, cover art, and artifacts. Character portraits belong in the `references/characters/` folder.
 - Use `.webp` for new images. PNG, JPEG, and WebP uploads remain supported; existing images do not need to be converted.
@@ -352,7 +353,7 @@ To keep an updated appearance for future play, manually copy the desired session
 
 ---
 
-### 4.5. Atmospheric Playlists (`playlists/`)
+### 4.6. Atmospheric Playlists (`playlists/`)
 
 The `playlists/` folder contains subfolders representing different musical moods or scenes:
 ```text
@@ -365,7 +366,7 @@ playlists/
 └── climax/
     └── battle_for_the_core.mp3
 ```
-- Supported formats: `.mp3`, `.wav`, `.ogg`, `.flac`.
+- Supported formats: `.mp3`, `.wav`, `.ogg`, `.flac`, `.m4a`, `.aac`.
 - Keep files compressed and loopable when possible.
 
 ---
@@ -404,10 +405,10 @@ This executes a single turn, checks that story beats generate properly, and exit
 When authoring complex narratives, manually typing 20 turns to test edge cases or plot resolution is slow. Narratron Buddy includes a built-in **Autonomous Player Agent (`AutoPlayer`)** that plays your adventure automatically via an LLM agent, simulating realistic human decision-making, strategic reasoning, and dialogue.
 
 #### How Autoplay Works
-1. **Per-Turn Decision Loop**: On each turn, the autonomous player inspects the adventure's premise, recent narrative chronicle, active dialogue, and current sticky notes.
+1. **Per-Turn Decision Loop**: On each turn, the autonomous player inspects the adventure's premise, recent narrative chronicle, and active dialogue (and active sticky notes if `--autoplay-include-stickies` is passed).
 2. **Dual-Channel Output**: The player produces an internal strategic **thought** (its tactical intent or comedic reasoning) and a concrete in-character **action** (1–3 sentences).
 3. **Engine Execution**: The player's action is submitted to the Narratron adventure session, advancing the story planner, triggering lore lookups, updating sticky notes, and staging peripherals (music, images, canvas).
-4. **Session Logging**: Each turn is incrementally streamed to console and saved as a persistent Markdown chronicle and structured JSON summary under `evaluation_result/`.
+4. **Session Logging**: Each turn is incrementally streamed to console and saved as a persistent Markdown chronicle and structured JSON summary under `evaluation_results/`.
 
 #### Basic Autoplay Run
 Run a default 10-turn autonomous session:
@@ -435,18 +436,17 @@ Direct the player's behavior, tactical focus, and personality using `--autoplay-
 
 #### Command-Line Flags Reference
 
-| Flag | Shorthand | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `--autoplay` | — | `False` | Enables autonomous player mode. |
-| `--autoplay-instructions` | `--autoplay_instructions` | Default explorer | Directives, persona, or behavioral constraints for the player agent. |
-| `--turns` | `-n`, `--autoplay-turns` | `10` | Maximum number of turns to execute in the session. |
-| `--autoplay-model` | `--autoplay_model` | `gemini-3.8-flash` | Gemini model ID driving the autonomous player agent. |
-| `--autoplay-log` | `--autoplay_log`, `--log-file` | `evaluation_result/autoplay_<id>_<timestamp>.md` | Destination path for the session log file (supports `.md` and `.json`). |
-| `--autoplay-delay` | `--autoplay_delay` | `0.0` | Pause in seconds between turns to pace API requests. |
-| `--action` | — | `""` | Optional custom starting action to override turn 1. |
+- **`--autoplay`** *(default: `False`)*: Enables autonomous player mode.
+- **`--autoplay-instructions`** / `--autoplay_instructions` *(default: default explorer)*: Directives, persona, or behavioral constraints for the player agent.
+- **`--turns`** / `-n` / `--autoplay-turns` / `--autoplay_turns` *(default: `10`)*: Maximum number of turns to execute in the session.
+- **`--autoplay-model`** / `--autoplay_model` *(default: `gemini-3.8-flash`)*: Gemini model ID driving the autonomous player agent.
+- **`--autoplay-log`** / `--autoplay_log` / `--log-file` / `--log_file` *(default: `evaluation_results/autoplay_<id>_<timestamp>.md`)*: Destination path for the session log file (supports `.md` and `.json`).
+- **`--autoplay-delay`** / `--autoplay_delay` *(default: `0.0`)*: Pause in seconds between turns to pace API requests.
+- **`--autoplay-include-stickies`** / `--autoplay_include_stickies` *(default: `False`)*: Include active sticky notes in the prompt presented to the autonomous player (hidden by default).
+- **`--action`** *(default: `""`)*: Optional custom starting action to override turn 1.
 
 #### Evaluating Autoplay Artifacts
-Logs are saved automatically to `evaluation_result/autoplay_<adventure_id>_<timestamp>.md`. Review the generated log to verify:
+Logs are saved automatically to `evaluation_results/autoplay_<adventure_id>_<timestamp>.md`. Review the generated log to verify:
 - **Narrative Progression**: Check whether narrative events transition logically and reach satisfying milestones.
 - **Sticky Note Hygiene**: Confirm that existing sticky notes are updated cleanly rather than ballooning into dozens of redundant notes.
 - **Peripheral Staging**: Verify that character visual references (`references/`), background music tracks (`playlists/`), and interactive canvas components trigger when appropriate.
@@ -463,17 +463,16 @@ uv run python -m uvicorn testlab.server:app --host 127.0.0.1 --port 8015
 ```
 Open **`http://127.0.0.1:8015/adventure-runner`** in your browser to interact with the visual test harness.
 
-### 5.4. Final Testing Step: Upload & Deploy via `/deploy`
+### 5.4. Final Testing Step: Upload & Test via Theater Builder (`/theater-editor`)
 
-As the final, definitive step of testing before public distribution or submitting to narratron.app, upload your package folder directly via **[/deploy](https://narratron.app/deploy)** to test it in the full Narratron application without needing to configure backend API keys locally:
+As the final, definitive step of testing before public distribution or submitting to narratron.app, upload your package folder directly via the **[Theater Builder](https://narratron.app/theater-editor)** (also reachable from **[/deploy](https://narratron.app/deploy)** via **Enter Theater Builder**) to test it in the full Narratron application without needing to configure backend API keys locally:
 
-1. Navigate to **[narratron.app/deploy](https://narratron.app/deploy)**.
-2. In the theater creation dashboard, locate the **"Drop Asset Folder or .ZIP here"** dropzone.
-3. Click **Select** or drag-and-drop your custom adventure package folder (or compressed `.zip` archive). The system will mount your package, validate `theater.yaml`, and bundle `lore/`, `references/`, and `playlists/`.
-4. Click **🚀 Deploy Theater** to launch the live theater instance.
-5. Join the deployed room as host and test:
+1. Navigate to **[narratron.app/theater-editor](https://narratron.app/theater-editor)** and sign in.
+2. Enter a **Theater name** and click **Upload a folder** (or, inside an existing draft, click **＋ Folder**) to select your custom adventure package folder. The editor preserves `theater.yaml`, `planning.yaml`, `lore/`, `references/`, `playlists/`, and any optional `game/` or `avatars/` directories.
+3. Review your files in the workspace if needed, then click **Save & test →** to save and launch the live theater instance.
+4. Join the deployed room as host and test:
    - Verify that your `starting_image` displays immediately on the canvas.
-   - Speak into your microphone or submit actions via chat to ensure turns resolve, sticky notes update, and narration flows smoothly.
+   - Speak into your microphone or submit actions via text input (`Ctrl + Space`) to ensure turns resolve, sticky notes update, and narration flows smoothly.
    - Check that visual reference images, generative art, and atmospheric music playlists trigger properly in live play.
 
 ---
@@ -486,7 +485,7 @@ When your adventure is ready to be featured for everyone on **narratron.app**:
 - [ ] `metadata.json` exists, has a valid `id`, `title`, `author`, `genre`, and references a valid `cover_image`.
 - [ ] `theater.yaml` is valid YAML and includes `story_planning` with `adventure_mode: true`.
 - [ ] `planning.yaml` defines all required topics, owners, initial values, and hidden flags.
-- [ ] `lore/RESPONDER.md`, `lore/PLANNER.md`, and `lore/RECORDER.md` define independent priorities, role boundaries, and lore roadmaps; shared rules live in separate lore documents.
+- [ ] `lore/RESPONDER.md`, `lore/PLANNER.md`, and `lore/RECORDER.md` (plus `lore/GAME.md` if including a `game/` package) define independent priorities, role boundaries, and lore roadmaps; shared rules live in separate lore documents.
 - [ ] The adventure passes the smoke test:
   ```powershell
   uv run python testlab/labs/adventure_runner.py --adventure <your-adventure-folder> --smoke
@@ -495,7 +494,7 @@ When your adventure is ready to be featured for everyone on **narratron.app**:
   ```powershell
   uv run python testlab/labs/adventure_runner.py --adventure <your-adventure-folder> --autoplay --turns 10
   ```
-- [ ] Final verification: Uploaded the folder via [/deploy](https://narratron.app/deploy) and successfully complete an interactive play session in the full Narratron app.
+- [ ] Final verification: Uploaded the folder via the [Theater Builder](/theater-editor) and successfully completed an interactive play session in the full Narratron app.
 
 ### How to Submit
 1. Push your adventure to a public Git repository (or prepare a `.zip` archive of your adventure folder).

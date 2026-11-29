@@ -20,7 +20,7 @@ Narratron intentionally **does not** manage stat blocks, inventory, spell slots,
 - **Extension Bridging:** Using browser extensions such as **Beyond20** (for D&D Beyond) or equivalent platform extensions (for Demiplane), player rolls made on external sheets are broadcast into the active canvas tab.
 - **Canvas Chat Dice Cards:** Incoming rolls appear automatically in the canvas chat as structured cards displaying attack totals, saving throws, ability checks, damage totals, critical hits/misses, and HP adjustments.
 - **Viewer Collaboration OFF (Public Dice Tray):** Rolls appear visibly in the chat log for all table participants to inspect, but do **not** prompt the narrative assistant. This is ideal when the human GM wants to run the session traditionally and interpret rolls manually.
-- **Viewer Collaboration ON (Agentic Reactivity):** When the GM turns on **Viewer collaboration** in the canvas settings, rolls from authorized players are forwarded to the Gemini Live narrative assistant. The assistant dynamically offers supportive narrative descriptions (e.g. describing the impact of a critical hit or spell blast) that the GM can build upon.
+- **Viewer Collaboration ON (Agentic Reactivity):** When the GM turns on **Viewer collaboration** using the **👥 Collab** toggle in the canvas toolbar, rolls from authorized players are forwarded to the live narrative assistant. The assistant dynamically offers supportive narrative descriptions (e.g. describing the impact of a critical hit or spell blast) that the GM can build upon.
 
 For step-by-step extension configuration, see [Beyond20 Integration Guide](/docs/beyond20).
 
@@ -34,7 +34,7 @@ Personalized help has a 15-second cooldown, user and connection hourly limits, a
 
 Your question and answer appear only in your current browser tab. They are cleared when you reload and are excluded from shared chat and theater chat exports. Help works without starting the theater's live agent.
 
-Outside a theater, use **Ask about Narratron** on the front page to learn about the platform for free, without signing in.
+Outside a theater, open **Understand Narratron** on the front page and type in the **Ask about Narratron...** box to learn about the platform for free, without signing in.
 
 ---
 
@@ -78,7 +78,7 @@ The **Action Wheel** is a circular radial gesture HUD that provides the **Active
 
 1. **Default Trigger:** Hold **Right Mouse Button** and drag anywhere on the canvas stage.
 2. **Select Action:** Drag toward one of the six radial sectors and release.
-3. **Cancel:** Release the cursor inside the central deadzone (< 48px from the start position) or press `Escape`.
+3. **Center & Cancel:** Releasing the cursor inside the central zone (< 48px from the start position) triggers **Cycle cursor** (switching between drawing tool, selection, and zoom & pan). Press `Escape` to cancel without changing tools.
 
 ### Radial Action Reference
 
@@ -89,26 +89,27 @@ The **Action Wheel** is a circular radial gesture HUD that provides the **Active
 - **Down-Right — New Music:** Request a new background soundtrack, such as a transition from exploration to combat. This changes the music once while preserving its pin state.
 - **Down-Left — Previous Music:** Return to the previous background track.
 
+There is also a secondary **Action Wheel 2** (default trigger: hold **Left + Right mouse** together) with **Up — Update Story**, **Down — Update UI**, and release-in-center to cancel.
+
 ### Customizing Action Wheel Bindings
 
 If you prefer keyboard activation or have a multi-button mouse:
 
-1. Open the canvas pullout menu (three dots icon in the top bar).
-2. Locate the **Action Wheel** binding button.
-3. Click **Rebind** and press your desired mouse button or key combination (e.g. `Ctrl + Shift + K`, `Middle mouse`, `Mouse 4`).
-4. To disable the wheel entirely or reset back to default, use the buttons located in the pullout menu.
+1. Open the left-hand canvas pullout menu (the three-line menu tab on the left edge of the canvas).
+2. Under **Settings**, select **Input Settings** to open **Input Configuration**.
+3. Click **Action Wheel: Right mouse** (or **Action Wheel 2: Left + Right mouse**) and press your desired mouse button or key combination (e.g. `Ctrl + Shift + K`, `Middle mouse`, `Back mouse`).
 
 ---
 
 ## 4. Tokens, Minis, & Tactical Markers via Stamps
 
-Narratron's **Stamps** feature functions as the VTT token and miniature system. Each player and GM can upload and maintain a personal roster of up to 10 stamps, placing and maneuvering them across the canvas.
+Narratron's **Stamps** feature functions as the VTT token and miniature system. Each player and GM can upload (or AI-generate) and maintain a personal roster of up to 10 stamps, in addition to any shared theater stamps, placing and maneuvering them across the canvas.
 
 ### Configuring Stamp Rosters
 
 1. Navigate to your user profile at `/profile`.
-2. In the **Stamps** section, click **Choose Image** and select a token image. Transparent PNGs work well for portraits and miniatures.
-3. Enter a recognizable stamp name and click **Upload**. Repeat for each token in your roster.
+2. Open the **Stamps** tab, click **Choose Image**, and select a token image. Transparent PNGs work well for portraits and miniatures.
+3. Enter an optional stamp name and click **Upload**. Repeat for each token in your roster.
 
 Useful stamp assets include:
 
@@ -123,7 +124,7 @@ Useful stamp assets include:
 
 ### Opening the Stamp Manager Tray
 
-In the canvas, click the stamp icon (`🏷️`) in the chat composer input bar. This replaces the chat feed with the **Stamp Manager** pane, displaying your available stamps in an organized grid along with your current count (e.g., `5/10`).
+In the canvas, switch from the **Chat** tab to the **Assets** tab at the top of the right-hand panel (and ensure the **🏷️ Stamps** sub-tab is selected if asset tabs are shown). This replaces the chat feed with the **Stamp Manager** pane, displaying your available stamps in an organized grid along with your personal count (e.g., `5/10`) and any theater stamps.
 
 ![Canvas screenshot with the Stamp Manager on the right and a character token placed on the battlemap grid.](/docs/images/stamp_manager_tray.png)
 
@@ -140,7 +141,7 @@ In the canvas, click the stamp icon (`🏷️`) in the chat composer input bar. 
 Once placed on the canvas:
 
 - **Move:** Click and drag the token to move it to a new grid square or position.
-- **Resize:** Click the token to select it. A glowing border and a bottom-right resize handle will appear. Drag the handle to scale the miniature footprint (e.g. Medium 1x1, Large 2x2, or Huge 3x3).
+- **Resize & Rotate:** Click the token to select it. A glowing border with resize and rotation handles will appear. Drag the corner handle to scale the miniature footprint (e.g. Medium 1x1, Large 2x2, or Huge 3x3), or drag the rotation handle to adjust facing.
 - **Z-Index & Layering:** Clicking or moving any token automatically brings it to the front of the stamp layer. This ensures character minis are never trapped underneath large spell effect templates or terrain markers.
 - **Delete / Remove:** Select the token and press `Delete` or `Backspace` on your keyboard.
 
@@ -161,11 +162,11 @@ The Theater Owner manages access to the table. The baton identifies the Active O
 
 In many tabletop games, the GM may want a co-GM, guest narrator, or a specific player to take the spotlight (for example, when a player summons a creature, narrates a personalized flashback, or runs a split-party encounter).
 
-1. **Granting Contributor Access:** The Theater Owner first adds table members as **Contributors** in the theater settings.
-2. **Passing the Baton:** The Owner clicks the **Baton** indicator in the canvas top bar and selects a contributor to pass the baton to.
+1. **Granting Contributor Access:** The Theater Owner clicks the **Baton** badge in the canvas top bar (e.g., `👑 Owner is Orator`) to open the **Baton Menu** (or opens the **Party** tab on mobile/iOS) and promotes connected viewers from **Actively Connected Viewers** into the **Contributor List**.
+2. **Passing the Baton:** In the **Baton Menu**, the Owner selects a contributor to pass the baton to.
 3. **Accepting the Baton:** The designated contributor receives an on-screen prompt to accept the baton pass. Upon accepting, they immediately become the **Active Orator**.
 4. **Privileges Transferred:** The new Active Orator gains microphone access to speak directly with Narratron's narrative assistant and unlocks the **Action Wheel** to lock battlemaps or switch music tracks.
-5. **Taking Back the Baton:** The Theater Owner always retains executive authority. The Owner can click **Take Back Baton** at any point to instantaneously restore orator privileges to themselves without interrupting the session.
+5. **Taking Back the Baton:** The Theater Owner always retains executive authority. The Owner can click **Take back baton** at any point to instantaneously restore orator privileges to themselves without interrupting the session.
 
 **History view:** If any user is viewing canvas history (paged back in time), token manipulation and stamp editing are temporarily disabled on their client until returning to the live canvas view.
 
@@ -182,7 +183,7 @@ Here is how an entire tactical encounter unfolds from start to finish:
 1. **Step 1: Prep Token Roster:** Before game night, players and the GM upload their character tokens and monster minis in `/profile`.
 2. **Step 2: Conjure the Battlemap:** When exploration leads into combat, the GM prompts Narratron for a top-down tactical battlemap with a grid.
 3. **Step 3: Lock the Visuals:** The GM executes a quick **Right-Click Drag Up** on the canvas to **Pin Image**, ensuring subsequent dialogue or assistant turns do not overwrite the map.
-4. **Step 4: Deploy Minis:** The GM opens the stamp tray (`🏷️`) and drags out monster tokens. Players open their stamp trays and drop their hero minis onto their starting positions.
+4. **Step 4: Deploy Minis:** The GM opens the **Assets** tab (**🏷️ Stamps**) and drags out monster tokens. Players open their **Assets** tab and drop their hero minis onto their starting positions.
 5. **Step 5: Lock Battle Audio:** The GM uses **Right-Click Drag Down** on the Action Wheel to **Pin Music**, holding the tense combat soundtrack in place.
 6. **Step 6: Play Tactical Rounds:** Players move their tokens across the grid and roll abilities, attacks, and saves on their external character sheets. Rolls appear in canvas chat. Narratron can offer narrative commentary when Viewer Collaboration is active.
 7. **Step 7: Clear & Transition:** When the battle concludes, defeated tokens are deleted with `Backspace`, and the GM drags **Up-Right** on the Action Wheel (**New Image**) to seamlessly transition back to narrative scene art.
@@ -192,6 +193,6 @@ Here is how an entire tactical encounter unfolds from start to finish:
 ## 7. Troubleshooting & Best Practices
 
 - **My battlemap got replaced when a player talked:** Remember to use the Action Wheel (drag **Up**) or click the Pin button on the canvas as soon as the battlemap is generated. Pinned images will not be replaced by standard story generation.
-- **Players cannot move their tokens:** Ensure the players have been granted **Contributor** permissions in the theater settings. Spectator accounts cannot move stamps or doodle on the canvas.
+- **Players cannot move their tokens:** Ensure the players have been granted **Contributor** permissions in the **Baton Menu** (or **Party** tab on mobile). Spectator accounts cannot move stamps or doodle on the canvas.
 - **Rolls do not appear in canvas chat:** Ensure the player has the Beyond20 extension enabled, has permitted the extension to access the Narratron domain/host, and has both the character sheet and Narratron open in the same browser profile.
-- **Action Wheel does not open:** Verify you are logged in as the theater owner or active orator. By default, right-click must be held and dragged over the canvas surface (not over inputs or dialogs). If you remapped the binding, check your current shortcut in the pullout menu.
+- **Action Wheel does not open:** Verify you are logged in as the theater owner or active orator. By default, right-click must be held and dragged over the canvas surface (not over inputs or dialogs). If you remapped the binding, check your current shortcut under the left-hand pullout menu → **Input Settings**.

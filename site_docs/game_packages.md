@@ -143,7 +143,8 @@ live agent as complete input turns, prompting it to respond and play when allowe
 Exploratory actions with `triggering: false` do not interrupt it. Pending triggering
 actions made while the agent is stopped are delivered when an enabled session
 starts. Narratron's own moves return their results directly without triggering
-another input turn. Adventure Mode keeps its existing recorder-owned game flow.
+another input turn. Adventure Mode uses its dedicated `StoryGameModule`
+(`lore/GAME.md`) game flow instead.
 
 ```yaml
 version: 2
@@ -197,7 +198,7 @@ the same schemas, CEL validation and execution limits as JSON. The bundled
 ## State and transitions
 
 - `initial`: an arbitrary JSON object. There are no reserved game field names.
-- `instructions`: optional game-specific guidance shown to the story planner with the current game state. Explain when the Narratron side should use its actions and which projected fields are authoritative.
+- `instructions`: optional game-specific guidance shown to the Narratron game controller (`StoryGameModule` in Adventure Mode, or the live agent via `view_game_instructions`) with the current game state. Explain when the Narratron side should use its actions and which projected fields are authoritative.
 - `model_state`: optional CEL expression that projects the complete game state into a concise JSON value for story modules. The full state remains persisted and validated; this projection is limited to 16 KiB. If omitted, story modules see the full state.
 - `state_schema`: JSON Schema for every initial, restored and resulting state.
 - `constants`: optional immutable JSON data available to expressions.
@@ -205,7 +206,7 @@ the same schemas, CEL validation and execution limits as JSON. The bundled
 - `derived`: ordered `{ "name": "...", "expr": "..." }` bindings, evaluated from `state`, `initial` and `constants`. These values are not persisted.
 - `invariants`: CEL boolean expressions checked against state and derived values.
 - `transitions`: author-named actions. Each declares a `parameters` JSON Schema, optional boolean `guard`, optional ordered `bindings`, and a `result` expression returning the **complete next state object**. Action arguments are available as `action`. Bindings cannot overwrite names already in scope.
-- Each transition can set `actor` to `"player"`, `"contributor"`, or `"narratron"`, `permission` to `"orator"` (default) or `"contributor"`, and include a short `description`. Setting `permission: "contributor"` (or `actor: "contributor"`) allows viewers with contributor permission to invoke the action on the canvas whenever the active orator has Collaboration Mode enabled. A button's `action` in `view` can also set `permission: "contributor"` to annotate a specific view action. An optional state-only `available` CEL expression controls whether a Narratron action appears in the planner's current action list. The transition's `guard` remains the authoritative check when an action is submitted. StoryRecorder can execute Narratron actions while recording either a completed story response or a committed player game action. Encode prerequisites such as required player input, consent and turn order in transition guards; the source of a recording event does not bypass them. Response recording cannot request another narration pass, and Narratron receipts cannot trigger further actions. View buttons may reference only player/contributor actions. The canvas action endpoint likewise accepts only player/contributor actions. The story planner sees the current state, revision, and Narratron action contracts, and can submit only those actions. The story responder sees the current game state in its turn prompt, without action contracts or package instructions, and cannot mutate it. An optional `triggering` boolean (default `true`) controls whether a player or contributor action notifies Narratron and queues a planner heartbeat; set `triggering: false` for exploratory UI interactions like selection. With `local_preview: true` at the package root, these interactions run privately in the browser until a triggering action submits the draft. A successful triggering player or contributor game action queues a planner heartbeat with both the submitted action and an independent snapshot of the newly committed state, so the Narratron side can react and narrate without waiting for a separate spoken turn.
+- Each transition can set `actor` to `"player"`, `"contributor"`, or `"narratron"`, `permission` to `"orator"` (default) or `"contributor"`, and include a short `description`. Setting `permission: "contributor"` (or `actor: "contributor"`) allows viewers with contributor permission to invoke the action on the canvas whenever the active orator has Collaboration Mode enabled. A button's `action` in `view` can also set `permission: "contributor"` to annotate a specific view action. An optional state-only `available` CEL expression controls whether a Narratron action appears in the current Narratron action list. The transition's `guard` remains the authoritative check when an action is submitted. In Adventure Mode, `StoryGameModule` can execute Narratron actions in response to either a completed story response or a committed player game action (`StoryRecorderModule` reconciles factual sticky notes and cannot mutate game state). Encode prerequisites such as required player input, consent and turn order in transition guards; the source of an event does not bypass them. Response-triggered game control cannot request another narration pass, and Narratron receipts cannot trigger further actions. View buttons may reference only player/contributor actions. The canvas action endpoint likewise accepts only player/contributor actions. `StoryGameModule` (or the live agent when `game_tool.enabled: true`) sees the current state, revision, package instructions, and Narratron action contracts, and can submit only those actions. The story responder sees the current game state in its turn prompt, without action contracts or package instructions, and cannot mutate it. An optional `triggering` boolean (default `true`) controls whether a player or contributor action notifies Narratron; set `triggering: false` for exploratory UI interactions like selection. With `local_preview: true` at the package root (for structured `view` packages without `canvas_api` or `user` references), these interactions run privately in the browser until a triggering action submits the draft. A successful triggering player or contributor game action notifies Narratron (`StoryGameModule` in Adventure Mode, or the live agent when `game_tool.enabled: true`) with both the submitted action and an independent snapshot of the newly committed state, so the Narratron side can react and narrate without waiting for a separate spoken turn.
 
 The host validates arguments, computes derived values, checks the guard, evaluates
 transition bindings and result, validates the candidate state and invariants, and
@@ -239,22 +240,23 @@ Unsupported expressions (including floating-point literals) keep the package on
 the existing server-rendered path.
 
 Non-triggering transitions update a private draft without making network calls,
-persisting shared state, or notifying StoryRecorder. The UI offers Undo and Discard
+persisting shared state, or notifying Narratron. The UI offers Undo and Discard
 changes. A triggering transition such as Trader's Propose trade sends the draft
 and final action in one request. Set `preview: true` on a triggering transition
-to preview it first and display an explicit Submit button, as checkers does for
-movement. After that preview, use Undo to try a different move or Submit to
-commit it. Submit is orange when a move is ready to commit; selecting a piece
-alone leaves it disabled. Continued checkers jumps retain their existing
-per-jump commit boundary.
+to preview it first and display an explicit Submit button (when `local_preview: true`
+is active on a structured `view` without `canvas_api` or `user` references).
+After that preview, use Undo to try a different move or Submit to commit it.
+Submit is orange when a move is ready to commit; selecting a piece alone leaves
+it disabled. Multi-step sequences such as continued checkers jumps retain their
+per-step commit boundary.
 
 The action request contains `{name, arguments, revision, draft: [{name, arguments}]}`.
 The server checks the original revision, every step's actor and contributor
 permission, argument schemas, guards, resulting state and invariants, then
 publishes the final view. Draft prefixes may contain only non-triggering player
 actions. The final action must trigger game control. The entire draft commits
-with one revision, persistence operation, durable receipt and StoryRecorder event;
-any failed step rolls everything back. The client never submits a replacement
+with one revision, persistence operation, durable receipt and story game-action
+event; any failed step rolls everything back. The client never submits a replacement
 state. Old action requests without a draft remain supported.
 
 Polling the same game revision preserves the draft. A newer revision, different
@@ -264,10 +266,13 @@ discards private exploration; other viewers see only committed state.
 
 ## Rendering language
 
-Nodes support `column`, `row`, `grid`, `tabs`, `text`, `button`, `form`, `input`, `svg`, `g`, `path`,
-`rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `svg_text`, `tspan`,
-`defs`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`, and
-`symbol`. Each node has CEL-valued `props` and optional `children`.
+Structured `view` declarations support `column`, `row`, `grid`, `tabs`, `text`,
+`button`, `form`, `input`, `svg`, `g`, `path`, `rect`, `circle`, `ellipse`,
+`line`, `polyline`, `polygon`, `svg_text`, and `image`. Each node has CEL-valued
+`props` and optional `children`. External `.svg` files loaded from `game/` via
+`src` additionally support `tspan`, `defs`, `linearGradient`, `radialGradient`,
+`stop`, `clipPath`, `mask`, and `symbol` when materialized into the rendered
+view tree.
 
 An `svg` node can also reference a static `.svg` asset placed in the adventure's
 `game/` folder using the `src` (or `href` / `asset`) prop (for example,
@@ -302,9 +307,11 @@ A button's `action` declares CEL expressions for its `name` and JSON-object
 optional `permission` (`"orator"` or `"contributor"`) annotates whether
 collaborating contributors may invoke the action.
 Disabled buttons are a UI aid; the server always validates the submitted action
-and guard independently. The renderer uses text nodes and an allowlist of tags,
-attributes and styles. It never evaluates theater JavaScript, inserts theater
-HTML, loads theater CSS or evaluates CEL in the browser.
+and guard independently. The structured view renderer uses text nodes and an
+allowlist of tags, attributes and styles; it never evaluates theater JavaScript,
+inserts raw theater HTML, or loads theater CSS (optional `local_preview` runs
+only a bounded, data-only CEL expression tree in the browser, and authored
+[`game/panel.html`](game_html_panels.md) panels render in a sandboxed iframe).
 
 ### Text and number entry
 
@@ -368,14 +375,20 @@ This input contract applies to structured views; passive HTML panels retain
 their existing restrictions.
 
 CEL view expressions execute on the server when state changes. The browser gets
-the materialized view, not raw state or rules, and can render it repeatedly
-without recomputing mechanics. Views are currently the same for every viewer;
-authors should not render hidden information or include it in action arguments.
+the materialized view, not raw state or rules (unless `local_preview: true` is
+active), and can render it repeatedly without recomputing mechanics. Views are
+the same for every viewer unless expressions reference `user.username` (the
+signed-in viewer's username, or `""` when unauthenticated or for Narratron).
+Packages that reference `user` render per-viewer on the server and suppress
+`local_preview` client export and raw state delivery; packages that do not
+reference `user` should not render hidden information or include it in action
+arguments.
 
 ## CEL and execution limits
 
-The runtime uses the CEL interpreter, with no Python compilation or host I/O
-extensions. Supported calls are `size`, `string`, `int`, `bool`, `random_int`,
+The runtime uses a CEL evaluator (CEL-Go by default, with a Python CEL
+interpreter backend), with no Python compilation or host I/O extensions.
+Supported calls are `size`, `string`, `int`, `bool`, `random_int`,
 author-defined functions, and collection `map`, `filter`, `exists`, `all`, `size` methods.
 Arithmetic, conditions, list/map literals and indexing are available. Arbitrary
 methods, regular-expression methods, object construction and recursive functions
@@ -407,11 +420,11 @@ from the committed action.
 
 Limits include:
 
-- Package: 128 KiB (the YAML or JSON declaration, its decoded JSON, and each `game/*.svg` asset); CEL expression: 4,000 characters and 1,000 AST nodes.
+- Package: 128 KiB (the YAML or JSON declaration, its decoded JSON, and each `game/*.svg` asset; up to 64 SVG assets totaling 1 MiB and 512 elements per SVG); CEL expression: 4,000 characters and 1,000 AST nodes.
 - Every replayed draft action and the final submitted action starts with its own 500,000 visited AST nodes and a five-second deadline. An action's permission checks, nested macros, author functions, validation, view preparation and model context share its budget. Work does not accumulate across actions, even within one submission. More complex positions can require more work per action.
 - On a step or time limit, only the exhausted action retries once from its input position with 2,000,000 steps and a ten-second deadline; completed draft actions are not replayed again. Initial package preparation and saved-state restoration use the same bounded recovery policy. An attempt's exhaustion remains fatal even if CEL masks a nested error. Invalid actions, CEL errors and persistence failures are not retried. An individual action's two attempts can consume up to 2,500,000 steps and about fifteen seconds in total. A submission can contain up to 64 draft actions plus its final action.
 - Evaluated JSON values, state and materialized view: 128 KiB each. CEL values are copied incrementally with a size budget and a nesting limit of 64, so oversized repeated values are rejected before a full JSON expansion is allocated.
-- Action: 4 KiB; rendered view: 1,024 nodes, nesting depth 12, repetition 256.
+- Action: 4 KiB per step (32 KiB total request payload including draft steps); rendered view: 1,024 nodes, nesting depth 12, repetition 256.
 - JSON Schema references and regular expressions are rejected to prevent network resolution, recursive references and unbounded regex evaluation.
 
 Limits are host policy, not package-adjustable settings. This is an experimental

@@ -14,7 +14,8 @@ renderer code. Bundled references include:
   deployments. The rigged storyteller has six animation clips, hover glow, and
   two volumetric GLSL shaders (`dust.frag` and `spark.frag`).
 - `adventures/example_adventure/avatars/light-cube`: luminous floating cube
-  using a single looping clip, six color-only mood actions, and a dust shader.
+  using a single looping clip, five color-only mood actions (six color moods
+  total), and a dust shader.
 - `testlab/assets/avatar_packages/cube`: minimal reaction cube demonstrating `hover`
   and `activate` reactions without custom shaders.
 
