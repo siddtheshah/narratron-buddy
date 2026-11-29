@@ -203,7 +203,7 @@
     </section>
     <section id="remote-baton" role="tabpanel" aria-labelledby="party-tab" tabindex="0" hidden>
         <div class="collab-panel">
-            <div class="collab-key-bar">
+            <div id="baton-key-bar" class="collab-key-bar">
                 <div class="collab-key-info">
                     <span class="collab-key-icon" aria-hidden="true">🔑</span>
                     <div class="collab-key-details">
@@ -236,6 +236,14 @@
                 <div id="contributors-list" class="collab-user-list">
                     <div class="collab-empty">No contributors added yet.</div>
                 </div>
+            </div>
+            <div class="collab-section report-section">
+                <h3 class="collab-section-title">Safety &amp; Feedback</h3>
+                <p class="report-section-desc">Report inappropriate content in this theater, file a bug, or share feedback.</p>
+                <button type="button" id="party-report-btn" class="report-content-btn">
+                    <span aria-hidden="true">⚑</span>
+                    <span>Report Content</span>
+                </button>
             </div>
         </div>
     </section>
@@ -276,6 +284,36 @@
             </button>
         </div>
     </div>
+</div>
+<div id="report-theater-modal" class="modal-overlay report-modal-overlay" role="dialog" aria-modal="true"
+    aria-labelledby="report-theater-title" aria-hidden="true" inert>
+    <form id="report-theater-form" class="modal-card report-modal-card">
+        <h2 id="report-theater-title" class="report-modal-title">Report Content</h2>
+        <p class="report-modal-subtitle">Report malicious activity, file a bug, or suggest an improvement.</p>
+        <p id="report-theater-description" class="report-modal-note">Malicious activity reports include a theater snapshot for review.</p>
+        <label for="report-theater-reason" class="report-modal-label">Report type</label>
+        <select id="report-theater-reason" class="report-modal-select" required>
+            <option value="">Select a report type</option>
+            <optgroup label="Malicious activity">
+                <option value="harmful_content">Harmful content</option>
+                <option value="harassment">Harassment or bullying</option>
+                <option value="sexual_content">Inappropriate sexual content</option>
+                <option value="illegal_content">Illegal content</option>
+                <option value="other">Other</option>
+            </optgroup>
+            <optgroup label="Product feedback">
+                <option value="bug">Bug report</option>
+                <option value="suggestion">Improvement suggestion</option>
+            </optgroup>
+        </select>
+        <label for="report-theater-details" class="report-modal-label">What happened?</label>
+        <textarea id="report-theater-details" class="report-modal-textarea" required maxlength="4000" rows="5"></textarea>
+        <p id="report-theater-result" class="report-modal-result" role="status" aria-live="polite"></p>
+        <div class="report-modal-actions">
+            <button id="report-theater-submit" type="submit" class="report-submit-btn">Send Report</button>
+            <button id="report-theater-close" type="button" class="report-cancel-btn">Cancel</button>
+        </div>
+    </form>
 </div>
 <div id="toast-container" class="toast-container" aria-live="assertive" aria-atomic="true">
     <div id="toast" class="toast" role="alert" hidden>

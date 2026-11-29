@@ -872,11 +872,11 @@ test('role and baton visibility gates pure viewer, idle owner, and contributor f
         },
     });
 
-    // Pure viewer only sees Watch tab and cannot navigate to #inputs.
+    // Pure viewer defaults to Watch, sees Party (for viewing party info and reporting), and cannot navigate to #inputs.
     await expect(page.locator('#canvas-preview')).toBeVisible();
     await expect(page.locator('#assets-tab')).toBeHidden();
     await expect(page.locator('#inputs-tab')).toBeHidden();
-    await expect(page.locator('#party-tab')).toBeHidden();
+    await expect(page.locator('#party-tab')).toBeVisible();
 
     await page.evaluate(() => {
         location.hash = 'inputs';
@@ -895,7 +895,7 @@ test('role and baton visibility gates pure viewer, idle owner, and contributor f
     await expect(page.locator('#baton-request-modal')).toBeHidden();
     await expect(page.locator('#assets-tab')).toBeVisible();
     await expect(page.locator('#inputs-tab')).toBeVisible();
-    await expect(page.locator('#party-tab')).toBeHidden();
+    await expect(page.locator('#party-tab')).toBeVisible();
 
     // Owner when idle sees Party and Watch tabs, can take back baton, add contributor, pass baton, and copy key.
     handle.authUser = { id: 1, username: 'alice' };
@@ -2130,6 +2130,95 @@ test('party tab renders orator/lists, declines baton requests, and gates contrib
     await expect(page.locator('#menu-take-back-baton-btn')).toBeHidden();
     await expect(page.locator('#active-viewers-list')).toContainText('@charlie');
     await expect(page.locator('#contributors-list')).toContainText('@bob');
+});
+
+test('party tab exposes Report Content modal to viewers and submits theater reports and feedback', async ({
+    canvas,
+    page,
+}) => {
+    const submissions: Array<{ pathname: string; search: string; body: string }> = [];
+
+    await mountRemote(canvas, {
+        viewport: { width: 390, height: 844 },
+        query: '?theater_id=stage&join_key=viewer_key',
+        authUser: { id: 5, username: 'viewer5' },
+        remoteState: {
+            agent_running: true,
+            is_owner: false,
+            is_orator: false,
+            is_contributor: false,
+        },
+        batonState: {
+            owner: { id: 1, username: 'alice' },
+            active_orator: { id: 1, username: 'alice' },
+            contributors: [],
+            active_viewers: [{ id: 5, username: 'viewer5' }],
+            baton_request: null,
+        },
+        onRoute: async (url, route) => {
+            if (url.pathname === '/api/theaters/stage/reports' || url.pathname === '/api/reports') {
+                submissions.push({
+                    pathname: url.pathname,
+                    search: url.search,
+                    body: route.request().postData() ?? '',
+                });
+                if (submissions.length === 1) {
+                    await route.fulfill({
+                        status: 503,
+                        json: { detail: 'Could not save your report. Please try again.' },
+                    });
+                } else {
+                    await route.fulfill({ status: 201, json: { status: 'ok', report_id: submissions.length } });
+                }
+                return true;
+            }
+            return false;
+        },
+    });
+
+    await expect(page.locator('#canvas-preview')).toBeVisible();
+    await page.getByRole('tab', { name: 'Party', exact: true }).click();
+    await expect(page.locator('#remote-baton')).toBeVisible();
+    await expect(page.locator('#menu-take-back-baton-btn')).toBeHidden();
+
+    const reportBtn = page.locator('#party-report-btn');
+    await expect(reportBtn).toBeVisible();
+    await reportBtn.click();
+
+    const modal = page.locator('#report-theater-modal');
+    await expect(modal).toBeVisible();
+    await page.getByLabel('Report type', { exact: true }).selectOption('harassment');
+    await page.getByLabel('What happened?').fill('Abusive messages in chat');
+    await page.getByRole('button', { name: 'Send Report' }).click();
+
+    // First attempt fails with 503 and preserves input for retry.
+    await expect(page.locator('#report-theater-result')).toContainText('Please try again');
+    await expect(page.getByLabel('What happened?')).toHaveValue('Abusive messages in chat');
+
+    await page.getByRole('button', { name: 'Send Report' }).click();
+    await expect(page.locator('#report-theater-result')).toContainText('Report sent');
+    expect(submissions[0]).toEqual({
+        pathname: '/api/theaters/stage/reports',
+        search: '?join_key=viewer_key',
+        body: JSON.stringify({ reason: 'harassment', details: 'Abusive messages in chat' }),
+    });
+    expect(submissions[1]).toEqual(submissions[0]);
+
+    await page.getByRole('button', { name: 'Done' }).click();
+    await expect(modal).toHaveAttribute('aria-hidden', 'true');
+    await expect(reportBtn).toBeFocused();
+
+    // Product feedback also submits from Party tab.
+    await reportBtn.click();
+    await page.getByLabel('Report type', { exact: true }).selectOption('bug');
+    await page.getByLabel('What happened?').fill('Audio cuts out on cellular.');
+    await page.getByRole('button', { name: 'Send Report' }).click();
+    await expect(page.locator('#report-theater-result')).toContainText('Feedback sent');
+    expect(submissions[2]).toEqual({
+        pathname: '/api/reports',
+        search: '?join_key=viewer_key',
+        body: JSON.stringify({ category: 'bug', details: 'Audio cuts out on cellular.', theater_id: 'stage' }),
+    });
 });
 
 test('login gate opens login modal, authenticates, and reloads original theater URL', async ({

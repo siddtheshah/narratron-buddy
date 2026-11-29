@@ -15,10 +15,20 @@ type TheaterReportPayload =
       readonly details: string;
     };
 
-/** Wire up the pullout menu trigger, modal controls, and submission flow for theater reports. */
-export function setupTheaterReport(theaterId: string | null, closeMenu: () => void): void {
+export interface TheaterReportOptions {
+  readonly triggerId?: string;
+  readonly returnFocusId?: string;
+  readonly getJoinKey?: () => string;
+}
+
+/** Wire up the report trigger, modal controls, and submission flow for theater reports. */
+export function setupTheaterReport(
+  theaterId: string | null,
+  closeMenu: () => void = () => {},
+  options: TheaterReportOptions = {},
+): void {
   const modal = document.getElementById('report-theater-modal');
-  const trigger = document.getElementById('menu-item-report');
+  const trigger = document.getElementById(options.triggerId ?? 'menu-item-report');
   const rawForm = document.getElementById('report-theater-form');
   const rawReason = document.getElementById('report-theater-reason');
   const rawDetails = document.getElementById('report-theater-details');
@@ -81,9 +91,11 @@ export function setupTheaterReport(theaterId: string | null, closeMenu: () => vo
   }
 
   trigger.addEventListener('click', () => {
-    const toggleBtn = document.getElementById('menu-left-toggle-btn');
+    const returnFocusEl = options.returnFocusId
+      ? document.getElementById(options.returnFocusId)
+      : document.getElementById('menu-left-toggle-btn');
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    previousFocus = toggleBtn ?? active;
+    previousFocus = returnFocusEl ?? active ?? trigger;
     closeMenu();
     formEl.reset();
     updateDescription();
@@ -156,19 +168,22 @@ export function setupTheaterReport(theaterId: string | null, closeMenu: () => vo
       if (!feedback && !theaterId) {
         throw new Error('Could not save your report. Please try again.');
       }
+      const joinKey = options.getJoinKey?.().trim() ?? '';
+      const joinQuery = joinKey ? `?join_key=${encodeURIComponent(joinKey)}` : '';
       const endpoint = feedback
-        ? '/api/reports'
-        : `/api/theaters/${encodeURIComponent(theaterId ?? '')}/reports`;
+        ? `/api/reports${theaterId ? joinQuery : ''}`
+        : `/api/theaters/${encodeURIComponent(theaterId ?? '')}/reports${joinQuery}`;
       const payload: TheaterReportPayload = feedback
         ? { category: reasonEl.value, details: trimmedDetails, theater_id: theaterId || null }
         : { reason: reasonEl.value, details: trimmedDetails };
 
       const response = await fetch(endpoint, {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const body: unknown = await response.json();
+      const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         const detail =
           typeof body === 'object' && body !== null && 'detail' in body

@@ -14,6 +14,7 @@ import {
     type RemoteSpeechItem,
 } from './remote-audio.js';
 import { initializeRemoteGame } from './remote-game.js';
+import { setupTheaterReport } from '../canvas/theater-report.js';
 import type { AvatarPlayback } from '../canvas/avatar.js';
 import type { GamePayload } from '../game/game-renderer.js';
 import { buildPcmWorkletSource } from '../audio/pcm-worklet-processor.js';
@@ -495,6 +496,10 @@ export function initializeRemote(): RemoteController {
         if (batonKeyEl) {
             batonKeyEl.textContent = theaterKey || '';
         }
+        const batonKeyBar = document.getElementById('baton-key-bar');
+        if (batonKeyBar) {
+            batonKeyBar.hidden = !theaterKey;
+        }
     }
 
     let state: RemoteStatusState | null = null;
@@ -710,7 +715,7 @@ export function initializeRemote(): RemoteController {
 
         if (assetsTab) assetsTab.hidden = !isOrator;
         if (inputsTab) inputsTab.hidden = !isOrator;
-        if (partyTab) partyTab.hidden = !isOwner;
+        if (partyTab) partyTab.hidden = false;
         if (previewTab) previewTab.hidden = false;
     }
 
@@ -719,23 +724,17 @@ export function initializeRemote(): RemoteController {
         const isOwner = isOwnerUser();
         const isOrator = isOratorUser();
 
-        if (!isOwner && !isOrator) {
-            return previewIdx >= 0 ? previewIdx : 2;
-        }
-
         const hash = location.hash;
         const index = tabs.findIndex((tab) => hash === `#${tab.dataset.view}`);
         if (index >= 0) {
             const targetView = tabs[index].dataset.view;
             if ((targetView === 'assets' || targetView === 'inputs') && !isOrator) {
                 // Cannot view assets/inputs if not orator
-            } else if ((targetView === 'party' || targetView === 'baton' || targetView === 'collab') && !isOwner) {
-                // Cannot view party/baton if not owner
             } else {
                 return index;
             }
         }
-        if (hash === '#baton' && isOwner) {
+        if (hash === '#baton') {
             const partyIdx = tabs.findIndex((tab) => tab.dataset.view === 'party');
             if (partyIdx >= 0) return partyIdx;
         }
@@ -784,10 +783,8 @@ export function initializeRemote(): RemoteController {
     function selectView(index: number): void {
         if (index < 0 || index >= tabs.length) return;
         const targetView = tabs[index].dataset.view;
-        const isOwner = isOwnerUser();
         const isOrator = isOratorUser();
         if ((targetView === 'assets' || targetView === 'inputs') && !isOrator) return;
-        if ((targetView === 'party' || targetView === 'baton' || targetView === 'collab') && !isOwner) return;
         if (targetView === 'party' || targetView === 'baton' || targetView === 'collab') void checkBatonState();
         if (index === activeIndex()) return;
         location.hash = tabs[index].dataset.view ?? '';
@@ -796,15 +793,17 @@ export function initializeRemote(): RemoteController {
     tabs.forEach((tab, index) => {
         tab.addEventListener('click', () => selectView(index));
         tab.addEventListener('keydown', (event: KeyboardEvent) => {
-            const isOwner = isOwnerUser();
-            const isOrator = isOratorUser();
-            if (!isOwner && !isOrator) return;
-            const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length
-                : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length
-                : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : null;
-            if (next === null) return;
+            const visibleIndices = tabs
+                .map((item, idx) => (item.hidden ? -1 : idx))
+                .filter((idx) => idx >= 0);
+            const currentPos = visibleIndices.indexOf(index);
+            if (currentPos < 0 || visibleIndices.length < 2) return;
+            const nextPos = event.key === 'ArrowRight' ? (currentPos + 1) % visibleIndices.length
+                : event.key === 'ArrowLeft' ? (currentPos + visibleIndices.length - 1) % visibleIndices.length
+                : event.key === 'Home' ? 0 : event.key === 'End' ? visibleIndices.length - 1 : null;
+            if (nextPos === null) return;
             event.preventDefault();
-            selectView(next);
+            selectView(visibleIndices[nextPos]);
         });
     });
 
@@ -1420,7 +1419,10 @@ export function initializeRemote(): RemoteController {
         if (!theaterId || isCheckingBaton) return;
         isCheckingBaton = true;
         try {
-            const res = await fetch(`${basePath()}/baton`, {
+            const batonUrl = theaterKey
+                ? `${basePath()}/baton?join_key=${encodeURIComponent(theaterKey)}`
+                : `${basePath()}/baton`;
+            const res = await fetch(batonUrl, {
                 credentials: 'same-origin',
                 cache: 'no-store',
             });
@@ -2168,6 +2170,11 @@ export function initializeRemote(): RemoteController {
             theaterIdEl.title = theaterId;
         }
         setTheaterKey(theaterKey);
+        setupTheaterReport(theaterId, () => {}, {
+            triggerId: 'party-report-btn',
+            returnFocusId: 'party-report-btn',
+            getJoinKey: () => theaterKey,
+        });
         canvasLink.href = `/canvas?${new URLSearchParams({ theater_id: theaterId })}`;
         canvasLink.hidden = false;
         void refresh(generation);
