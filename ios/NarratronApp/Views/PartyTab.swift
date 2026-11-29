@@ -4,19 +4,26 @@ import UIKit
 
 struct PartyTabView: View {
     @Bindable var store: TheaterRemoteStore
+    @State private var showReportSheet = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                joinKeyCard
+                if store.isOwner || !store.joinKey.isEmpty {
+                    joinKeyCard
+                }
                 batonHolderCard
                 connectedViewersCard
                 contributorsCard
+                reportContentCard
             }
             .padding(12)
         }
         .refreshable {
             await store.refreshBatonState()
+        }
+        .sheet(isPresented: $showReportSheet) {
+            TheaterReportSheet(store: store)
         }
     }
 
@@ -168,5 +175,137 @@ struct PartyTabView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .narratronCard()
+    }
+
+    private var reportContentCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Safety & Feedback")
+                .font(.headline)
+                .foregroundStyle(NarratronTheme.textPrimary)
+            Text("Report inappropriate content in this theater, file a bug, or share feedback.")
+                .font(.caption)
+                .foregroundStyle(NarratronTheme.textMuted)
+            Button {
+                showReportSheet = true
+            } label: {
+                Label("Report Content", systemImage: "flag")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(NarratronTheme.dangerAccent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .narratronCard()
+    }
+}
+
+private struct TheaterReportSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let store: TheaterRemoteStore
+
+    @State private var selectedType: TheaterReportType = .harmfulContent
+    @State private var details = ""
+    @State private var isSubmitting = false
+    @State private var errorMessage: String?
+
+    private var trimmedDetails: String {
+        details.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Report type", selection: $selectedType) {
+                        Section("Malicious activity") {
+                            ForEach(TheaterReportType.contentReasons) { reason in
+                                Text(reason.title).tag(reason)
+                            }
+                        }
+                        Section("Product feedback") {
+                            ForEach(TheaterReportType.feedbackCategories) { category in
+                                Text(category.title).tag(category)
+                            }
+                        }
+                    }
+                    .disabled(isSubmitting)
+                } footer: {
+                    Text(selectedType.descriptionText)
+                }
+
+                Section("What happened?") {
+                    ZStack(alignment: .topLeading) {
+                        if details.isEmpty {
+                            Text(selectedType.placeholderText)
+                                .foregroundStyle(.tertiary)
+                                .padding(.top, 8)
+                                .padding(.leading, 4)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $details)
+                            .frame(minHeight: 130)
+                            .disabled(isSubmitting)
+                            .onChange(of: details) { _, next in
+                                if next.count > 4000 {
+                                    details = String(next.prefix(4000))
+                                }
+                            }
+                    }
+                }
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(NarratronTheme.dangerAccent)
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isSubmitting {
+                                ProgressView()
+                            } else {
+                                Text("Send Report")
+                                    .fontWeight(.semibold)
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(isSubmitting || trimmedDetails.isEmpty)
+                }
+            }
+            .navigationTitle("Report Content")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSubmitting)
+                }
+            }
+        }
+        .interactiveDismissDisabled(isSubmitting)
+    }
+
+    private func submit() async {
+        guard !isSubmitting else { return }
+        guard !trimmedDetails.isEmpty else {
+            errorMessage = "Describe the problem before sending your report."
+            return
+        }
+        isSubmitting = true
+        errorMessage = nil
+        defer { isSubmitting = false }
+        do {
+            try await store.submitReport(type: selectedType, details: trimmedDetails)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }

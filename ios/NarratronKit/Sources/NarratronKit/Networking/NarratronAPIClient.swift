@@ -408,6 +408,55 @@ public actor NarratronAPIClient {
         return try await send(method: "POST", path: "/api/theaters/\(encodedID)/baton/takeback")
     }
 
+    // MARK: - Reporting & Feedback
+
+    @discardableResult
+    public func submitTheaterReport(
+        theaterID: String,
+        type: TheaterReportType,
+        details: String,
+        joinKey: String? = nil
+    ) async throws -> Int {
+        let trimmed = details.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw NarratronAPIError.httpError(
+                statusCode: 422,
+                message: "Describe the problem before sending your report."
+            )
+        }
+        var queryItems: [URLQueryItem] = []
+        if let joinKey, !joinKey.isEmpty {
+            queryItems.append(URLQueryItem(name: "join_key", value: joinKey))
+        }
+        if type.isFeedback {
+            struct FeedbackBody: Encodable {
+                let category: String
+                let details: String
+                let theater_id: String
+            }
+            let response: TheaterReportResponse = try await send(
+                method: "POST",
+                path: "/api/reports",
+                queryItems: queryItems,
+                body: FeedbackBody(category: type.rawValue, details: trimmed, theater_id: theaterID)
+            )
+            return response.reportID
+        } else {
+            struct ReportBody: Encodable {
+                let reason: String
+                let details: String
+            }
+            let encodedID = encodePathSegment(theaterID)
+            let response: TheaterReportResponse = try await send(
+                method: "POST",
+                path: "/api/theaters/\(encodedID)/reports",
+                queryItems: queryItems,
+                body: ReportBody(reason: type.rawValue, details: trimmed)
+            )
+            return response.reportID
+        }
+    }
+
     // MARK: - Chat & Story Log
 
     public func fetchChat(theaterID: String, joinKey: String? = nil) async throws -> [ChatMessageItem] {

@@ -694,6 +694,74 @@ public struct AgentSocketEvent: Codable, Equatable, Sendable {
     public let setupComplete: Bool?
 }
 
+public enum TheaterReportType: String, CaseIterable, Identifiable, Sendable {
+    case harmfulContent = "harmful_content"
+    case harassment = "harassment"
+    case sexualContent = "sexual_content"
+    case illegalContent = "illegal_content"
+    case other = "other"
+    case bug = "bug"
+    case suggestion = "suggestion"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .harmfulContent: return "Harmful content"
+        case .harassment: return "Harassment or bullying"
+        case .sexualContent: return "Inappropriate sexual content"
+        case .illegalContent: return "Illegal content"
+        case .other: return "Other"
+        case .bug: return "Bug report"
+        case .suggestion: return "Improvement suggestion"
+        }
+    }
+
+    public var isFeedback: Bool {
+        self == .bug || self == .suggestion
+    }
+
+    public var descriptionText: String {
+        isFeedback
+            ? "Your feedback will be saved with this theater as context."
+            : "Malicious activity reports include a theater snapshot for review."
+    }
+
+    public var placeholderText: String {
+        switch self {
+        case .bug:
+            return "Steps to reproduce, what you expected, and what happened instead."
+        case .suggestion:
+            return "Describe your idea and how it would help."
+        default:
+            return "Describe the activity you want us to review."
+        }
+    }
+
+    public static let contentReasons: [TheaterReportType] = [
+        .harmfulContent,
+        .harassment,
+        .sexualContent,
+        .illegalContent,
+        .other,
+    ]
+
+    public static let feedbackCategories: [TheaterReportType] = [
+        .bug,
+        .suggestion,
+    ]
+}
+
+public struct TheaterReportResponse: Codable, Equatable, Sendable {
+    public let status: String
+    public let reportID: Int
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case reportID = "report_id"
+    }
+}
+
 public enum JSONValue: Codable, Equatable, Sendable {
     case string(String)
     case number(Double)

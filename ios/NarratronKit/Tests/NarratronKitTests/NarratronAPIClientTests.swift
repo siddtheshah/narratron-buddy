@@ -322,4 +322,73 @@ struct NarratronAPIClientTests {
         let expiration = try #require(baton.expirationDate)
         #expect(abs(expiration.timeIntervalSince1970 - 1_795_889_130.123) < 0.01)
     }
+
+    @MainActor
+    @Test("Content and feedback reports submit with join key and Party tab stays visible to viewers")
+    func submitsTheaterReportsAndExposesPartyTab() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        await client.setToken("tok_viewer")
+
+        let store = TheaterRemoteStore(
+            theaterID: "stage",
+            joinKey: "KEY-999",
+            currentUser: AuthUser(id: 5, username: "viewer"),
+            apiClient: client
+        )
+        store.status = RemoteStatus(theaterID: "stage", isContributor: false, isOwner: false, isOrator: false)
+        store.reconcileSelectedTabs()
+        #expect(store.visibleTabs == [.watch, .party])
+        #expect(store.selectedTab == .watch)
+
+        // Blank reports fail validation before sending a network request.
+        await #expect(throws: NarratronAPIError.httpError(
+            statusCode: 422,
+            message: "Describe the problem before sending your report."
+        )) {
+            try await store.submitReport(type: .harassment, details: "   \n  ")
+        }
+        #expect(transport.lastRequest == nil)
+
+        // Content report posts to /api/theaters/{id}/reports with join_key.
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(request.httpMethod == "POST")
+            #expect(url.path == "/api/theaters/stage/reports")
+            #expect(url.query == "join_key=KEY-999")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok_viewer")
+            let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            #expect(body == ["reason": "harassment", "details": "Abusive messages"])
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"status":"ok","report_id":14}"#.utf8), response)
+        }
+        try await store.submitReport(type: .harassment, details: "  Abusive messages  ")
+        #expect(store.toast?.kind == .info)
+
+        // Feedback report posts to /api/reports with theater_id and join_key.
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(request.httpMethod == "POST")
+            #expect(url.path == "/api/reports")
+            #expect(url.query == "join_key=KEY-999")
+            let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            #expect(body == ["category": "bug", "details": "Audio drop", "theater_id": "stage"])
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"status":"ok","report_id":15}"#.utf8), response)
+        }
+        try await store.submitReport(type: .bug, details: "Audio drop")
+
+        // Server errors propagate to the caller.
+        transport.handler = { request in
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"detail":"Could not save your report. Please try again."}"#.utf8), response)
+        }
+        await #expect(throws: NarratronAPIError.httpError(
+            statusCode: 503,
+            message: "Could not save your report. Please try again."
+        )) {
+            try await store.submitReport(type: .harmfulContent, details: "Retry test")
+        }
+    }
 }

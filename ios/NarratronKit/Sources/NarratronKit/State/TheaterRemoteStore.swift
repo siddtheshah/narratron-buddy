@@ -165,9 +165,7 @@ public final class TheaterRemoteStore {
             tabs.append(.remote)
         }
         tabs.append(.watch)
-        if isOwner {
-            tabs.append(.party)
-        }
+        tabs.append(.party)
         return tabs
     }
 
@@ -615,6 +613,21 @@ public final class TheaterRemoteStore {
         } catch {
             showToast(error.localizedDescription, kind: .error)
         }
+    }
+
+    public func submitReport(type: TheaterReportType, details: String) async throws {
+        _ = try await apiClient.submitTheaterReport(
+            theaterID: theaterID,
+            type: type,
+            details: details,
+            joinKey: joinKey.isEmpty ? nil : joinKey
+        )
+        showToast(
+            type.isFeedback
+                ? "Feedback sent. Thank you for helping improve Narratron."
+                : "Report sent. Thank you for helping keep theaters safe.",
+            kind: .info
+        )
     }
 
     // MARK: - Chat & Story Log
