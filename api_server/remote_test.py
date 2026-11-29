@@ -120,6 +120,19 @@ def test_remote_returns_state_for_active_orator(
     assert client.get("/api/theaters/stage/remote").json()["agent_running"] is True
 
 
+def test_remote_status_grants_followup_access_for_a_valid_join_key(
+    remote_services: tuple[TestClient, MagicMock, MagicMock],
+) -> None:
+    client, _, _ = remote_services
+    url = "/api/theaters/stage/remote"
+    with patch.object(remote, "_require_canvas_access", return_value={"join_key": "KEY-123456"}):
+        wrong_key = client.get(url, params={"join_key": "wrong"})
+        valid_key = client.get(url, params={"join_key": "KEY-123456"})
+    assert "canvas_access" not in wrong_key.cookies
+    assert valid_key.status_code == 200
+    assert "canvas_access" in valid_key.cookies
+
+
 @pytest.mark.parametrize("partial_workspace", [False, True])
 def test_remote_restores_inactive_adventure_before_loading_state(
     remote_services: tuple[TestClient, MagicMock, MagicMock],

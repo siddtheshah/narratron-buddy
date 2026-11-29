@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import NarratronKit
 import Observation
+import os
 import UIKit
 
 public enum VoiceSessionMode: String, Sendable {
@@ -29,22 +30,24 @@ public final class LiveVoiceController {
 
     public var onToast: ((String, RemoteToast.Kind) -> Void)?
     public var onStateChanged: ((VoiceSessionMode) -> Void)?
+    public var canStartVoice: (() -> Bool)?
 
     private let agentSocket = AgentLiveSocketClient()
     private var audioEngine: AVAudioEngine?
     private var opusEncoder: OpusStreamEncoder?
     private var activeTheaterID: String?
-    private var activeTheaterName: String = ""
     private var activeEnvironment: ServerEnvironment = .production
     private var activeToken: String?
-    private var wasTransmittingBeforeInterruption: Bool = false
+    private var pendingStart: UUID?
+    private var preparingToTransmit = false
+    private var ownsAudioSession = false
+    private let capture = OSAllocatedUnfairLock(initialState: UUID?.none)
     private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
     private let impactLight = UIImpactFeedbackGenerator(style: .light)
 
     @ObservationIgnored private nonisolated(unsafe) var interruptionObserver: NSObjectProtocol?
     @ObservationIgnored private nonisolated(unsafe) var routeObserver: NSObjectProtocol?
     @ObservationIgnored private nonisolated(unsafe) var muteStateObserver: NSObjectProtocol?
-    private var isUpdatingMuteProgrammatically: Bool = false
 
     public init() {
         registerAudioSessionNotifications()
@@ -65,18 +68,16 @@ public final class LiveVoiceController {
 
     public func configure(
         theaterID: String,
-        theaterName: String,
         environment: ServerEnvironment,
         bearerToken: String?
     ) {
         self.activeTheaterID = theaterID
-        self.activeTheaterName = theaterName
         self.activeEnvironment = environment
         self.activeToken = bearerToken
     }
 
     public func toggleMicrophone(reason: String = "user_toggle") async {
-        if isTransmitting {
+        if isTransmitting || preparingToTransmit {
             await stopTransmitting(reason: reason)
         } else {
             await startTransmitting(reason: reason)
@@ -87,88 +88,98 @@ public final class LiveVoiceController {
     /// screen while keeping the WebSocket + audio unit alive and toggling speech via AirPods,
     /// Action Button, Lock Screen Live Activity, or Control Center.
     public func setBackgroundVoiceArmed(_ armed: Bool) async {
-        isBackgroundVoiceArmed = armed
-        if armed {
-            if mode == .inactive {
-                do {
-                    try await startEngineAndSocket(startMuted: true)
-                    mode = .armedMuted
-                    setSystemInputMuted(true)
-                    onStateChanged?(mode)
-                    onToast?("Background voice armed. You can minimize the app and toggle mic via AirPods, Action Button, or Lock Screen.", .info)
-                } catch {
-                    isBackgroundVoiceArmed = false
-                    statusError = error.localizedDescription
-                    onToast?(error.localizedDescription, .error)
-                }
+        guard armed != isBackgroundVoiceArmed else { return }
+        if !armed {
+            isBackgroundVoiceArmed = false
+            if mode != .transmitting {
+                endVoiceSession(reason: "background_disarmed")
             }
-        } else if mode == .armedMuted {
-            endVoiceSession(reason: "background_disarmed")
+            return
+        }
+        guard pendingStart == nil, canStartVoice?() == true else { return }
+        isBackgroundVoiceArmed = true
+        if mode == .inactive, await openVoiceSession(startMuted: true) {
+            mode = .armedMuted
+            onStateChanged?(mode)
+            onToast?("Background voice armed. You can minimize the app and toggle mic via AirPods, Action Button, or Lock Screen.", .info)
         }
     }
 
     public func startTransmitting(reason: String = "ios_mic") async {
-        guard activeTheaterID != nil else {
-            onToast?("Open a theater before using the microphone.", .error)
-            return
-        }
+        guard mode != .transmitting, pendingStart == nil, canStartVoice?() == true else { return }
         statusError = nil
-        impactMedium.impactOccurred()
 
-        do {
-            if mode == .inactive {
-                try await startEngineAndSocket(startMuted: false)
-            } else {
-                setSystemInputMuted(false)
+        if mode == .inactive {
+            guard await openVoiceSession(startMuted: false) else { return }
+        } else {
+            do {
+                if audioEngine?.isRunning == false {
+                    try AVAudioSession.sharedInstance().setActive(true)
+                    try audioEngine?.start()
+                }
+                try AVAudioApplication.shared.setInputMuted(false)
+            } catch {
+                failVoiceSession(error)
+                return
             }
-            mode = .transmitting
-            agentSocket.sendActivityStart(reason: reason)
-            onStateChanged?(mode)
-        } catch {
-            endVoiceSession(reason: "start_failed")
-            statusError = error.localizedDescription
-            onToast?(error.localizedDescription, .error)
         }
+        agentSocket.sendActivityStart(reason: reason)
+        mode = .transmitting
+        capture.withLock { $0 = UUID() }
+        impactMedium.impactOccurred()
+        onStateChanged?(mode)
     }
 
     public func stopTransmitting(reason: String = "user_stop") async {
+        if preparingToTransmit {
+            endVoiceSession(reason: reason)
+            return
+        }
         guard mode == .transmitting else { return }
         impactLight.impactOccurred()
 
-        if let encoder = opusEncoder, let tailPackets = try? encoder.flush() {
-            for packet in tailPackets {
-                agentSocket.sendOpusPacket(packet)
-            }
-        }
-        agentSocket.sendActivityEnd(reason: reason)
-        inputLevel = 0
-
         if isBackgroundVoiceArmed {
-            // Keep AVAudioEngine + AVAudioSession running with system input muted so iOS keeps
-            // the app & WebSocket alive in the background while transmitting zero audio.
-            setSystemInputMuted(true)
-            mode = .armedMuted
-            onStateChanged?(mode)
+            finishTransmission(reason: reason)
+            do {
+                try AVAudioApplication.shared.setInputMuted(true)
+                mode = .armedMuted
+                onStateChanged?(mode)
+            } catch {
+                mode = .armedMuted
+                failVoiceSession(error)
+            }
         } else {
             endVoiceSession(reason: reason)
         }
     }
 
     public func endVoiceSession(reason: String = "session_ended") {
-        if mode == .transmitting {
-            if let encoder = opusEncoder, let tailPackets = try? encoder.flush() {
-                for packet in tailPackets {
-                    agentSocket.sendOpusPacket(packet)
-                }
-            }
-            agentSocket.sendActivityEnd(reason: reason)
-        }
+        guard pendingStart != nil || mode != .inactive || isBackgroundVoiceArmed || ownsAudioSession else { return }
+        let wasTransmitting = mode == .transmitting
+        if wasTransmitting { finishTransmission(reason: reason) }
+        pendingStart = nil
+        preparingToTransmit = false
         isBackgroundVoiceArmed = false
         mode = .inactive
-        inputLevel = 0
         teardownAudioEngine()
-        agentSocket.disconnect()
+        agentSocket.disconnect(finishSending: wasTransmitting)
         onStateChanged?(mode)
+    }
+
+    private func finishTransmission(reason: String) {
+        capture.withLock { $0 = nil }
+        if let packets = try? opusEncoder?.flush() {
+            for packet in packets { agentSocket.sendOpusPacket(packet) }
+        }
+        opusEncoder?.reset()
+        agentSocket.sendActivityEnd(reason: reason)
+        inputLevel = 0
+    }
+
+    private func failVoiceSession(_ error: Error) {
+        endVoiceSession(reason: "audio_failed")
+        statusError = error.localizedDescription
+        onToast?(error.localizedDescription, .error)
     }
 
     public func sendScreenFrame(jpegData: Data) {
@@ -186,23 +197,35 @@ public final class LiveVoiceController {
         }
     }
 
-    private func startEngineAndSocket(startMuted: Bool) async throws {
+    private func openVoiceSession(startMuted: Bool) async -> Bool {
+        let start = UUID()
+        pendingStart = start
+        preparingToTransmit = !startMuted
         let granted = await requestRecordPermission()
-        guard granted else {
-            throw NSError(
-                domain: "NarratronVoice",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Microphone permission denied. Enable Microphone access in Settings."]
-            )
+        guard pendingStart == start else { return false }
+        pendingStart = nil
+        preparingToTransmit = false
+        guard !Task.isCancelled, canStartVoice?() == true, let theaterID = activeTheaterID else {
+            isBackgroundVoiceArmed = false
+            return false
         }
-        guard let theaterID = activeTheaterID else {
-            throw NSError(
-                domain: "NarratronVoice",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "No active theater selected."]
-            )
+        do {
+            guard granted else {
+                throw NSError(
+                    domain: "NarratronVoice",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "Microphone permission denied. Enable Microphone access in Settings."]
+                )
+            }
+            try startEngineAndSocket(theaterID: theaterID, startMuted: startMuted)
+            return true
+        } catch {
+            failVoiceSession(error)
+            return false
         }
+    }
 
+    private func startEngineAndSocket(theaterID: String, startMuted: Bool) throws {
         let audioSession = AVAudioSession.sharedInstance()
         try audioSession.setCategory(
             .playAndRecord,
@@ -212,20 +235,12 @@ public final class LiveVoiceController {
         try audioSession.setPreferredSampleRate(16_000)
         try audioSession.setPreferredIOBufferDuration(0.020)
         try audioSession.setActive(true, options: [])
+        ownsAudioSession = true
+        try AVAudioApplication.shared.setInputMuted(startMuted)
         updateActiveRouteDescription()
 
         let encoder = try OpusStreamEncoder()
         self.opusEncoder = encoder
-
-        agentSocket.connect(
-            environment: activeEnvironment,
-            theaterID: theaterID,
-            bearerToken: activeToken
-        ) { [weak self] event in
-            Task { @MainActor in
-                self?.handleAgentSocketEvent(event)
-            }
-        }
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
@@ -238,30 +253,29 @@ public final class LiveVoiceController {
             )
         }
 
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat) { [weak self] buffer, _ in
-            guard let self else { return }
-            self.processCapturedBuffer(buffer, encoder: encoder)
+        let tap: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { [weak self] buffer, _ in
+            self?.processCapturedBuffer(buffer, encoder: encoder)
         }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat, block: tap)
 
+        self.audioEngine = engine
         engine.prepare()
         try engine.start()
-        self.audioEngine = engine
-        setSystemInputMuted(startMuted)
+        agentSocket.connect(environment: activeEnvironment, theaterID: theaterID, bearerToken: activeToken) { [weak self] event in
+            self?.handleAgentSocketEvent(event)
+        }
     }
 
     private nonisolated func processCapturedBuffer(_ buffer: AVAudioPCMBuffer, encoder: OpusStreamEncoder) {
-        // Check mode on MainActor asynchronously only for UI meter; gate packets via atomic mute state.
-        if AVAudioApplication.shared.isInputMuted {
-            Task { @MainActor in
-                if self.inputLevel != 0 { self.inputLevel = 0 }
-            }
-            return
+        let encoded = capture.withLockUnchecked { captureID -> (UUID, OpusStreamEncoder.EncodedBatch)? in
+            guard let captureID, !AVAudioApplication.shared.isInputMuted,
+                  let batch = try? encoder.encode(buffer: buffer) else { return nil }
+            return (captureID, batch)
         }
-        guard let batch = try? encoder.encode(buffer: buffer) else { return }
+        guard let (captureID, batch) = encoded else { return }
         let rms = min(1.0, batch.rmsLevel * 6.0)
-        Task { @MainActor in
-            guard self.mode == .transmitting else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.capture.withLock({ $0 == captureID }) else { return }
             self.inputLevel = rms
             for packet in batch.packets {
                 self.agentSocket.sendOpusPacket(packet)
@@ -277,13 +291,16 @@ public final class LiveVoiceController {
         }
         opusEncoder?.reset()
         opusEncoder = nil
-        setSystemInputMuted(false)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if ownsAudioSession {
+            ownsAudioSession = false
+            try? AVAudioApplication.shared.setInputMuted(false)
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func handleAgentSocketEvent(_ event: LiveAgentSocketEvent) {
         switch event {
-        case .connected, .setupComplete:
+        case .setupComplete:
             break
         case .insufficientCredits(let detail):
             endVoiceSession(reason: "insufficient_credits")
@@ -291,22 +308,15 @@ public final class LiveVoiceController {
         case .agentFailed:
             endVoiceSession(reason: "agent_failed")
             onToast?("Agent session failed.", .error)
-        case .disconnected:
+        case .disconnected(let detail):
             if mode != .inactive {
                 endVoiceSession(reason: "connection_closed")
+                onToast?(detail ?? "Narratron voice disconnected.", .error)
             }
         }
     }
 
     // MARK: - AirPods Stem / Headset Hardware Mute Gesture (iOS 17+)
-
-    private func setSystemInputMuted(_ muted: Bool) {
-        isUpdatingMuteProgrammatically = true
-        try? AVAudioApplication.shared.setInputMuted(muted)
-        Task { @MainActor in
-            self.isUpdatingMuteProgrammatically = false
-        }
-    }
 
     private func registerAirPodsMuteGestureHandler() {
         muteStateObserver = NotificationCenter.default.addObserver(
@@ -318,7 +328,7 @@ public final class LiveVoiceController {
                 return
             }
             Task { @MainActor in
-                guard let self, !self.isUpdatingMuteProgrammatically, self.mode != .inactive else { return }
+                guard let self, muted == AVAudioApplication.shared.isInputMuted else { return }
                 if muted && self.mode == .transmitting {
                     await self.stopTransmitting(reason: "headset_mute_button")
                 } else if !muted && self.mode == .armedMuted {
@@ -365,22 +375,15 @@ public final class LiveVoiceController {
     ) async {
         switch type {
         case .began:
-            wasTransmittingBeforeInterruption = (mode == .transmitting)
-            if mode == .transmitting {
-                agentSocket.sendActivityEnd(reason: "audio_interruption")
-                mode = isBackgroundVoiceArmed ? .armedMuted : .inactive
-                inputLevel = 0
-                onStateChanged?(mode)
-            }
+            await stopTransmitting(reason: "audio_interruption")
         case .ended:
-            if options.contains(.shouldResume) {
-                if wasTransmittingBeforeInterruption {
-                    wasTransmittingBeforeInterruption = false
-                    await startTransmitting(reason: "interruption_resumed")
-                } else if isBackgroundVoiceArmed {
-                    try? AVAudioSession.sharedInstance().setActive(true)
-                    try? audioEngine?.start()
-                }
+            guard options.contains(.shouldResume), mode == .armedMuted else { return }
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+                try AVAudioApplication.shared.setInputMuted(true)
+                try audioEngine?.start()
+            } catch {
+                failVoiceSession(error)
             }
         @unknown default:
             break

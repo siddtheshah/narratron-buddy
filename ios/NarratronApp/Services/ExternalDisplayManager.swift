@@ -73,6 +73,8 @@ public final class ExternalDisplayManager {
 
     public func clearStage() {
         activeTheaterID = nil
+        activeBearerToken = nil
+        activeJoinKey = ""
         previewImageURL = nil
         stageLatest = nil
         agentThought = nil

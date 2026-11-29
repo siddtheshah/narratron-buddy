@@ -1,175 +1,156 @@
 import Foundation
 
 public enum LiveAgentSocketEvent: Sendable {
-    case connected
     case setupComplete
     case insufficientCredits(String)
     case agentFailed
     case disconnected(String?)
 }
 
-public final class AgentLiveSocketClient: @unchecked Sendable {
+@MainActor
+public final class AgentLiveSocketClient {
     private let session: URLSession
     private var webSocketTask: URLSessionWebSocketTask?
+    private var outbound: AsyncStream<URLSessionWebSocketTask.Message>.Continuation?
     private var receiveTask: Task<Void, Never>?
+    private var sendTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
-    private let lock = NSLock()
-    private var onEvent: (@Sendable (LiveAgentSocketEvent) -> Void)?
+    private var onEvent: ((LiveAgentSocketEvent) -> Void)?
+    public private(set) var isConnected = false
 
     public init(session: URLSession = .shared) {
         self.session = session
-    }
-
-    public var isConnected: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return webSocketTask?.state == .running
     }
 
     public func connect(
         environment: ServerEnvironment,
         theaterID: String,
         bearerToken: String?,
-        onEvent: @escaping @Sendable (LiveAgentSocketEvent) -> Void
+        onEvent: @escaping (LiveAgentSocketEvent) -> Void
     ) {
         disconnect()
-        let encodedID = theaterID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? theaterID
-        let url = environment.webSocketURL(path: "/ws/\(encodedID)/agent")
+        let url = environment.webSocketURL(path: "/ws/\(theaterID)/agent")
         var request = URLRequest(url: url)
-        request.setValue("native", forHTTPHeaderField: "X-Narratron-Client")
-        if let bearerToken, !bearerToken.isEmpty {
-            request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 12
+        for (key, value) in environment.requestHeaders(for: environment.baseURL, bearerToken: bearerToken) {
+            request.setValue(value, forHTTPHeaderField: key)
         }
 
         let task = session.webSocketTask(with: request)
-        lock.lock()
-        self.webSocketTask = task
+        let (messages, continuation) = AsyncStream.makeStream(
+            of: URLSessionWebSocketTask.Message.self,
+            bufferingPolicy: .bufferingOldest(250)
+        )
+        webSocketTask = task
+        outbound = continuation
         self.onEvent = onEvent
-        lock.unlock()
-
         task.resume()
-        onEvent(.connected)
-        startPingLoop(for: task)
-        startReceiveLoop(for: task)
+        startSending(messages, on: task)
+
+        let decoder = JSONDecoder()
+        receiveTask = Task { [weak self] in
+            do {
+                while !Task.isCancelled {
+                    let message = try await task.receive()
+                    guard let self, self.webSocketTask === task else { return }
+                    guard case .string(let text) = message,
+                          let event = try? decoder.decode(AgentSocketEvent.self, from: Data(text.utf8)) else { continue }
+                    if event.setupComplete == true {
+                        self.isConnected = true
+                        self.onEvent?(.setupComplete)
+                    } else if event.type == "insufficient_credits" {
+                        self.onEvent?(.insufficientCredits(event.detail ?? "The theater owner has insufficient credits."))
+                    } else if event.type == "agent_failed" {
+                        self.onEvent?(.agentFailed)
+                    }
+                }
+            } catch {
+                self?.failIfCurrent(task, detail: error.localizedDescription)
+            }
+        }
     }
 
     public func sendActivityStart(reason: String = "ios_mic") {
-        let payload: [String: Any] = [
-            "type": "activity_start",
-            "reason": reason,
-            "ts": ISO8601DateFormatter().string(from: Date()),
-        ]
-        sendJSON(payload)
+        sendActivity(type: "activity_start", reason: reason)
     }
 
     public func sendActivityEnd(reason: String = "user_stop") {
-        let payload: [String: Any] = [
-            "type": "activity_end",
-            "reason": reason,
-            "ts": ISO8601DateFormatter().string(from: Date()),
-        ]
-        sendJSON(payload)
+        sendActivity(type: "activity_end", reason: reason)
     }
 
     public func sendOpusPacket(_ data: Data) {
-        lock.lock()
-        let task = webSocketTask
-        lock.unlock()
-        guard let task, task.state == .running else { return }
-        task.send(.data(data)) { _ in }
+        enqueue(.data(data))
     }
 
     public func sendImageFrame(jpegData: Data) {
-        let payload: [String: Any] = [
-            "type": "image",
-            "mimeType": "image/jpeg",
-            "data": jpegData.base64EncodedString(),
-        ]
-        sendJSON(payload)
+        sendJSON(["type": "image", "mimeType": "image/jpeg", "data": jpegData.base64EncodedString()])
     }
 
-    public func disconnect() {
-        lock.lock()
+    public func disconnect(finishSending: Bool = false) {
         let task = webSocketTask
+        let sender = sendTask
+        let receiver = receiveTask
         webSocketTask = nil
-        let rx = receiveTask
-        receiveTask = nil
-        let ping = pingTask
-        pingTask = nil
+        sendTask = nil
+        isConnected = false
         onEvent = nil
-        lock.unlock()
+        pingTask?.cancel()
+        pingTask = nil
+        receiveTask = nil
+        outbound?.finish()
+        outbound = nil
 
-        ping?.cancel()
-        rx?.cancel()
-        task?.cancel(with: .normalClosure, reason: nil)
-    }
-
-    private func sendJSON(_ object: [String: Any]) {
-        lock.lock()
-        let task = webSocketTask
-        lock.unlock()
-        guard let task, task.state == .running,
-              let data = try? JSONSerialization.data(withJSONObject: object),
-              let text = String(data: data, encoding: .utf8) else {
-            return
+        if !finishSending || sender == nil {
+            sender?.cancel()
+            receiver?.cancel()
+            task?.cancel(with: .normalClosure, reason: nil)
         }
-        task.send(.string(text)) { _ in }
     }
 
-    private func startPingLoop(for task: URLSessionWebSocketTask) {
+    private func startSending(
+        _ messages: AsyncStream<URLSessionWebSocketTask.Message>,
+        on task: URLSessionWebSocketTask
+    ) {
+        sendTask = Task { [weak self] in
+            defer { task.cancel(with: .normalClosure, reason: nil) }
+            do {
+                for await message in messages {
+                    try await task.send(message)
+                }
+            } catch {
+                self?.failIfCurrent(task, detail: error.localizedDescription)
+            }
+        }
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
-                guard !Task.isCancelled else { break }
-                let ts = Int(Date().timeIntervalSince1970 * 1000)
-                self?.sendJSON(["type": "ping", "ts": ts])
+                guard !Task.isCancelled, let self, self.webSocketTask === task else { return }
+                self.sendJSON(["type": "ping", "ts": Int(Date().timeIntervalSince1970 * 1000)])
             }
         }
     }
 
-    private func startReceiveLoop(for task: URLSessionWebSocketTask) {
-        let decoder = JSONDecoder()
-        receiveTask = Task { [weak self] in
-            while !Task.isCancelled {
-                do {
-                    let message = try await task.receive()
-                    if case .string(let text) = message,
-                       let data = text.data(using: .utf8),
-                       let event = try? decoder.decode(AgentSocketEvent.self, from: data) {
-                        self?.handleDecodedEvent(event)
-                    }
-                } catch {
-                    self?.emitIfCurrent(task: task, event: .disconnected(error.localizedDescription))
-                    break
-                }
-            }
+    private func sendActivity(type: String, reason: String) {
+        sendJSON(["type": type, "reason": reason, "ts": ISO8601DateFormatter().string(from: Date())])
+    }
+
+    private func sendJSON(_ payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        enqueue(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    private func enqueue(_ message: URLSessionWebSocketTask.Message) {
+        if case .dropped = outbound?.yield(message), let task = webSocketTask {
+            let detail = "The connection is too slow to stream live audio."
+            Task { [weak self] in self?.failIfCurrent(task, detail: detail) }
         }
     }
 
-    private func handleDecodedEvent(_ event: AgentSocketEvent) {
-        lock.lock()
+    private func failIfCurrent(_ task: URLSessionWebSocketTask, detail: String) {
+        guard webSocketTask === task else { return }
         let handler = onEvent
-        lock.unlock()
-        if event.setupComplete == true {
-            handler?(.setupComplete)
-        } else if event.type == "insufficient_credits" {
-            handler?(.insufficientCredits(event.detail ?? "The theater owner has insufficient credits."))
-        } else if event.type == "agent_failed" {
-            handler?(.agentFailed)
-        }
-    }
-
-    private func emitIfCurrent(task: URLSessionWebSocketTask, event: LiveAgentSocketEvent) {
-        lock.lock()
-        let isCurrent = (webSocketTask === task)
-        let handler = isCurrent ? onEvent : nil
-        if isCurrent {
-            webSocketTask = nil
-            pingTask?.cancel()
-            pingTask = nil
-        }
-        lock.unlock()
-        handler?(event)
+        disconnect()
+        handler?(.disconnected(detail))
     }
 }
 
@@ -207,6 +188,7 @@ public final class TheaterWebSocketStream<Event: Decodable & Sendable>: @uncheck
             while !Task.isCancelled {
                 do {
                     let message = try await wsTask.receive()
+                    guard !Task.isCancelled else { return }
                     if case .string(let text) = message,
                        let data = text.data(using: .utf8),
                        let decoded = try? decoder.decode(Event.self, from: data) {
@@ -281,6 +263,8 @@ public final class ClipRecordingSocketClient: @unchecked Sendable {
         lock.lock()
         wsTask = task
         lock.unlock()
+        // The server sends the entire 30-second MP4 as a single WebSocket message.
+        task.maximumMessageSize = 16 * 1024 * 1024
         task.resume()
 
         struct StatusMsg: Decodable {
@@ -290,13 +274,14 @@ public final class ClipRecordingSocketClient: @unchecked Sendable {
 
         let decoder = JSONDecoder()
         receiveTask = Task { [weak self] in
+            defer { self?.cancel(ifCurrent: task) }
             while !Task.isCancelled {
                 do {
                     let message = try await task.receive()
+                    guard !Task.isCancelled else { return }
                     switch message {
                     case .data(let mp4Data):
                         onEvent(.finished(mp4Data))
-                        self?.cancel()
                         return
                     case .string(let text):
                         guard let data = text.data(using: .utf8),
@@ -308,7 +293,6 @@ public final class ClipRecordingSocketClient: @unchecked Sendable {
                             onEvent(.processing)
                         case "error":
                             onEvent(.error(parsed.message ?? "Clip recording failed."))
-                            self?.cancel()
                             return
                         default:
                             break
@@ -320,7 +304,6 @@ public final class ClipRecordingSocketClient: @unchecked Sendable {
                     if !Task.isCancelled {
                         onEvent(.error("Recording connection lost. Try again."))
                     }
-                    self?.cancel()
                     return
                 }
             }
@@ -335,7 +318,15 @@ public final class ClipRecordingSocketClient: @unchecked Sendable {
     }
 
     public func cancel() {
+        cancel(ifCurrent: nil)
+    }
+
+    private func cancel(ifCurrent expectedTask: URLSessionWebSocketTask?) {
         lock.lock()
+        if let expectedTask, wsTask !== expectedTask {
+            lock.unlock()
+            return
+        }
         let task = wsTask
         wsTask = nil
         let rx = receiveTask

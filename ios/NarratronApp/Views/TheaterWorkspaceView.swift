@@ -1,10 +1,12 @@
 import NarratronKit
 import Network
 import SwiftUI
+import UIKit
 
 struct TheaterWorkspaceView: View {
     let route: TheaterRoute
     let sessionStore: NarratronSessionStore
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var store: TheaterRemoteStore
     @State private var voiceController = LiveVoiceController()
@@ -18,7 +20,8 @@ struct TheaterWorkspaceView: View {
     @State private var showCommandSheet = false
     @State private var showMirroringSheet = false
     @State private var showClipPreview = false
-    @State private var pathMonitor = NWPathMonitor()
+    @State private var pathMonitor: NWPathMonitor?
+    @State private var previewImage: UIImage?
 
     init(route: TheaterRoute, sessionStore: NarratronSessionStore) {
         self.route = route
@@ -116,21 +119,42 @@ struct TheaterWorkspaceView: View {
         }
         .task {
             await configureServices()
-            store.start()
+            if !Task.isCancelled { store.start() }
+        }
+        .task(id: store.status?.previewURL) {
+            await updatePreviewImage()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background && !voiceController.isBackgroundVoiceArmed {
+                voiceController.endVoiceSession(reason: "app_backgrounded")
+            }
+        }
+        .onChange(of: store.isOrator) { _, isOrator in
+            if !isOrator { voiceController.endVoiceSession(reason: "baton_changed") }
         }
         .onDisappear {
             store.stop()
             watchAudio.stopAll()
             pipController.stop()
-            // Keep voice alive only if the user explicitly armed Background Voice; otherwise release cleanly.
-            if !voiceController.isBackgroundVoiceArmed {
-                voiceController.endVoiceSession(reason: "view_closed")
+            voiceController.endVoiceSession(reason: "view_closed")
+            voiceController.canStartVoice = nil
+            voiceController.onStateChanged = nil
+            voiceController.onToast = nil
+            store.onSpeechReady = nil
+            store.onStatusUpdated = nil
+            hardwareInput.onMicPressed = nil
+            hardwareInput.onMicReleased = nil
+            hardwareInput.onNextScene = nil
+            hardwareInput.onPreviousScene = nil
+            hardwareInput.onGenerateImage = nil
+            let router = NarratronCommandRouter.shared
+            if router.activeRemoteStore === store {
+                router.activeRemoteStore = nil
+                router.activeVoiceController = nil
+                externalDisplay.clearStage()
             }
-            if NarratronCommandRouter.shared.activeRemoteStore === store {
-                NarratronCommandRouter.shared.activeRemoteStore = nil
-            }
-            externalDisplay.clearStage()
-            pathMonitor.cancel()
+            pathMonitor?.cancel()
+            pathMonitor = nil
         }
     }
 
@@ -244,7 +268,7 @@ struct TheaterWorkspaceView: View {
                 store: store,
                 voiceController: voiceController,
                 watchAudio: watchAudio,
-                pipController: pipController,
+                previewImage: previewImage,
                 onOpenCommand: { showCommandSheet = true }
             )
         case .party:
@@ -338,15 +362,31 @@ struct TheaterWorkspaceView: View {
         }
     }
 
+    private func updatePreviewImage() async {
+        guard let url = sessionStore.environment.resolveMediaURL(store.status?.previewURL) else {
+            previewImage = nil
+            pipController.clearSceneImage()
+            return
+        }
+        if let data = try? await store.apiClient.fetchData(from: url),
+           !Task.isCancelled, let image = UIImage(data: data) {
+            previewImage = image
+            pipController.updateSceneImage(image)
+        }
+    }
+
     private func configureServices() async {
         let token = await sessionStore.apiClient.currentToken()
+        guard !Task.isCancelled else { return }
         let env = sessionStore.environment
         voiceController.configure(
             theaterID: route.theaterID,
-            theaterName: route.theaterName,
             environment: env,
             bearerToken: token
         )
+        voiceController.canStartVoice = { [weak store] in
+            store?.canControlLiveAgent == true
+        }
         watchAudio.configure(environment: env, bearerToken: token)
 
         NarratronCommandRouter.shared.activeVoiceController = voiceController
@@ -355,7 +395,8 @@ struct TheaterWorkspaceView: View {
         voiceController.onToast = { message, kind in
             store.showToast(message, kind: kind)
         }
-        voiceController.onStateChanged = { mode in
+        voiceController.onStateChanged = { [weak store, weak voiceController] mode in
+            guard let store, let voiceController else { return }
             Task {
                 await liveActivity.sync(
                     theaterID: route.theaterID,
@@ -373,8 +414,8 @@ struct TheaterWorkspaceView: View {
         store.onStatusUpdated = { next in
             let audioActive = (store.selectedTab == .watch || !watchAudio.isMuted || externalDisplay.isExternalDisplayConnected)
             watchAudio.update(status: next, active: audioActive)
-            if (!next.agentRunning || !store.isOrator) && voiceController.isTransmitting {
-                Task { await voiceController.stopTransmitting(reason: "agent_stopped") }
+            if !next.agentRunning || !store.isOrator {
+                voiceController.endVoiceSession(reason: "agent_unavailable")
             }
             externalDisplay.updateStage(
                 theaterID: route.theaterID,
@@ -417,13 +458,16 @@ struct TheaterWorkspaceView: View {
             Task { await store.triggerOratorAction(.newImage) }
         }
 
-        pathMonitor.pathUpdateHandler = { path in
+        pathMonitor?.cancel()
+        let monitor = NWPathMonitor()
+        pathMonitor = monitor
+        monitor.pathUpdateHandler = { [weak store] path in
             if path.status == .satisfied {
                 Task { @MainActor in
-                    store.reconnectAfterNetworkChange()
+                    store?.reconnectAfterNetworkChange()
                 }
             }
         }
-        pathMonitor.start(queue: DispatchQueue.global(qos: .utility))
+        monitor.start(queue: DispatchQueue.global(qos: .utility))
     }
 }

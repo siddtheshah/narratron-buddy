@@ -58,13 +58,11 @@ struct PiPHostLayerView: UIViewRepresentable {
     }
 }
 
-/// Loads authenticated Narratron images (attaching Bearer token) and surfaces the decoded `UIImage`
-/// so Picture-in-Picture and external stage views stay in sync.
+/// Loads Narratron images with authentication when the URL belongs to the server.
 struct AuthenticatedImageView: View {
     let url: URL?
     let apiClient: NarratronAPIClient
     var contentMode: ContentMode = .fit
-    var onImageLoaded: ((UIImage) -> Void)?
 
     @State private var loadedImage: UIImage?
     @State private var loadedURL: URL?
@@ -101,13 +99,12 @@ struct AuthenticatedImageView: View {
         defer { isLoading = false }
         do {
             let data = try await apiClient.fetchData(from: url)
-            if let image = UIImage(data: data) {
+            if !Task.isCancelled, let image = UIImage(data: data) {
                 loadedImage = image
                 loadedURL = url
-                onImageLoaded?(image)
             }
         } catch {
-            // Leave previous image or placeholder visible; next status poll retries.
+            // Leave the previous image or placeholder visible.
         }
     }
 }
@@ -120,8 +117,17 @@ struct AuthenticatedWebView: UIViewRepresentable {
     let serverOrigin: URL
     var isInteractive: Bool = true
 
+    final class Coordinator {
+        var requestedURL: URL?
+        var requestedToken: String?
+        var loadTask: Task<Void, Never>?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -129,37 +135,47 @@ struct AuthenticatedWebView: UIViewRepresentable {
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
         webView.isUserInteractionEnabled = isInteractive
-        loadAuthenticatedURL(in: webView)
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         webView.isUserInteractionEnabled = isInteractive
-        if webView.url?.absoluteString != url.absoluteString {
-            loadAuthenticatedURL(in: webView)
+        let coordinator = context.coordinator
+        guard coordinator.requestedURL != url || coordinator.requestedToken != bearerToken else { return }
+        coordinator.requestedURL = url
+        coordinator.requestedToken = bearerToken
+        coordinator.loadTask?.cancel()
+        webView.stopLoading()
+        let environment = ServerEnvironment(baseURL: serverOrigin)
+        guard environment.matchesOrigin(of: url) else { return }
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let secure = url.scheme == "https" ? "; Secure" : ""
+        var cookies = HTTPCookieStorage.shared.cookies(for: url)?.filter { $0.name == "canvas_access" } ?? []
+        if let bearerToken, !bearerToken.isEmpty {
+            request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+            cookies += HTTPCookie.cookies(withResponseHeaderFields: [
+                "Set-Cookie": "auth_token=\(bearerToken); Path=/; HttpOnly; SameSite=Lax\(secure)",
+            ], for: serverOrigin)
+        }
+        coordinator.loadTask = Task { @MainActor [weak webView] in
+            guard let webView else { return }
+            let cookieStore = webView.configuration.websiteDataStore.httpCookieStore
+            for cookie in await cookieStore.allCookies() where cookie.name == "auth_token" {
+                guard !Task.isCancelled else { return }
+                await cookieStore.deleteCookie(cookie)
+            }
+            for cookie in cookies {
+                guard !Task.isCancelled else { return }
+                await cookieStore.setCookie(cookie)
+            }
+            if !Task.isCancelled { webView.load(request) }
         }
     }
 
-    private func loadAuthenticatedURL(in webView: WKWebView) {
-        var request = URLRequest(url: url)
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        if let bearerToken, !bearerToken.isEmpty {
-            request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
-            if let host = serverOrigin.host,
-               let cookie = HTTPCookie(properties: [
-                   .domain: host,
-                   .path: "/",
-                   .name: "auth_token",
-                   .value: bearerToken,
-                   .secure: serverOrigin.scheme?.lowercased() == "https",
-               ]) {
-                webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
-                    webView.load(request)
-                }
-                return
-            }
-        }
-        webView.load(request)
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.loadTask?.cancel()
+        webView.stopLoading()
     }
 }
 

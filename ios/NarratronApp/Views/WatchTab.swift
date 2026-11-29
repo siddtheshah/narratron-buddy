@@ -1,11 +1,12 @@
 import NarratronKit
 import SwiftUI
+import UIKit
 
 struct WatchTabView: View {
     @Bindable var store: TheaterRemoteStore
     @Bindable var voiceController: LiveVoiceController
     @Bindable var watchAudio: WatchAudioPlayer
-    @Bindable var pipController: CanvasPictureInPictureController
+    let previewImage: UIImage?
     let onOpenCommand: () -> Void
 
     @State private var chatDraft = ""
@@ -32,14 +33,10 @@ struct WatchTabView: View {
         ZStack(alignment: .topTrailing) {
             ZStack {
                 Color.black
-                if let previewURL = serverEnv.resolveMediaURL(store.status?.previewURL) {
-                    AuthenticatedImageView(
-                        url: previewURL,
-                        apiClient: store.apiClient,
-                        contentMode: .fit
-                    ) { image in
-                        pipController.updateSceneImage(image)
-                    }
+                if let previewImage {
+                    Image(uiImage: previewImage)
+                        .resizable()
+                        .scaledToFit()
                 } else {
                     Text(store.isConnected ? "No scene on the canvas yet." : "Waiting for the canvas…")
                         .font(.caption)

@@ -17,12 +17,11 @@ public final class LiveActivityManager {
         agentRunning: Bool,
         route: String
     ) async {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-
         if mode == .inactive {
-            await endAll()
+            await end()
             return
         }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
 
         let state = NarratronVoiceAttributes.ContentState(
             isListening: mode == .transmitting,
@@ -31,10 +30,9 @@ public final class LiveActivityManager {
             activeRoute: route
         )
 
-        if let activityID = currentActivityID,
-           await Self.updateActivity(id: activityID, state: state)
-        {
-            return
+        if let activityID = currentActivityID {
+            if await Self.updateActivity(id: activityID, state: state) { return }
+            guard currentActivityID == activityID else { return }
         }
 
         let attributes = NarratronVoiceAttributes(
@@ -53,16 +51,10 @@ public final class LiveActivityManager {
         }
     }
 
-    public func endAll() async {
-        let finalState = NarratronVoiceAttributes.ContentState(
-            isListening: false,
-            isAgentRunning: false,
-            statusText: "Session Ended",
-            activeRoute: ""
-        )
-        let activeID = currentActivityID
+    private func end() async {
+        guard let activityID = currentActivityID else { return }
         currentActivityID = nil
-        await Self.endActivities(currentID: activeID, finalState: finalState)
+        await Self.endActivity(id: activityID)
     }
 
     private nonisolated static func updateActivity(
@@ -76,16 +68,10 @@ public final class LiveActivityManager {
         return false
     }
 
-    private nonisolated static func endActivities(
-        currentID: String?,
-        finalState: NarratronVoiceAttributes.ContentState
-    ) async {
-        for existing in Activity<NarratronVoiceAttributes>.activities {
-            if existing.id == currentID {
-                await existing.end(ActivityContent(state: finalState, staleDate: nil), dismissalPolicy: .immediate)
-            } else {
-                await existing.end(nil, dismissalPolicy: .immediate)
-            }
+    private nonisolated static func endActivity(id: String) async {
+        for activity in Activity<NarratronVoiceAttributes>.activities where activity.id == id {
+            await activity.end(nil, dismissalPolicy: .immediate)
+            return
         }
     }
 }

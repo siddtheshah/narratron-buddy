@@ -114,12 +114,12 @@ public final class TheaterRemoteStore {
     private let clipSocket = ClipRecordingSocketClient()
 
     private var pollTask: Task<Void, Never>?
-    private var storyPollTask: Task<Void, Never>?
     private var batonTimerTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var canvasReconnectTask: Task<Void, Never>?
     private var doodleReconnectTask: Task<Void, Never>?
     private var isRunning: Bool = false
+    private var connectionID = UUID()
     private var lastStoryLogRaw: String?
 
     public init(
@@ -203,12 +203,11 @@ public final class TheaterRemoteStore {
 
     public func stop() {
         isRunning = false
+        isConnected = false
+        connectionID = UUID()
         pollTask?.cancel()
         pollTask = nil
-        storyPollTask?.cancel()
-        storyPollTask = nil
-        batonTimerTask?.cancel()
-        batonTimerTask = nil
+        stopBatonCountdown()
         canvasReconnectTask?.cancel()
         canvasReconnectTask = nil
         doodleReconnectTask?.cancel()
@@ -216,6 +215,8 @@ public final class TheaterRemoteStore {
         canvasSocket.disconnect()
         doodleSocket.disconnect()
         clipSocket.cancel()
+        clipPhase = .idle
+        clearRecordedClip()
     }
 
     public func reconnectAfterNetworkChange() {
@@ -241,33 +242,35 @@ public final class TheaterRemoteStore {
     }
 
     public func refreshNow() async {
+        let refreshConnection = connectionID
         do {
             let next = try await apiClient.fetchRemoteStatus(
                 theaterID: theaterID,
                 joinKey: joinKey.isEmpty ? nil : joinKey
             )
+            guard connectionID == refreshConnection, !Task.isCancelled else { return }
             status = next
             isConnected = true
             if let serverKey = next.joinKey, !serverKey.isEmpty {
                 joinKey = serverKey
             }
             reconcileSelectedTabs()
-            onStatusUpdated?(next)
-
             await refreshBatonState()
+            let latest = try? await apiClient.fetchLatestStage(
+                theaterID: theaterID,
+                joinKey: joinKey.isEmpty ? nil : joinKey
+            )
+            guard connectionID == refreshConnection, !Task.isCancelled else { return }
+            if let latest { stageLatest = latest }
+            if let status { onStatusUpdated?(status) }
             if selectedTab == .watch {
                 await refreshChat()
                 if selectedWatchSubtab == .story && next.isAdventureMode {
                     await refreshStoryLog()
                 }
             }
-            if let latest = try? await apiClient.fetchLatestStage(
-                theaterID: theaterID,
-                joinKey: joinKey.isEmpty ? nil : joinKey
-            ) {
-                stageLatest = latest
-            }
         } catch {
+            guard connectionID == refreshConnection, !Task.isCancelled else { return }
             isConnected = false
             showToast(error.localizedDescription, kind: .error)
         }
@@ -291,10 +294,12 @@ public final class TheaterRemoteStore {
     }
 
     private func connectCanvasSocket() {
+        let connection = connectionID
         Task { [weak self] in
             guard let self else { return }
             let env = await apiClient.environment
             let token = await apiClient.currentToken()
+            guard isRunning, connectionID == connection else { return }
             var query = [URLQueryItem(name: "theater_id", value: theaterID)]
             if !joinKey.isEmpty {
                 query.append(URLQueryItem(name: "join_key", value: joinKey))
@@ -305,7 +310,8 @@ public final class TheaterRemoteStore {
                 bearerToken: token,
                 onEvent: { [weak self] event in
                     Task { @MainActor in
-                        self?.handleCanvasSocketEvent(event)
+                        guard let self, self.connectionID == connection else { return }
+                        self.handleCanvasSocketEvent(event)
                     }
                 },
                 onClose: { [weak self] in
@@ -342,10 +348,12 @@ public final class TheaterRemoteStore {
     }
 
     private func connectDoodleSocket() {
+        let connection = connectionID
         Task { [weak self] in
             guard let self else { return }
             let env = await apiClient.environment
             let token = await apiClient.currentToken()
+            guard isRunning, connectionID == connection else { return }
             var query = [URLQueryItem(name: "theater_id", value: theaterID)]
             if !joinKey.isEmpty {
                 query.append(URLQueryItem(name: "join_key", value: joinKey))
@@ -356,8 +364,9 @@ public final class TheaterRemoteStore {
                 bearerToken: token,
                 onEvent: { [weak self] event in
                     Task { @MainActor in
-                        if event.type == "baton_state", let baton = event.batonState {
-                            self?.applyBatonState(baton, overrideViewers: event.activeViewers)
+                        if let self, self.connectionID == connection,
+                           event.type == "baton_state", let baton = event.batonState {
+                            self.applyBatonState(baton, overrideViewers: event.activeViewers)
                         }
                     }
                 },
@@ -488,7 +497,9 @@ public final class TheaterRemoteStore {
     // MARK: - Baton & Party
 
     public func refreshBatonState() async {
-        if let fetched = try? await apiClient.fetchBatonState(theaterID: theaterID), fetched.detail == nil {
+        let connection = connectionID
+        if let fetched = try? await apiClient.fetchBatonState(theaterID: theaterID, joinKey: joinKey),
+           connectionID == connection, !Task.isCancelled, fetched.detail == nil {
             applyBatonState(fetched, overrideViewers: nil)
         }
     }
@@ -513,20 +524,24 @@ public final class TheaterRemoteStore {
     }
 
     private func startBatonCountdown(_ request: BatonRequest) {
-        if incomingBatonRequest?.targetUserID == request.targetUserID && batonTimerTask != nil {
+        if incomingBatonRequest == request && batonTimerTask != nil {
+            return
+        }
+        let total = Double(request.timeoutSeconds ?? 30)
+        let deadline = request.expirationDate ?? Date().addingTimeInterval(total)
+        guard deadline.timeIntervalSinceNow > 0 else {
+            stopBatonCountdown()
             return
         }
         incomingBatonRequest = request
-        let total = Double(request.timeoutSeconds ?? 30)
-        let deadline = Date().addingTimeInterval(total)
-        batonSecondsRemaining = total
+        batonSecondsRemaining = deadline.timeIntervalSinceNow
         batonTimerTask?.cancel()
         batonTimerTask = Task { [weak self] in
             while !Task.isCancelled {
                 let remaining = max(0, deadline.timeIntervalSinceNow)
                 self?.batonSecondsRemaining = remaining
                 if remaining <= 0 {
-                    await self?.declineBatonPass()
+                    self?.stopBatonCountdown()
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(100))
@@ -636,7 +651,7 @@ public final class TheaterRemoteStore {
     public func upvoteSuggestion(author: String) async {
         guard let voter = currentUser?.username else { return }
         do {
-            try await apiClient.upvoteSuggestion(theaterID: theaterID, suggestionAuthor: author, voter: voter)
+            try await apiClient.upvoteSuggestion(theaterID: theaterID, suggestionAuthor: author, voter: voter, joinKey: joinKey)
             await refreshChat()
         } catch {
             showToast(error.localizedDescription, kind: .error)
@@ -646,7 +661,7 @@ public final class TheaterRemoteStore {
     public func withdrawMySuggestion() async {
         guard let author = currentUser?.username else { return }
         do {
-            try await apiClient.withdrawSuggestion(theaterID: theaterID, author: author)
+            try await apiClient.withdrawSuggestion(theaterID: theaterID, author: author, joinKey: joinKey)
             await refreshChat()
         } catch {
             showToast(error.localizedDescription, kind: .error)
@@ -679,13 +694,16 @@ public final class TheaterRemoteStore {
             clearRecordedClip()
             clipPhase = .starting
             clipStatusMessage = "Preparing the clip stage…"
+            let connection = connectionID
             Task { [weak self] in
                 guard let self else { return }
                 let env = await apiClient.environment
                 let token = await apiClient.currentToken()
+                guard isRunning, connectionID == connection else { return }
                 clipSocket.start(environment: env, theaterID: theaterID, bearerToken: token) { [weak self] event in
                     Task { @MainActor in
-                        self?.handleClipEvent(event)
+                        guard let self, self.connectionID == connection else { return }
+                        self.handleClipEvent(event)
                     }
                 }
             }

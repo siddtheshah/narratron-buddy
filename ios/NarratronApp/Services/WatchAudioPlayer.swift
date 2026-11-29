@@ -141,10 +141,7 @@ public final class WatchAudioPlayer {
     }
 
     private func makeAuthenticatedItem(url: URL) -> AVPlayerItem {
-        var headers: [String: String] = ["X-Narratron-Client": "native"]
-        if let bearerToken, !bearerToken.isEmpty {
-            headers["Authorization"] = "Bearer \(bearerToken)"
-        }
+        let headers = environment.requestHeaders(for: url, bearerToken: bearerToken)
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         return AVPlayerItem(asset: asset)
     }

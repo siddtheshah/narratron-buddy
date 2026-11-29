@@ -300,17 +300,29 @@ public struct BatonRequest: Codable, Equatable, Sendable {
     public let targetUserID: Int
     public let targetUsername: String?
     public let timeoutSeconds: Int?
+    public let expiresAt: String?
 
     enum CodingKeys: String, CodingKey {
         case targetUserID = "target_user_id"
         case targetUsername = "target_username"
         case timeoutSeconds = "timeout_seconds"
+        case expiresAt = "expires_at"
     }
 
-    public init(targetUserID: Int, targetUsername: String? = nil, timeoutSeconds: Int? = 30) {
+    public init(targetUserID: Int, targetUsername: String? = nil, timeoutSeconds: Int? = 30, expiresAt: String? = nil) {
         self.targetUserID = targetUserID
         self.targetUsername = targetUsername
         self.timeoutSeconds = timeoutSeconds
+        self.expiresAt = expiresAt
+    }
+
+    public var expirationDate: Date? {
+        guard let expiresAt else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: expiresAt) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: expiresAt)
     }
 }
 
@@ -604,6 +616,11 @@ public struct StageLatestState: Codable, Equatable, Sendable {
     struct AnimationPayload: Codable {
         let url: String?
         let loop: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case url = "video_url"
+            case loop
+        }
     }
 
     public init(

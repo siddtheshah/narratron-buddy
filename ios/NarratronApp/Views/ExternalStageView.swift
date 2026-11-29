@@ -38,10 +38,10 @@ struct ExternalStageView: View {
         ZStack(alignment: .bottom) {
             if let animationPath = manager.stageLatest?.animationURL,
                let animURL = manager.activeEnvironment.resolveMediaURL(animationPath) {
-                LoopingStageVideoView(url: animURL, bearerToken: manager.activeBearerToken)
+                StageVideoView(url: animURL, headers: mediaHeaders(for: animURL), loops: manager.stageLatest?.animationLoop == true)
                     .ignoresSafeArea()
             } else if let url = manager.previewImageURL {
-                ExternalStageImageView(url: url, bearerToken: manager.activeBearerToken)
+                ExternalStageImageView(url: url, headers: mediaHeaders(for: url))
                     .ignoresSafeArea()
                     .transition(.opacity)
                     .animation(.easeInOut(duration: 0.45), value: url)
@@ -74,6 +74,10 @@ struct ExternalStageView: View {
         .accessibilityLabel("Narratron External Stage \(theaterID)")
     }
 
+    private func mediaHeaders(for url: URL) -> [String: String] {
+        manager.activeEnvironment.requestHeaders(for: url, bearerToken: manager.activeBearerToken)
+    }
+
     private func fullOBSStage(theaterID: String) -> some View {
         var query = [URLQueryItem(name: "theater_id", value: theaterID)]
         if !manager.activeJoinKey.isEmpty {
@@ -92,7 +96,7 @@ struct ExternalStageView: View {
 
 private struct ExternalStageImageView: View {
     let url: URL
-    let bearerToken: String?
+    let headers: [String: String]
     @State private var image: UIImage?
 
     var body: some View {
@@ -108,10 +112,11 @@ private struct ExternalStageImageView: View {
         }
         .task(id: url) {
             var request = URLRequest(url: url)
-            if let bearerToken, !bearerToken.isEmpty {
-                request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+            for (key, value) in headers {
+                request.setValue(value, forHTTPHeaderField: key)
             }
             if let (data, _) = try? await URLSession.shared.data(for: request),
+               !Task.isCancelled,
                let decoded = UIImage(data: data) {
                 image = decoded
             }
@@ -119,10 +124,12 @@ private struct ExternalStageImageView: View {
     }
 }
 
-private struct LoopingStageVideoView: View {
+private struct StageVideoView: View {
     let url: URL
-    let bearerToken: String?
-    @State private var player: AVPlayer?
+    let headers: [String: String]
+    let loops: Bool
+    @State private var player: AVQueuePlayer?
+    @State private var looper: AVPlayerLooper?
 
     var body: some View {
         Group {
@@ -134,19 +141,24 @@ private struct LoopingStageVideoView: View {
             }
         }
         .task(id: url) {
-            var headers: [String: String] = ["X-Narratron-Client": "native"]
-            if let bearerToken, !bearerToken.isEmpty {
-                headers["Authorization"] = "Bearer \(bearerToken)"
-            }
+            player?.pause()
+            looper = nil
             let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
             let item = AVPlayerItem(asset: asset)
-            let avPlayer = AVPlayer(playerItem: item)
+            let avPlayer = AVQueuePlayer()
+            if loops {
+                looper = AVPlayerLooper(player: avPlayer, templateItem: item)
+            } else {
+                avPlayer.insert(item, after: nil)
+            }
             avPlayer.isMuted = true
             avPlayer.play()
             player = avPlayer
         }
         .onDisappear {
             player?.pause()
+            looper = nil
+            player = nil
         }
     }
 }

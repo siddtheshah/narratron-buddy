@@ -39,47 +39,57 @@ public final class NarratronSessionStore {
             errorMessage = "Enter a valid http:// or https:// server URL."
             return false
         }
+        currentUser = nil
+        testingUseLocal = false
+        myTheaters = []
+        friendTheaters = []
+        adventures = []
         environment = parsed
         userDefaults.set(parsed.baseURL.absoluteString, forKey: Self.serverDefaultsKey)
         await apiClient.updateEnvironment(parsed)
-        currentUser = nil
-        myTheaters = []
-        friendTheaters = []
+        guard environment == parsed else { return false }
         await checkSession()
         return true
     }
 
     public func checkSession() async {
+        let server = environment
         isCheckingSession = true
         defer { isCheckingSession = false }
         errorMessage = nil
         do {
             let me = try await apiClient.fetchAuthMe()
+            guard environment == server else { return }
             testingUseLocal = me.testingUseLocal ?? false
             currentUser = me.authenticated ? me.user : nil
             if currentUser != nil {
                 await loadLobby()
             }
         } catch {
+            guard environment == server else { return }
             currentUser = nil
             errorMessage = error.localizedDescription
         }
     }
 
     public func login(usernameOrEmail: String, password: String) async -> Bool {
+        let server = environment
         errorMessage = nil
         do {
             let response = try await apiClient.login(usernameOrEmail: usernameOrEmail, password: password)
+            guard environment == server else { return false }
             currentUser = response.user
             await loadLobby()
             return true
         } catch {
+            guard environment == server, !Task.isCancelled else { return false }
             errorMessage = error.localizedDescription
             return false
         }
     }
 
     public func register(username: String, email: String, password: String, ageAttested: Bool) async -> Bool {
+        let server = environment
         errorMessage = nil
         do {
             let response = try await apiClient.register(
@@ -88,36 +98,44 @@ public final class NarratronSessionStore {
                 password: password,
                 ageAttested: ageAttested
             )
+            guard environment == server else { return false }
             currentUser = response.user
             await loadLobby()
             return true
         } catch {
+            guard environment == server, !Task.isCancelled else { return false }
             errorMessage = error.localizedDescription
             return false
         }
     }
 
     public func autoLoginLocal() async -> Bool {
+        let server = environment
         errorMessage = nil
         do {
             let response = try await apiClient.autoLoginLocal()
+            guard environment == server else { return false }
             currentUser = response.user
             await loadLobby()
             return true
         } catch {
+            guard environment == server, !Task.isCancelled else { return false }
             errorMessage = error.localizedDescription
             return false
         }
     }
 
     public func logout() async {
-        await apiClient.logout()
         currentUser = nil
         myTheaters = []
         friendTheaters = []
+        adventures = []
+        await apiClient.logout()
     }
 
     public func loadLobby() async {
+        let server = environment
+        guard let user = currentUser else { return }
         isLoadingLobby = true
         defer { isLoadingLobby = false }
         errorMessage = nil
@@ -126,16 +144,23 @@ public final class NarratronSessionStore {
         async let adventuresTask = apiClient.listAdventures()
 
         do {
-            myTheaters = try await theatersTask
+            let theaters = try await theatersTask
+            guard environment == server, currentUser?.id == user.id else { return }
+            myTheaters = theaters
         } catch NarratronAPIError.unauthorized {
+            guard environment == server, currentUser?.id == user.id else { return }
             currentUser = nil
             return
         } catch {
+            guard environment == server, currentUser?.id == user.id else { return }
             errorMessage = error.localizedDescription
         }
 
-        friendTheaters = (try? await friendsTask) ?? []
-        adventures = (try? await adventuresTask) ?? []
+        let friends = (try? await friendsTask) ?? []
+        let catalog = (try? await adventuresTask) ?? []
+        guard environment == server, currentUser?.id == user.id else { return }
+        friendTheaters = friends
+        adventures = catalog
     }
 
     public func resolveJoinKey(_ key: String) async -> (theaterID: String, joinKey: String)? {
@@ -146,6 +171,10 @@ public final class NarratronSessionStore {
             return nil
         }
         if let url = URL(string: trimmed), let deepLink = DeepLinkDestination.parse(url) {
+            if let server = deepLink.server, !environment.matchesOrigin(of: server.baseURL) {
+                errorMessage = "This theater link is for a different Narratron server. Sign in to that server to join."
+                return nil
+            }
             return (deepLink.theaterID, deepLink.joinKey ?? "")
         }
         do {
@@ -177,10 +206,10 @@ public final class NarratronSessionStore {
             )
             await loadLobby()
             return myTheaters.first(where: { $0.theaterID == deployed.theaterID })
+                ?? deployed.theater
                 ?? TheaterSummary(
                     theaterID: deployed.theaterID,
-                    name: deployed.name ?? adventure.name,
-                    joinKey: deployed.joinKey ?? ""
+                    name: adventure.name
                 )
         } catch {
             errorMessage = error.localizedDescription

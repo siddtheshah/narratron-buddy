@@ -38,6 +38,20 @@ public struct TheaterSummary: Codable, Equatable, Identifiable, Sendable {
         self.lastUsedAt = lastUsedAt
         self.isOwner = isOwner
     }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let theaterID = try container.decode(String.self, forKey: .theaterID)
+        self.init(
+            theaterID: theaterID,
+            name: try container.decodeIfPresent(String.self, forKey: .name) ?? theaterID,
+            status: try container.decodeIfPresent(String.self, forKey: .status) ?? "created",
+            joinKey: try container.decodeIfPresent(String.self, forKey: .joinKey) ?? "",
+            createdAt: try container.decodeIfPresent(String.self, forKey: .createdAt) ?? "",
+            lastUsedAt: try container.decodeIfPresent(String.self, forKey: .lastUsedAt) ?? "",
+            isOwner: try container.decodeIfPresent(Bool.self, forKey: .isOwner) ?? true
+        )
+    }
 }
 
 public struct FriendTheater: Codable, Equatable, Identifiable, Sendable {
@@ -45,16 +59,24 @@ public struct FriendTheater: Codable, Equatable, Identifiable, Sendable {
     public let name: String
     public let ownerUsername: String?
     public let joinKey: String?
-    public let agentRunning: Bool?
+    public let online: Bool?
 
     public var id: String { theaterID }
 
     enum CodingKeys: String, CodingKey {
         case theaterID = "theater_id"
         case name
-        case ownerUsername = "owner_username"
+        case ownerUsername = "username"
         case joinKey = "join_key"
-        case agentRunning = "agent_running"
+        case online
+    }
+}
+
+public struct JoinFriendTheaterResponse: Decodable, Sendable {
+    public let theaterID: String
+
+    enum CodingKeys: String, CodingKey {
+        case theaterID = "theater_id"
     }
 }
 
@@ -117,14 +139,12 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct DeployAdventureResponse: Codable, Equatable, Sendable {
+public struct DeployAdventureResponse: Decodable, Equatable, Sendable {
     public let theaterID: String
-    public let name: String?
-    public let joinKey: String?
+    public let theater: TheaterSummary?
 
     enum CodingKeys: String, CodingKey {
         case theaterID = "theater_id"
-        case name
-        case joinKey = "join_key"
+        case theater
     }
 }

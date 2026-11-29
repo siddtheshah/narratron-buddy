@@ -178,8 +178,8 @@ struct TheaterLobbyView: View {
                             }
                         }
                         Spacer()
-                        if theater.agentRunning == true {
-                            Label("Live", systemImage: "circle.fill")
+                        if theater.online == true {
+                            Label("Online", systemImage: "circle.fill")
                                 .font(.caption2.bold())
                                 .foregroundStyle(NarratronTheme.collabAccent)
                         }

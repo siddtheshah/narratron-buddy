@@ -334,20 +334,23 @@ def test_native_client_login_register_and_logout_use_bearer_token() -> None:
     registry_db.create_auth_session.return_value = "native-session-token"
 
     native_req = request(headers={"x-narratron-client": "native"})
+    native_registration = Response()
+    native_login = Response()
+    web_login = Response()
     with patch.object(object_registry, "db", registry_db):
         reg_result = auth.register_user(
             auth.RegisterRequest(username="ios_ada", email="ios@b.test", password="secret", age_attested=True),
-            Response(),
+            native_registration,
             native_req,
         )
         login_result = auth.login_user(
             auth.LoginRequest(username_or_email="ios_ada", password="secret"),
-            Response(),
+            native_login,
             native_req,
         )
         web_login_result = auth.login_user(
             auth.LoginRequest(username_or_email="ios_ada", password="secret"),
-            Response(),
+            web_login,
             request(),
         )
         logout_result = auth.logout_user(
@@ -358,5 +361,8 @@ def test_native_client_login_register_and_logout_use_bearer_token() -> None:
     assert reg_result["auth_token"] == "native-session-token"
     assert login_result["auth_token"] == "native-session-token"
     assert "auth_token" not in web_login_result
+    assert "set-cookie" not in native_registration.headers
+    assert "set-cookie" not in native_login.headers
+    assert "auth_token=native-session-token" in web_login.headers["set-cookie"]
     assert logout_result == {"status": "ok"}
     registry_db.invalidate_session_token.assert_called_once_with("native-session-token")

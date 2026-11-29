@@ -18,7 +18,8 @@ public struct ServerEnvironment: Equatable, Hashable, Codable, Sendable {
               let scheme = components.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               let host = components.host,
-              !host.isEmpty else {
+              !host.isEmpty,
+              components.user == nil, components.password == nil else {
             return nil
         }
         components.scheme = scheme
@@ -48,10 +49,28 @@ public struct ServerEnvironment: Equatable, Hashable, Codable, Sendable {
         guard let rawPath, !rawPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
-        if let absolute = URL(string: rawPath), absolute.scheme != nil {
-            return absolute
+        guard let url = URL(string: rawPath, relativeTo: baseURL)?.absoluteURL,
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              url.host != nil, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
+
+    public func matchesOrigin(of url: URL) -> Bool {
+        guard let scheme = baseURL.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = baseURL.host?.lowercased(),
+              url.scheme?.lowercased() == scheme, url.host?.lowercased() == host,
+              url.user == nil, url.password == nil else { return false }
+        let defaultPort = scheme == "https" ? 443 : 80
+        return (url.port ?? defaultPort) == (baseURL.port ?? defaultPort)
+    }
+
+    public func requestHeaders(for url: URL, bearerToken: String?) -> [String: String] {
+        guard matchesOrigin(of: url) else { return [:] }
+        var headers = ["X-Narratron-Client": "native"]
+        if let bearerToken, !bearerToken.isEmpty {
+            headers["Authorization"] = "Bearer \(bearerToken)"
         }
-        return URL(string: rawPath, relativeTo: baseURL)?.absoluteURL
+        return headers
     }
 
     private static func normalizedOrigin(_ url: URL) -> URL {
@@ -98,8 +117,8 @@ public struct DeepLinkDestination: Equatable, Sendable {
             return nil
         }
 
-        if let qTheater = queryValue("theater_id"), Self.isValidTheaterID(qTheater) {
-            let server = ServerEnvironment.parse(url.absoluteString)
+        if let server = ServerEnvironment.parse(url.absoluteString),
+           let qTheater = queryValue("theater_id"), Self.isValidTheaterID(qTheater) {
             return DeepLinkDestination(theaterID: qTheater, joinKey: joinKey, server: server)
         }
         return nil

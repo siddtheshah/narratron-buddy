@@ -241,9 +241,7 @@ struct RemoteControlsTabView: View {
                         .onEnded { _ in
                             guard let started = micHoldStart else { return }
                             micHoldStart = nil
-                            if started != Date.distantPast,
-                               Date().timeIntervalSince(started) > 0.35,
-                               voiceController.isTransmitting {
+                            if started != Date.distantPast, Date().timeIntervalSince(started) > 0.35 {
                                 Task { await voiceController.stopTransmitting(reason: "ios_ptt_release") }
                             }
                         }

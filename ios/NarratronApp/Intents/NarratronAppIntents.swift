@@ -35,7 +35,7 @@ public final class NarratronCommandRouter {
             }
             if listening {
                 await voice.startTransmitting(reason: "app_intent")
-                return "Narratron mic listening."
+                return voice.isTransmitting ? "Narratron mic listening." : "Narratron mic could not start."
             } else {
                 await voice.stopTransmitting(reason: "app_intent")
                 return "Narratron mic muted."

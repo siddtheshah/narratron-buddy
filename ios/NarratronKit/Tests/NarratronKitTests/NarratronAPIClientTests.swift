@@ -83,5 +83,92 @@ struct NarratronAPIClientTests {
         #expect(webLink?.theaterID == "tavern")
         #expect(webLink?.joinKey == "XYZ")
         #expect(webLink?.server == .production)
+        #expect(DeepLinkDestination.parse(URL(string: "file:///remote?theater_id=tavern")!) == nil)
+        #expect(ServerEnvironment.parse("https://name:password@narratron.test") == nil)
+    }
+
+    @Test("Friend admission accepts the server's theater-ID-only response")
+    func joinsFriendTheater() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(request.httpMethod == "POST")
+            #expect(url.path == "/api/friend-theaters/tavern/join")
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"theater_id":"tavern"}"#.utf8), response)
+        }
+
+        let result = try await client.joinFriendTheater(theaterID: "tavern")
+        #expect(result.theaterID == "tavern")
+    }
+
+    @Test("Quick Deploy submits an adventure preset form and decodes the nested theater")
+    func quickDeploySendsAdventureForm() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/theaters/create-and-deploy")
+            #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded")
+            let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+            #expect(body.contains("name=Inn%20%2B%20Tavern%20%26%20Co"))
+            #expect(body.contains("preset_adventure_id=tavern"))
+            #expect(body.contains("creation_mode=adventure"))
+            #expect(body.contains("enable_adventure_mode=true"))
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"status":"ok","theater_id":"new-stage","theater":{"theater_id":"new-stage","name":"Inn + Tavern & Co","join_key":"KEY-123456"}}"#.utf8), response)
+        }
+
+        let deployment = try await client.createAndDeployAdventure(adventureID: "tavern", name: "Inn + Tavern & Co")
+        #expect(deployment.theater?.name == "Inn + Tavern & Co")
+        #expect(deployment.theater?.joinKey == "KEY-123456")
+    }
+
+    @Test("Suggestion votes include the target author and theater access key")
+    func upvoteSendsTargetAuthor() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/suggestions/upvote")
+            #expect(url.query == "theater_id=stage&join_key=KEY-123456")
+            let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            #expect(body == ["target_author": "ada", "voter": "grace"])
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(), response)
+        }
+
+        try await client.upvoteSuggestion(theaterID: "stage", suggestionAuthor: "ada", voter: "grace", joinKey: "KEY-123456")
+    }
+
+    @Test("Remote media carries Bearer auth only on the configured origin")
+    func scopesMediaCredentials() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        await client.setToken("tok_abc")
+        transport.handler = { request in
+            let response = HTTPURLResponse(url: try #require(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(), response)
+        }
+
+        _ = try await client.fetchData(from: #require(URL(string: "https://narratron.app:443/image.webp")))
+        #expect(transport.lastRequest?.value(forHTTPHeaderField: "Authorization") == "Bearer tok_abc")
+        for url in ["https://media.test/image.webp", "https://narratron.app:8000/image.webp", "http://narratron.app/image.webp"] {
+            _ = try await client.fetchData(from: #require(URL(string: url)))
+            #expect(transport.lastRequest?.value(forHTTPHeaderField: "Authorization") == nil)
+        }
+    }
+
+    @Test("Stage video and baton deadlines decode server payloads")
+    func decodesStageVideoAndBatonDeadline() throws {
+        let decoder = JSONDecoder()
+        let stage = try decoder.decode(StageLatestState.self, from: Data(#"{"animation":{"type":"video","video_url":"/stage/video.mp4","loop":true}}"#.utf8))
+        #expect(stage.animationURL == "/stage/video.mp4")
+        #expect(stage.animationLoop)
+
+        let baton = try decoder.decode(BatonRequest.self, from: Data(#"{"target_user_id":7,"expires_at":"2026-11-28T18:05:30.123456+00:00"}"#.utf8))
+        let expiration = try #require(baton.expirationDate)
+        #expect(abs(expiration.timeIntervalSince1970 - 1_795_889_130.123) < 0.01)
     }
 }

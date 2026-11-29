@@ -11,7 +11,7 @@ import object_registry
 from api_server.shared import (
     app,
     get_current_user,
-    _auth_token_from_request,
+    bearer_token_from_request,
     _is_https_request,
     _public_base_url,
 )
@@ -55,6 +55,24 @@ def _is_native_client(request: Request) -> bool:
     return request.headers.get("x-narratron-client", "").strip().lower() == "native"
 
 
+def _auth_session_payload(
+    request: Request, response: Response, user: dict[str, JsonValue], token: str,
+) -> dict[str, JsonValue]:
+    payload: dict[str, JsonValue] = {"status": "ok", "user": user}
+    if _is_native_client(request):
+        payload["auth_token"] = token
+    else:
+        response.set_cookie(
+            key="auth_token",
+            value=token,
+            httponly=True,
+            samesite="lax",
+            secure=_is_https_request(request),
+            max_age=604800,
+        )
+    return payload
+
+
 # ========================================
 # Authentication API Endpoints
 # ========================================
@@ -79,19 +97,8 @@ def register_user(req: RegisterRequest, response: Response, request: Request) ->
     try:
         user = object_registry.db.register_user(req.username, req.email, req.password, age_attested=True)
         token = object_registry.db.create_auth_session(user["id"])
-        response.set_cookie(
-            key="auth_token",
-            value=token,
-            httponly=True,
-            samesite="lax",
-            secure=_is_https_request(request),
-            max_age=604800,
-        )
         logger.info("Registration request completed in %.2fs.", time.monotonic() - started_at)
-        payload: dict[str, JsonValue] = {"status": "ok", "user": user}
-        if _is_native_client(request):
-            payload["auth_token"] = token
-        return payload
+        return _auth_session_payload(request, response, user, token)
     except ValueError as e:
         logger.info("Registration request rejected after %.2fs: %s", time.monotonic() - started_at, e)
         raise HTTPException(status_code=400, detail=str(e))
@@ -105,22 +112,11 @@ def login_user(req: LoginRequest, response: Response, request: Request) -> dict[
     if not user:
         raise HTTPException(status_code=401, detail="Invalid username/email or password.")
     token = object_registry.db.create_auth_session(user["id"])
-    response.set_cookie(
-        key="auth_token",
-        value=token,
-        httponly=True,
-        samesite="lax",
-        secure=_is_https_request(request),
-        max_age=604800,
-    )
-    payload: dict[str, JsonValue] = {"status": "ok", "user": user}
-    if _is_native_client(request):
-        payload["auth_token"] = token
-    return payload
+    return _auth_session_payload(request, response, user, token)
 
 @app.post("/api/auth/logout")
 def logout_user(request: Request, response: Response) -> dict[str, str]:
-    token = _auth_token_from_request(request)
+    token = bearer_token_from_request(request) or request.cookies.get("auth_token")
     if token:
         object_registry.db.invalidate_session_token(token)
         auth_session_cache.invalidate_token(token)

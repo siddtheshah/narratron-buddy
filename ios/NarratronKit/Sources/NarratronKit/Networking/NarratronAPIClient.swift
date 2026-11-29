@@ -29,6 +29,7 @@ public actor NarratronAPIClient {
     private let transport: HTTPTransport
     private let tokenStore: TokenStore
     private var cachedToken: String?
+    private var sessionRevision = 0
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
 
@@ -44,6 +45,7 @@ public actor NarratronAPIClient {
     }
 
     public func updateEnvironment(_ newEnvironment: ServerEnvironment) {
+        sessionRevision += 1
         self.environment = newEnvironment
         self.cachedToken = tokenStore.loadToken(forServer: newEnvironment.baseURL.absoluteString)
     }
@@ -77,15 +79,13 @@ public actor NarratronAPIClient {
     }
 
     public func login(usernameOrEmail: String, password: String) async throws -> AuthSessionResponse {
+        let revision = beginAuthentication()
         let response: AuthSessionResponse = try await send(
             method: "POST",
             path: "/api/auth/login",
             body: LoginPayload(usernameOrEmail: usernameOrEmail, password: password)
         )
-        if let token = response.authToken {
-            setToken(token)
-        }
-        return response
+        return try acceptSession(response, revision: revision)
     }
 
     public func register(
@@ -94,6 +94,7 @@ public actor NarratronAPIClient {
         password: String,
         ageAttested: Bool
     ) async throws -> AuthSessionResponse {
+        let revision = beginAuthentication()
         let response: AuthSessionResponse = try await send(
             method: "POST",
             path: "/api/auth/register",
@@ -104,23 +105,32 @@ public actor NarratronAPIClient {
                 ageAttested: ageAttested
             )
         )
-        if let token = response.authToken {
-            setToken(token)
-        }
-        return response
+        return try acceptSession(response, revision: revision)
     }
 
     public func autoLoginLocal() async throws -> AuthSessionResponse {
+        let revision = beginAuthentication()
         let response: AuthSessionResponse = try await send(method: "POST", path: "/api/auth/auto-login")
-        if let token = response.authToken {
-            setToken(token)
-        }
-        return response
+        return try acceptSession(response, revision: revision)
     }
 
     public func logout() async {
-        _ = try? await sendRaw(method: "POST", path: "/api/auth/logout")
+        sessionRevision += 1
+        let request = makeRequest(method: "POST", path: "/api/auth/logout", queryItems: [], bodyData: nil)
         setToken(nil)
+        _ = try? await perform(request)
+    }
+
+    private func beginAuthentication() -> Int {
+        sessionRevision += 1
+        return sessionRevision
+    }
+
+    private func acceptSession(_ response: AuthSessionResponse, revision: Int) throws -> AuthSessionResponse {
+        guard revision == sessionRevision else { throw CancellationError() }
+        guard let token = response.authToken, !token.isEmpty else { throw NarratronAPIError.invalidResponse }
+        setToken(token)
+        return response
     }
 
     public func forgotPassword(usernameOrEmail: String) async throws -> ForgotPasswordResponse {
@@ -142,7 +152,7 @@ public actor NarratronAPIClient {
         try await send(method: "GET", path: "/api/friend-theaters")
     }
 
-    public func joinFriendTheater(theaterID: String) async throws -> ResolveJoinKeyResponse {
+    public func joinFriendTheater(theaterID: String) async throws -> JoinFriendTheaterResponse {
         let encodedID = encodePathSegment(theaterID)
         return try await send(method: "POST", path: "/api/friend-theaters/\(encodedID)/join")
     }
@@ -161,15 +171,21 @@ public actor NarratronAPIClient {
     }
 
     public func createAndDeployAdventure(adventureID: String, name: String) async throws -> DeployAdventureResponse {
-        struct Body: Encodable {
-            let name: String
-            let adventure_id: String
-        }
-        return try await send(
+        var form = URLComponents()
+        form.queryItems = [
+            URLQueryItem(name: "name", value: name),
+            URLQueryItem(name: "creation_mode", value: "adventure"),
+            URLQueryItem(name: "preset_adventure_id", value: adventureID),
+            URLQueryItem(name: "enable_adventure_mode", value: "true"),
+        ]
+        let body = (form.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        let data = try await sendRaw(
             method: "POST",
             path: "/api/theaters/create-and-deploy",
-            body: Body(name: name, adventure_id: adventureID)
+            bodyData: Data(body.utf8),
+            contentType: "application/x-www-form-urlencoded"
         )
+        return try decode(DeployAdventureResponse.self, from: data)
     }
 
     // MARK: - Remote Status & Controls
@@ -257,9 +273,12 @@ public actor NarratronAPIClient {
 
     // MARK: - Baton & Party
 
-    public func fetchBatonState(theaterID: String) async throws -> BatonState {
+    public func fetchBatonState(theaterID: String, joinKey: String? = nil) async throws -> BatonState {
         let encodedID = encodePathSegment(theaterID)
-        return try await send(method: "GET", path: "/api/theaters/\(encodedID)/baton")
+        let queryItems = joinKey.flatMap { $0.isEmpty ? nil : URLQueryItem(name: "join_key", value: $0) }
+        return try await send(
+            method: "GET", path: "/api/theaters/\(encodedID)/baton", queryItems: queryItems.map { [$0] } ?? []
+        )
     }
 
     public func addContributor(theaterID: String, targetUserID: Int) async throws -> BatonState {
@@ -331,27 +350,27 @@ public actor NarratronAPIClient {
         _ = try await sendRaw(method: "POST", path: "/api/chat", queryItems: query, bodyData: data)
     }
 
-    public func upvoteSuggestion(theaterID: String, suggestionAuthor: String, voter: String) async throws {
+    public func upvoteSuggestion(theaterID: String, suggestionAuthor: String, voter: String, joinKey: String? = nil) async throws {
         struct Body: Encodable {
-            let suggestion_author: String
+            let target_author: String
             let voter: String
         }
-        let data = try encoder.encode(Body(suggestion_author: suggestionAuthor, voter: voter))
+        let data = try encoder.encode(Body(target_author: suggestionAuthor, voter: voter))
         _ = try await sendRaw(
             method: "POST",
             path: "/api/suggestions/upvote",
-            queryItems: [URLQueryItem(name: "theater_id", value: theaterID)],
+            queryItems: theaterQuery(theaterID, joinKey: joinKey),
             bodyData: data
         )
     }
 
-    public func withdrawSuggestion(theaterID: String, author: String) async throws {
+    public func withdrawSuggestion(theaterID: String, author: String, joinKey: String? = nil) async throws {
         struct Body: Encodable { let author: String }
         let data = try encoder.encode(Body(author: author))
         _ = try await sendRaw(
             method: "POST",
             path: "/api/suggestions/withdraw",
-            queryItems: [URLQueryItem(name: "theater_id", value: theaterID)],
+            queryItems: theaterQuery(theaterID, joinKey: joinKey),
             bodyData: data
         )
     }
@@ -382,7 +401,7 @@ public actor NarratronAPIClient {
     public func fetchData(from url: URL) async throws -> Data {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        for (key, value) in authorizedHeaders() {
+        for (key, value) in environment.requestHeaders(for: url, bearerToken: cachedToken) {
             request.setValue(value, forHTTPHeaderField: key)
         }
         let (data, response) = try await perform(request)
@@ -401,11 +420,7 @@ public actor NarratronAPIClient {
         queryItems: [URLQueryItem] = []
     ) async throws -> Response {
         let data = try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: nil)
-        do {
-            return try decoder.decode(Response.self, from: data)
-        } catch {
-            throw NarratronAPIError.invalidResponse
-        }
+        return try decode(Response.self, from: data)
     }
 
     private func send<Body: Encodable, Response: Decodable>(
@@ -416,8 +431,12 @@ public actor NarratronAPIClient {
     ) async throws -> Response {
         let bodyData = try encoder.encode(body)
         let data = try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: bodyData)
+        return try decode(Response.self, from: data)
+    }
+
+    private func decode<Response: Decodable>(_ type: Response.Type, from data: Data) throws -> Response {
         do {
-            return try decoder.decode(Response.self, from: data)
+            return try decoder.decode(type, from: data)
         } catch {
             throw NarratronAPIError.invalidResponse
         }
@@ -427,9 +446,10 @@ public actor NarratronAPIClient {
         method: String,
         path: String,
         queryItems: [URLQueryItem] = [],
-        bodyData: Data? = nil
+        bodyData: Data? = nil,
+        contentType: String = "application/json"
     ) async throws -> Data {
-        let request = makeRequest(method: method, path: path, queryItems: queryItems, bodyData: bodyData)
+        let request = makeRequest(method: method, path: path, queryItems: queryItems, bodyData: bodyData, contentType: contentType)
         let (data, response) = try await perform(request)
         guard let http = response as? HTTPURLResponse else {
             throw NarratronAPIError.invalidResponse
@@ -442,7 +462,8 @@ public actor NarratronAPIClient {
         method: String,
         path: String,
         queryItems: [URLQueryItem],
-        bodyData: Data?
+        bodyData: Data?,
+        contentType: String = "application/json"
     ) -> URLRequest {
         let url = environment.apiURL(path: path, queryItems: queryItems)
         var request = URLRequest(url: url)
@@ -454,7 +475,7 @@ public actor NarratronAPIClient {
         }
         if let bodyData {
             request.httpBody = bodyData
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
         return request
     }
@@ -483,5 +504,13 @@ public actor NarratronAPIClient {
 
     private func encodePathSegment(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
+    }
+
+    private func theaterQuery(_ theaterID: String, joinKey: String?) -> [URLQueryItem] {
+        var query = [URLQueryItem(name: "theater_id", value: theaterID)]
+        if let joinKey, !joinKey.isEmpty {
+            query.append(URLQueryItem(name: "join_key", value: joinKey))
+        }
+        return query
     }
 }

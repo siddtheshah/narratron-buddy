@@ -121,7 +121,10 @@ def get_remote_status(theater_id: str, request: Request, response: Response) -> 
     user = get_current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Sign in on this device to use the remote.")
-    _require_canvas_access(request, theater_id)
+    granted_deployment = _require_canvas_access(request, theater_id)
+    candidate_key = request.query_params.get("join_key")
+    if granted_deployment and candidate_key and _valid_join_key(granted_deployment.get("join_key"), candidate_key):
+        _grant_canvas_access(response, request, theater_id, granted_deployment["join_key"])
     # Mobile clients open the remote directly, bypassing the desktop canvas's
     # restoration step. Restore before creating canvas state or reading metadata.
     theater_dir = object_registry.theater_manager.theater(theater_id).directory()

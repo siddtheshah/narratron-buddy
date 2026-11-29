@@ -43,7 +43,15 @@ public final class CanvasPictureInPictureController: NSObject {
 
     public func updateSceneImage(_ image: UIImage) {
         currentImage = image
+        displayLayer.isHidden = false
         enqueueFrame(from: image)
+    }
+
+    public func clearSceneImage() {
+        guard currentImage != nil else { return }
+        currentImage = nil
+        displayLayer.isHidden = true
+        displayLayer.sampleBufferRenderer.flush()
     }
 
     public func togglePictureInPicture() {
