@@ -377,6 +377,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = QBLHW8CD7U;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NarratronApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -396,6 +397,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = QBLHW8CD7U;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NarratronApp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -415,6 +417,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = QBLHW8CD7U;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NarratronWidgetExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -435,6 +438,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = QBLHW8CD7U;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = NarratronWidgetExtension/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
