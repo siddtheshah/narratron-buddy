@@ -36,9 +36,7 @@ public final class NarratronIntentBridge {
 
 public struct ToggleNarratronMicIntent: AudioPlaybackIntent, LiveActivityIntent {
     public static let title: LocalizedStringResource = "Toggle Narratron Microphone"
-    public static let description = IntentDescription(
-        "Start or mute live voice transmission to Narratron. Assignable to the iPhone Action Button."
-    )
+    public static let description = IntentDescription("Start or mute live voice transmission to Narratron.")
     public static let openAppWhenRun: Bool = false
 
     public init() {}
