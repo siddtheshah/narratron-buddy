@@ -302,6 +302,7 @@ struct TheaterWorkspaceView: View {
         case .assets:
             AssetsTabView(
                 store: store,
+                environment: sessionStore.environment,
                 onOpenMusic: {
                     showMusicSheet = true
                     Task { await store.loadPlaylists() }

@@ -4,7 +4,7 @@ import Observation
 @MainActor
 @Observable
 public final class NarratronSessionStore {
-    public var environment: ServerEnvironment {
+    public private(set) var environment: ServerEnvironment {
         didSet {
             if environment != oldValue {
                 aiConsentStore.setActiveAccount(userID: currentUser?.id, environment: environment)
@@ -19,7 +19,9 @@ public final class NarratronSessionStore {
             }
         }
     }
-    public var testingUseLocal: Bool = false
+    #if DEBUG
+    public private(set) var testingUseLocal = false
+    #endif
     public var isCheckingSession: Bool = false
     public var isLoadingLobby: Bool = false
     public var errorMessage: String?
@@ -35,7 +37,9 @@ public final class NarratronSessionStore {
     public let aiConsentStore: AIDataSharingConsentStore
     private let userDefaults: UserDefaults
     @ObservationIgnored private var isRefreshingCreditBalance = false
+    #if DEBUG
     private static let serverDefaultsKey = "narratron.ios.server_origin"
+    #endif
 
     public init(
         apiClient: NarratronAPIClient? = nil,
@@ -43,8 +47,12 @@ public final class NarratronSessionStore {
         aiConsentStore: AIDataSharingConsentStore? = nil
     ) {
         self.userDefaults = userDefaults
+        #if DEBUG
         let savedOrigin = userDefaults.string(forKey: Self.serverDefaultsKey)
         let initialEnv = savedOrigin.flatMap(ServerEnvironment.parse) ?? .production
+        #else
+        let initialEnv = ServerEnvironment.production
+        #endif
         self.environment = initialEnv
         self.apiClient = apiClient ?? NarratronAPIClient(environment: initialEnv)
         self.aiConsentStore = aiConsentStore ?? AIDataSharingConsentStore(userDefaults: userDefaults)
@@ -60,6 +68,7 @@ public final class NarratronSessionStore {
         return userDefaults.string(forKey: pendingCreditCheckoutKey(userID: userID)) != nil
     }
 
+    #if DEBUG
     public func setServer(rawOrigin: String) async -> Bool {
         guard let parsed = ServerEnvironment.parse(rawOrigin) else {
             errorMessage = "Enter a valid http:// or https:// server URL."
@@ -77,6 +86,7 @@ public final class NarratronSessionStore {
         await checkSession()
         return true
     }
+    #endif
 
     public func checkSession() async {
         let server = environment
@@ -86,7 +96,9 @@ public final class NarratronSessionStore {
         do {
             let me = try await apiClient.fetchAuthMe()
             guard environment == server else { return }
+            #if DEBUG
             testingUseLocal = me.testingUseLocal ?? false
+            #endif
             currentUser = me.authenticated ? me.user : nil
             if currentUser != nil {
                 await loadLobby()
@@ -135,6 +147,7 @@ public final class NarratronSessionStore {
         }
     }
 
+    #if DEBUG
     public func autoLoginLocal() async -> Bool {
         let server = environment
         errorMessage = nil
@@ -150,6 +163,7 @@ public final class NarratronSessionStore {
             return false
         }
     }
+    #endif
 
     public func logout() async {
         currentUser = nil
@@ -333,7 +347,11 @@ public final class NarratronSessionStore {
         }
         if let url = URL(string: trimmed), let deepLink = DeepLinkDestination.parse(url) {
             if let server = deepLink.server, !environment.matchesOrigin(of: server.baseURL) {
+                #if DEBUG
                 errorMessage = "This theater link is for a different Narratron server. Sign in to that server to join."
+                #else
+                errorMessage = "This theater link is for a different Narratron server."
+                #endif
                 return nil
             }
             return (deepLink.theaterID, deepLink.joinKey ?? "")

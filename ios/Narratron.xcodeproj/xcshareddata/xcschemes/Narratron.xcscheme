@@ -43,4 +43,8 @@
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
+   <ArchiveAction
+      buildConfiguration = "Release"
+      revealArchiveInOrganizer = "YES">
+   </ArchiveAction>
 </Scheme>

@@ -4,6 +4,7 @@ import UIKit
 
 struct AssetsTabView: View {
     @Bindable var store: TheaterRemoteStore
+    let environment: ServerEnvironment
     let onOpenMusic: () -> Void
     private let haptic = UIImpactFeedbackGenerator(style: .light)
 
@@ -100,7 +101,7 @@ struct AssetsTabView: View {
                     }
                 } else {
                     AuthenticatedImageView(
-                        url: resolvedMediaURL(item.mediaPath),
+                        url: environment.resolveMediaURL(item.mediaPath),
                         apiClient: store.apiClient,
                         contentMode: .fill
                     )
@@ -123,16 +124,6 @@ struct AssetsTabView: View {
             Task { await store.pushAsset(item, kind: kind) }
         }
         .accessibilityHint("Double-tap to send \(item.name) to the canvas")
-    }
-
-    private func resolvedMediaURL(_ rawPath: String?) -> URL? {
-        guard let rawPath, !rawPath.isEmpty else { return nil }
-        if let absolute = URL(string: rawPath), absolute.scheme != nil {
-            return absolute
-        }
-        let saved = UserDefaults.standard.string(forKey: "narratron.ios.server_origin")
-        let env = saved.flatMap(ServerEnvironment.parse) ?? .production
-        return env.resolveMediaURL(rawPath)
     }
 }
 

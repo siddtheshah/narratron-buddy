@@ -44,11 +44,13 @@ public actor NarratronAPIClient {
         self.cachedToken = tokenStore.loadToken(forServer: environment.baseURL.absoluteString)
     }
 
+    #if DEBUG
     public func updateEnvironment(_ newEnvironment: ServerEnvironment) {
         sessionRevision += 1
         self.environment = newEnvironment
         self.cachedToken = tokenStore.loadToken(forServer: newEnvironment.baseURL.absoluteString)
     }
+    #endif
 
     public func currentToken() -> String? {
         cachedToken
@@ -108,11 +110,13 @@ public actor NarratronAPIClient {
         return try acceptSession(response, revision: revision)
     }
 
+    #if DEBUG
     public func autoLoginLocal() async throws -> AuthSessionResponse {
         let revision = beginAuthentication()
         let response: AuthSessionResponse = try await send(method: "POST", path: "/api/auth/auto-login")
         return try acceptSession(response, revision: revision)
     }
+    #endif
 
     public func logout() async {
         sessionRevision += 1

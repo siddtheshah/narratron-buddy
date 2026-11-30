@@ -30,9 +30,15 @@ struct NarratronApp: App {
         }
         guard let link = DeepLinkDestination.parse(url) else { return }
         Task {
+            #if DEBUG
             if let server = link.server, server != sessionStore.environment {
-                _ = await sessionStore.setServer(rawOrigin: server.baseURL.absoluteString)
+                guard await sessionStore.setServer(rawOrigin: server.baseURL.absoluteString) else { return }
             }
+            #else
+            if let server = link.server, !sessionStore.environment.matchesOrigin(of: server.baseURL) {
+                return
+            }
+            #endif
             pendingTheaterRoute = TheaterRoute(
                 theaterID: link.theaterID,
                 theaterName: link.theaterID,

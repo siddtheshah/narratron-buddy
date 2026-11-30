@@ -98,7 +98,9 @@ struct TheaterLobbyView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        #if DEBUG
                         Text(sessionStore.environment.baseURL.absoluteString)
+                        #endif
                         Button("Refresh", systemImage: "arrow.clockwise") {
                             Task { await refreshLobby() }
                         }

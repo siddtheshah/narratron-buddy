@@ -9,8 +9,10 @@ struct AuthView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var ageAttested = false
+    #if DEBUG
     @State private var showServerSettings = false
     @State private var serverInput = ""
+    #endif
     @State private var isSubmitting = false
     @State private var infoMessage: String?
 
@@ -23,10 +25,12 @@ struct AuthView: View {
                         headerSection
                         modePicker
                         credentialsCard
+                        #if DEBUG
                         if sessionStore.testingUseLocal {
                             localAutoLoginButton
                         }
                         serverCard
+                        #endif
                         HStack(spacing: 12) {
                             Link("Privacy Policy", destination: ServerEnvironment.production.privacyPolicyURL)
                             Text("·")
@@ -45,9 +49,11 @@ struct AuthView: View {
                 }
             }
             .navigationBarHidden(true)
+            #if DEBUG
             .onAppear {
                 serverInput = sessionStore.environment.baseURL.absoluteString
             }
+            #endif
         }
     }
 
@@ -142,6 +148,7 @@ struct AuthView: View {
         .narratronCard()
     }
 
+    #if DEBUG
     private var localAutoLoginButton: some View {
         Button {
             Task {
@@ -158,16 +165,10 @@ struct AuthView: View {
         .tint(NarratronTheme.collabAccent)
     }
 
-#if DEBUG
-    private static let serverPlaceholder = "https://narratron.app or http://127.0.0.1:8000"
-#else
-    private static let serverPlaceholder = "https://narratron.app"
-#endif
-
     private var serverCard: some View {
         DisclosureGroup("Server: \(sessionStore.environment.baseURL.absoluteString)", isExpanded: $showServerSettings) {
             VStack(spacing: 10) {
-                TextField(Self.serverPlaceholder, text: $serverInput)
+                TextField("https://narratron.app or http://127.0.0.1:8000", text: $serverInput)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -183,7 +184,6 @@ struct AuthView: View {
                     }
                     .buttonStyle(.bordered)
 
-#if DEBUG
                     Button("Localhost") {
                         serverInput = ServerEnvironment.localDefault.baseURL.absoluteString
                         Task {
@@ -192,7 +192,6 @@ struct AuthView: View {
                         }
                     }
                     .buttonStyle(.bordered)
-#endif
 
                     Button("Apply") {
                         Task {
@@ -212,6 +211,7 @@ struct AuthView: View {
         .foregroundStyle(NarratronTheme.textMuted)
         .narratronCard()
     }
+    #endif
 
     private func submit() {
         isSubmitting = true

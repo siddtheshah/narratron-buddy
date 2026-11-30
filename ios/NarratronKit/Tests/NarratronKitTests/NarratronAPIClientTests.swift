@@ -183,6 +183,29 @@ struct NarratronAPIClientTests {
         #expect(sessionStore.currentUser?.credits == 0)
     }
 
+    @MainActor
+    @Test("Only Debug sessions restore a saved development server")
+    func restoresDevelopmentServerOnlyInDebug() async throws {
+        let suite = "narratron-server-test-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(ServerEnvironment.localDefault.baseURL.absoluteString, forKey: "narratron.ios.server_origin")
+
+        let session = NarratronSessionStore(userDefaults: defaults)
+        #if DEBUG
+        let expectedEnvironment = ServerEnvironment.localDefault
+        #else
+        let expectedEnvironment = ServerEnvironment.production
+        let developmentLink = ServerEnvironment.localDefault.apiURL(
+            path: "/remote", queryItems: [URLQueryItem(name: "theater_id", value: "local_stage")]
+        )
+        #expect(await session.resolveJoinKey(developmentLink.absoluteString) == nil)
+        #expect(session.errorMessage == "This theater link is for a different Narratron server.")
+        #endif
+        #expect(session.environment == expectedEnvironment)
+        #expect(await session.apiClient.environment == expectedEnvironment)
+    }
+
     @Test("ServerEnvironment normalizes origins, builds WS URLs, and parses deep links")
     func environmentAndDeepLinks() {
         let prodHost = ServerEnvironment.parse("narratron.app")

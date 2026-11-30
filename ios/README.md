@@ -38,7 +38,7 @@ For TestFlight and App Store submission, see the [App Store review checklist](Ap
    - Open `ios/Narratron.xcodeproj` in Xcode.
    - Select your Apple Developer Team under **Signing & Capabilities** for both **Narratron** and **NarratronWidgetExtension** (and update the bundle IDs if needed, e.g., `com.yourname.narratron` and `com.yourname.narratron.widgets`).
    - Connect your iPhone and press Run (`Cmd+R`).
-4. **Testing against a local Narratron server**:
+4. **Testing against a local Narratron server with a Debug build**:
    - Start Narratron on your Mac: `uv run main.py --testing_use_local --host 0.0.0.0`
    - In the iOS app sign-in screen, expand **Server** and enter `http://<your-mac-lan-ip>:8000`, then tap **Quick Sign In as localtest**.
 5. **Binding the iPhone Action Button**:

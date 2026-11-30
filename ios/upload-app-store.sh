@@ -56,6 +56,13 @@ xcodebuild archive -project "$project" -scheme Narratron \
     -archivePath "$archive_path" -derivedDataPath "$run_dir/DerivedData" \
     CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$run_dir/archive.log"
 
+app_info="$archive_path/Products/Applications/Narratron.app/Info.plist"
+if ! configuration="$(plutil -extract NarratronBuildConfiguration raw -o - "$app_info")" \
+    || [[ "$configuration" != Release ]]; then
+    printf 'Upload stopped because the archived Narratron app is not marked as a Release build.\n' >&2
+    exit 1
+fi
+
 printf 'Signing and uploading the Narratron archive to App Store Connect.\n'
 xcodebuild -exportArchive -archivePath "$archive_path" \
     -exportOptionsPlist "$export_options" -allowProvisioningUpdates \
