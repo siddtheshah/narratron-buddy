@@ -14,6 +14,8 @@ New accounts start with 0 credits as it's pretty expensive to run this app from 
 ### Can I use Narratron on mobile or iOS?
 Yes! On mobile browsers, opening a theater takes you to the touch-friendly **Narratron Mobile** remote (`/remote`) for controlling scenes, music, voice/text input, party management, and watching the live canvas. There is also a native **Narratron** app for iPhone and iPad (iOS/iPadOS 17+) that supports live voice, push-to-talk, watching the stage and story log, and putting the stage on a TV or projector via AirPlay or an external display.
 
+For TV and projector setup, see [Display Narratron on a big screen](/docs/big-screen).
+
 ### Where can I give feedback or report a theater?
 - **In-app reporting & feedback:** Inside any theater, use **Feedback/Report Theater** (desktop canvas menu) or **Report Content** (mobile web remote and iOS **Party** tab) to report malicious activity, file a bug, or suggest an improvement. See [Feedback and Reporting](/docs/feedback-and-reporting).
 - **Issues & feature requests:** [GitHub](https://github.com/siddtheshah/narratron-buddy/issues) is the right place for public bug reports and feature tracking.

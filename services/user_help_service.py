@@ -26,6 +26,7 @@ _MAX_READ_CALLS = 3
 _MAX_READ_LINES = 240
 
 _DOC_URL_BY_FILE: dict[str, str] = {
+    "big_screen.md": "/docs/big-screen",
     "virtual_tabletop_guide.md": "/docs/virtual-tabletop",
     "beyond20.md": "/docs/beyond20",
     "writing_adventures.md": "/docs/writing-adventures",
@@ -44,6 +45,7 @@ _DOC_URL_BY_FILE: dict[str, str] = {
 }
 
 _DOC_FILE_BY_URL: dict[str, str] = {
+    "/docs/big-screen": "big_screen.md",
     "/docs/virtual-tabletop": "virtual_tabletop_guide.md",
     "/docs/virtual_tabletop": "virtual_tabletop_guide.md",
     "/docs/vtt": "virtual_tabletop_guide.md",
@@ -87,6 +89,8 @@ def ensure_doc_citation(answer: str, question: str) -> str:
     lower = f"{question} {answer}".casefold()
     if any(k in lower for k in ["report", "feedback", "bug", "suggestion", "improvement", "malicious", "harassment"]):
         fallback_link = "[Feedback and Reporting](/docs/feedback-and-reporting)"
+    elif any(k in lower for k in ["big screen", "screen mirroring", "airplay", "projector", "obs link", "obs source"]):
+        fallback_link = "[Display Narratron on a big screen](/docs/big-screen)"
     elif any(k in lower for k in ["battlemap", "action wheel", "action-wheel", "wheel", "vtt", "tabletop", "stamp", "mini", "token"]):
         fallback_link = "[Virtual Tabletop Guide](/docs/virtual-tabletop)"
     elif any(k in lower for k in ["avatar", "3d model", "glb", "shader"]):
@@ -243,6 +247,7 @@ class UserHelpService:
                 "- Always cite links to the relevant documentation for any answer using Markdown links (e.g. [Guide Name](/docs/...)). "
                 "Every answer must include at least one documentation citation link.\n\n"
                 "Canonical documentation guides available:\n"
+                "- [Display Narratron on a big screen](/docs/big-screen): Show the live stage on a TV or projector using the OBS link, AirPlay Screen Mirroring, or HDMI.\n"
                 "- [Feedback and Reporting](/docs/feedback-and-reporting): Reporting malicious theater activity, filing bugs, and suggesting improvements through Feedback/Report Theater.\n"
                 "- [Virtual Tabletop Guide](/docs/virtual-tabletop): 2D battlemaps, Orator Action Wheel, stamps, tokens & minis, tactical movement, and Beyond20 rolls.\n"
                 "- [theater.yaml Reference](/docs/theater-yaml): Configuration reference covering all sections, settings, live_agent, canvas, visuals, and audio.\n"

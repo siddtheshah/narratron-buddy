@@ -89,9 +89,9 @@ def render_shared_topbar(active_page: str = "", show_pricing: bool = False) -> s
         return template.render(active_page=active_page, show_pricing=show_pricing)
     except Exception:
         out = raw
-        docs_active = active_page in {"docs", "docs-about", "docs-ideas", "docs-theater-yaml", "docs-writing-adventures", "docs-game-packages", "docs-avatar-packages", "docs-adventures", "docs-beyond20", "docs-virtual-tabletop", "docs-terms", "docs-privacy", "docs-support"}
+        docs_active = active_page in {"docs", "docs-about", "docs-ideas", "docs-theater-yaml", "docs-writing-adventures", "docs-game-packages", "docs-avatar-packages", "docs-adventures", "docs-beyond20", "docs-virtual-tabletop", "docs-big-screen", "docs-terms", "docs-privacy", "docs-support"}
         out = out.replace(
-            "{% if active_page in ['docs', 'docs-about', 'docs-ideas', 'docs-theater-yaml', 'docs-writing-adventures', 'docs-game-packages', 'docs-avatar-packages', 'docs-adventures', 'docs-beyond20', 'docs-virtual-tabletop', 'docs-terms', 'docs-privacy', 'docs-support'] %}active{% endif %}",
+            "{% if active_page in ['docs', 'docs-about', 'docs-ideas', 'docs-theater-yaml', 'docs-writing-adventures', 'docs-game-packages', 'docs-avatar-packages', 'docs-adventures', 'docs-beyond20', 'docs-virtual-tabletop', 'docs-big-screen', 'docs-terms', 'docs-privacy', 'docs-support'] %}active{% endif %}",
             "active" if docs_active else "",
         )
         out = out.replace(
@@ -220,6 +220,7 @@ def read_sitemap() -> Response:
         "/adventures",
         "/docs",
         "/docs/about",
+        "/docs/big-screen",
         "/docs/ideas",
         "/docs/theater-yaml",
         "/docs/writing-adventures",
@@ -479,6 +480,23 @@ def read_docs_virtual_tabletop() -> str:
     )
 
 
+@app.get("/docs/big-screen", response_class=HTMLResponse)
+def read_docs_big_screen() -> str:
+    """Serve instructions for displaying the live stage on a TV or projector."""
+    doc_path = PROJECT_ROOT / "site_docs" / "big_screen.md"
+    content = render_about_markdown(doc_path.read_text(encoding="utf-8"))
+    return render_page_template(
+        "about.html",
+        active_page="docs-big-screen",
+        extra_replacements={"<!-- ABOUT_CONTENT -->": content},
+        seo_metadata=SeoMetadata(
+            title="Display Narratron on a Big Screen | Narratron Docs",
+            description="Show your theater on a TV or projector with the OBS link, AirPlay Screen Mirroring, or HDMI.",
+            path="/docs/big-screen",
+        ),
+    )
+
+
 @app.get("/docs/feedback-and-reporting", response_class=HTMLResponse)
 def read_docs_feedback_and_reporting() -> str:
     """Serve public instructions for feedback and theater reporting."""
@@ -585,6 +603,7 @@ def rebuild_docs_search_index() -> int:
     pages = [
         DocsSearchPage("Docs home", "/docs", read_docs()),
         DocsSearchPage("About Narratron", "/docs/about", read_docs_about()),
+        DocsSearchPage("Display Narratron on a big screen", "/docs/big-screen", read_docs_big_screen()),
         DocsSearchPage("Ideas & recipes", "/docs/ideas", read_docs_ideas()),
         DocsSearchPage("theater.yaml reference", "/docs/theater-yaml", read_docs_theater_yaml()),
         DocsSearchPage("Writing adventures", "/docs/writing-adventures", read_docs_writing_adventures()),

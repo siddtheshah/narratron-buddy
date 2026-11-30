@@ -109,6 +109,22 @@ def test_docs_virtual_tabletop_page_serves_markdown_content():
     assert "Action Wheel" in response
 
 
+def test_big_screen_guide_has_a_public_page_and_search_results() -> None:
+    client = TestClient(pages.app)
+    response = client.get("/docs/big-screen")
+    assert response.status_code == 200
+    assert "<strong>Copy OBS Source Link</strong>" in response.text
+    assert "<strong>TV Stage Mode</strong>" in response.text
+    assert 'href="/docs/big-screen" class="is-active"' in response.text
+    assert 'href="/docs" class="deploy-nav-btn active"' in response.text
+    assert 'href="/docs/big-screen"' in client.get("/docs").text
+    assert "https://narratron.app/docs/big-screen" in client.get("/sitemap.xml").text
+
+    pages.rebuild_docs_search_index()
+    results = pages.search_docs(q="screen mirroring", limit=8)
+    assert any(result["href"].startswith("/docs/big-screen") for result in results["results"])
+
+
 def test_game_packages_guide_has_a_public_page_and_search_results() -> None:
     response = TestClient(pages.app).get("/docs/game-packages")
     assert response.status_code == 200
