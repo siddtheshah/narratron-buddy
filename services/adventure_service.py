@@ -54,6 +54,8 @@ DEFAULT_ADVENTURES_BUCKET = "narratron-buddy-app-storage"
 DEFAULT_ADVENTURES_PREFIX = "adventures"
 DOWNLOAD_WORKERS = 8
 BOOL = TypeAdapter(bool)
+DEFAULT_AGE_RATING = 13
+INT = TypeAdapter(int)
 STRING = TypeAdapter(str)
 
 AdventureAssets = tuple[list[tuple[str, bytes]], dict[str, list[tuple[str, bytes]]],
@@ -220,6 +222,13 @@ class AdventureService:
                 if not raw_version:
                     raise ValueError(f"Adventure {adv_id} metadata.json has empty version.")
                 meta["version"] = raw_version
+            if "age_rating" in meta:
+                age_rating = INT.validate_python(meta["age_rating"], strict=True)
+                if age_rating <= 0:
+                    raise ValueError(f"Adventure {adv_id} metadata.json has invalid age_rating: {age_rating}.")
+                meta["age_rating"] = age_rating
+            else:
+                meta["age_rating"] = DEFAULT_AGE_RATING
 
             # Ensure cover image URL/path exists
             if not meta.get("cover_image"):

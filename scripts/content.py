@@ -162,6 +162,8 @@ COLLECTIONS = {
 METADATA = TypeAdapter(dict[str, JsonValue])
 STRING = TypeAdapter(str)
 BOOL = TypeAdapter(bool)
+INT = TypeAdapter(int)
+DEFAULT_ADVENTURE_AGE_RATING = 13
 ADVENTURE_GAME_FILES = ("game/game.yaml", "game/game.yml", "game/game.json")
 
 
@@ -269,6 +271,13 @@ def package_metadata(package: Path, kind: str, previous: Path | None = None) -> 
             metadata["has_game"] = BOOL.validate_python(metadata["has_game"], strict=True)
         else:
             metadata["has_game"] = any((package / rel).is_file() for rel in ADVENTURE_GAME_FILES)
+        if "age_rating" in metadata:
+            age_rating = INT.validate_python(metadata["age_rating"], strict=True)
+            if age_rating <= 0:
+                raise ValueError(f"{package.name} metadata.json has invalid age_rating: {age_rating}.")
+            metadata["age_rating"] = age_rating
+        else:
+            metadata["age_rating"] = DEFAULT_ADVENTURE_AGE_RATING
     if not metadata.get("cover_image"):
         images = [path for path in content_files(package) if path.suffix.lower() in (".svg", ".png", ".jpg", ".jpeg", ".webp")]
         crest = package / "game/crest.svg"

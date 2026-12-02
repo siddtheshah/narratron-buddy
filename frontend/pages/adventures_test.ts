@@ -42,6 +42,7 @@ const SAMPLE_ADVENTURES: readonly AdventureSummary[] = [
     difficulty: 'Medium',
     version: '1.2.0',
     has_game: true,
+    age_rating: 13,
   },
   {
     id: 'frost-fjord',
@@ -54,6 +55,7 @@ const SAMPLE_ADVENTURES: readonly AdventureSummary[] = [
     track_count: 1,
     reference_count: 0,
     has_game: false,
+    age_rating: 18,
   },
   {
     id: 'ashen-keep',
@@ -65,6 +67,7 @@ const SAMPLE_ADVENTURES: readonly AdventureSummary[] = [
     lore_count: 0,
     track_count: 0,
     reference_count: 0,
+    age_rating: 13,
   },
 ];
 
@@ -122,13 +125,24 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
 
   // Missing cover falls back to placeholder, invalid date falls back to 'Recently Added'.
   await expect(page.locator('#card-starfall-station .card-cover-placeholder')).toBeVisible();
-  await expect(page.locator('#card-starfall-station .meta-pill')).toHaveCount(6);
+  await expect(page.locator('#card-starfall-station .meta-pill')).toHaveCount(7);
+  await expect(page.locator('#card-starfall-station .meta-pill-age')).toHaveText('13+');
+  await expect(page.locator('#card-starfall-station .meta-pill-age')).not.toHaveClass(/meta-pill-age-mature/);
   await expect(page.locator('#card-starfall-station .meta-pill-game')).toContainText('Game');
   await expect(page.locator('#card-starfall-station .meta-pill-version')).toHaveText('v1.2.0');
+  await expect(page.locator('#card-frost-fjord .meta-pill-age')).toHaveText('18+');
+  await expect(page.locator('#card-frost-fjord .meta-pill-age')).toHaveClass(/meta-pill-age-mature/);
   await expect(page.locator('#card-frost-fjord .meta-pill-game')).toHaveCount(0);
   await expect(page.locator('#card-frost-fjord .meta-pill-version')).toHaveCount(0);
+  await expect(page.locator('#card-ashen-keep .meta-pill-age')).toHaveText('13+');
   await expect(page.locator('#card-ashen-keep .meta-pill-game')).toHaveCount(0);
   await expect(page.locator('#card-ashen-keep .badge-date')).toContainText('Recently Added');
+
+  // Verify age rating remains visible in a mobile viewport.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('#card-starfall-station .meta-pill-age')).toBeVisible();
+  await expect(page.locator('#card-frost-fjord .meta-pill-age')).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 720 });
   await expect(page.locator('#card-starfall-station a.btn-secondary')).toHaveAttribute(
     'href',
     '/deploy?creation_path=adventure&preset=starfall-station',

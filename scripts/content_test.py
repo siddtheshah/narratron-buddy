@@ -683,17 +683,20 @@ def test_adventure_package_metadata_sets_and_validates_has_game(tmp_path: Path) 
     with_game_meta = content.package_metadata(with_game, "adventures")
     assert with_game_meta["has_game"] is True
     assert with_game_meta["version"] == "1.0.0"
+    assert with_game_meta["age_rating"] == 13
 
     without_game = tmp_path / "without-game"
     write_file(without_game / "theater.yaml", "live_agent: {}\n")
     assert content.package_metadata(without_game, "adventures")["has_game"] is False
+    assert content.package_metadata(without_game, "adventures")["age_rating"] == 13
 
     explicit = tmp_path / "explicit-game"
     write_file(explicit / "theater.yaml", "live_agent: {}\n")
-    write_file(explicit / "metadata.json", json.dumps({"id": "explicit-game", "has_game": True, "version": "2.1.0"}))
+    write_file(explicit / "metadata.json", json.dumps({"id": "explicit-game", "has_game": True, "version": "2.1.0", "age_rating": 18}))
     explicit_meta = content.package_metadata(explicit, "adventures")
     assert explicit_meta["has_game"] is True
     assert explicit_meta["version"] == "2.1.0"
+    assert explicit_meta["age_rating"] == 18
 
     invalid = tmp_path / "invalid-game"
     write_file(invalid / "theater.yaml", "live_agent: {}\n")
@@ -706,5 +709,12 @@ def test_adventure_package_metadata_sets_and_validates_has_game(tmp_path: Path) 
     write_file(invalid_version / "metadata.json", json.dumps({"id": "invalid-version", "version": "  "}))
     with pytest.raises(ValueError):
         content.package_metadata(invalid_version, "adventures")
+
+    for bad_age_rating in ("18", True, 0, -5):
+        invalid_age = tmp_path / "invalid-age"
+        write_file(invalid_age / "theater.yaml", "live_agent: {}\n")
+        write_file(invalid_age / "metadata.json", json.dumps({"id": "invalid-age", "age_rating": bad_age_rating}))
+        with pytest.raises(ValueError):
+            content.package_metadata(invalid_age, "adventures")
 
 

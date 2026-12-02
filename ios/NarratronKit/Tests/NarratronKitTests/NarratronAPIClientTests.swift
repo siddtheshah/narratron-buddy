@@ -414,4 +414,45 @@ struct NarratronAPIClientTests {
             try await store.submitReport(type: .harmfulContent, details: "Retry test")
         }
     }
+
+    @Test("Adventure catalog decodes required age_rating and rejects missing or non-positive values")
+    func listAdventuresDecodesAgeRating() async throws {
+        let transport = StubHTTPTransport()
+        let env = ServerEnvironment(baseURL: URL(string: "https://narratron.test")!)
+        let client = NarratronAPIClient(environment: env, transport: transport, tokenStore: InMemoryTokenStore())
+
+        transport.handler = { req in
+            let url = try #require(req.url)
+            #expect(url.path == "/api/adventures")
+            let body = """
+            [
+                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13},
+                {"id": "pantheon-of-hearts", "title": "Pantheon of Hearts", "description": "Dating Sim", "age_rating": 18}
+            ]
+            """
+            let resp = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(body.utf8), resp)
+        }
+
+        let adventures = try await client.listAdventures()
+        #expect(adventures.count == 2)
+        #expect(adventures[0].ageRating == 13)
+        #expect(adventures[0].ageRatingBadgeText == "13+")
+        #expect(adventures[1].ageRating == 18)
+        #expect(adventures[1].ageRatingBadgeText == "18+")
+
+        for invalidBody in [
+            #"[{"id":"missing","title":"Missing Rating"}]"#,
+            #"[{"id":"zero","title":"Zero Rating","age_rating":0}]"#,
+        ] {
+            transport.handler = { req in
+                let url = try #require(req.url)
+                let resp = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                return (Data(invalidBody.utf8), resp)
+            }
+            await #expect(throws: Error.self) {
+                _ = try await client.listAdventures()
+            }
+        }
+    }
 }

@@ -548,7 +548,7 @@ test('theater deletion stops agent session first', async ({ canvas, page }) => {
   expect(state.fetchLog[1].url).toContain('theater-alpha');
 });
 
-test('adventure preset preview shows Game indicator from metadata', async ({ canvas, page }) => {
+test('adventure preset preview shows Game and age rating indicators from metadata', async ({ canvas, page }) => {
   await setupDeployHarness(canvas, page, [
     {
       id: 'with-game',
@@ -558,6 +558,7 @@ test('adventure preset preview shows Game indicator from metadata', async ({ can
       lore_count: 3,
       version: '1.0.0',
       has_game: true,
+      age_rating: 13,
     },
     {
       id: 'story-only',
@@ -566,6 +567,7 @@ test('adventure preset preview shows Game indicator from metadata', async ({ can
       description: 'Pure narrative adventure.',
       lore_count: 2,
       has_game: false,
+      age_rating: 18,
     },
   ]);
 
@@ -574,12 +576,19 @@ test('adventure preset preview shows Game indicator from metadata', async ({ can
   await expect(select.locator('option')).toHaveCount(3);
 
   await select.selectOption('with-game');
+  await expect(page.locator('#presetCardPills .preset-age-rating')).toHaveText('13+');
+  await expect(page.locator('#presetCardPills .preset-age-rating')).not.toHaveClass(/preset-age-rating-mature/);
   await expect(page.locator('#presetCardPills')).toContainText('🎮 Game');
   await expect(page.locator('#presetCardPills')).toContainText('📜 3 Lore Docs');
   await expect(page.locator('#presetCardPills')).toContainText('v1.0.0');
 
   await select.selectOption('story-only');
+  await expect(page.locator('#presetCardPills .preset-age-rating')).toHaveText('18+');
+  await expect(page.locator('#presetCardPills .preset-age-rating')).toHaveClass(/preset-age-rating-mature/);
   await expect(page.locator('#presetCardPills')).not.toContainText('Game');
   await expect(page.locator('#presetCardPills')).not.toContainText('v1.0.0');
   await expect(page.locator('#presetCardPills')).toContainText('📜 2 Lore Docs');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('#presetCardPills .preset-age-rating')).toBeVisible();
 });

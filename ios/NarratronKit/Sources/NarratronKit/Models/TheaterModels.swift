@@ -99,6 +99,11 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
     public let name: String
     public let description: String?
     public let coverURL: String?
+    public let ageRating: Int
+
+    public var ageRatingBadgeText: String {
+        "\(ageRating)+"
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -107,13 +112,21 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         case adventureID = "adventure_id"
         case description
         case coverURL = "cover_url"
+        case ageRating = "age_rating"
     }
 
-    public init(id: String, name: String, description: String? = nil, coverURL: String? = nil) {
+    public init(
+        id: String,
+        name: String,
+        description: String? = nil,
+        coverURL: String? = nil,
+        ageRating: Int = 13
+    ) {
         self.id = id
         self.name = name
         self.description = description
         self.coverURL = coverURL
+        self.ageRating = ageRating
     }
 
     public init(from decoder: Decoder) throws {
@@ -124,10 +137,19 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         let resolvedName = try container.decodeIfPresent(String.self, forKey: .name)
             ?? container.decodeIfPresent(String.self, forKey: .title)
             ?? resolvedID
+        let decodedAgeRating = try container.decode(Int.self, forKey: .ageRating)
+        guard decodedAgeRating > 0 else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .ageRating,
+                in: container,
+                debugDescription: "age_rating must be a positive integer."
+            )
+        }
         self.id = resolvedID
         self.name = resolvedName
         self.description = try container.decodeIfPresent(String.self, forKey: .description)
         self.coverURL = try container.decodeIfPresent(String.self, forKey: .coverURL)
+        self.ageRating = decodedAgeRating
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -136,6 +158,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         try container.encode(name, forKey: .name)
         try container.encodeIfPresent(description, forKey: .description)
         try container.encodeIfPresent(coverURL, forKey: .coverURL)
+        try container.encode(ageRating, forKey: .ageRating)
     }
 }
 

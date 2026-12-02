@@ -170,6 +170,7 @@ class TestAdventureService(unittest.TestCase):
                 "tags": ["Sci-Fi", "Action"],
                 "version": "1.2.0",
                 "has_game": True,
+                "age_rating": 18,
             }),
             encoding="utf-8",
         )
@@ -255,6 +256,9 @@ class TestAdventureService(unittest.TestCase):
         self.assertIs(adventures[2]["has_game"], True)
         self.assertNotIn("version", adventures[0])
         self.assertEqual(adventures[2]["version"], "1.2.0")
+        self.assertEqual(adventures[0]["age_rating"], 13)
+        self.assertEqual(adventures[1]["age_rating"], 13)
+        self.assertEqual(adventures[2]["age_rating"], 18)
 
     def test_get_adventure_and_cover(self):
         service = AdventureService(base_dir=self.local_dir)
@@ -466,6 +470,53 @@ class TestAdventureService(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             service.list_adventures(force_refresh=True)
+
+    def test_age_rating_rejects_non_int_bool_and_non_positive_metadata(self) -> None:
+        invalid_dir = self.local_dir / "Invalid Age Rating"
+        invalid_dir.mkdir()
+        meta_path = invalid_dir / "metadata.json"
+        service = AdventureService(base_dir=self.local_dir)
+
+        for bad_value in ("13", True, 13.5):
+            meta_path.write_text(
+                json.dumps({
+                    "id": "invalid-age-rating",
+                    "title": "Invalid Age Rating",
+                    "age_rating": bad_value,
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValidationError):
+                service.list_adventures(force_refresh=True)
+
+        for non_positive in (0, -13):
+            meta_path.write_text(
+                json.dumps({
+                    "id": "invalid-age-rating",
+                    "title": "Invalid Age Rating",
+                    "age_rating": non_positive,
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                service.list_adventures(force_refresh=True)
+
+    def test_repo_adventures_define_explicit_age_ratings(self) -> None:
+        repo_adventures_dir = Path(__file__).resolve().parent.parent / "adventures"
+        folders = [folder for folder in repo_adventures_dir.iterdir() if folder.is_dir() and not folder.name.startswith(".")]
+        self.assertGreater(len(folders), 0)
+        for folder in folders:
+            raw_meta = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
+            self.assertIn("age_rating", raw_meta, f"Missing age_rating in {folder.name}/metadata.json")
+            expected = 18 if folder.name == "pantheon-of-hearts" else 13
+            self.assertEqual(raw_meta["age_rating"], expected, f"Unexpected age_rating in {folder.name}/metadata.json")
+
+        service = AdventureService(base_dir=repo_adventures_dir)
+        catalog = {adv["id"]: adv for adv in service.list_adventures(force_refresh=True)}
+        self.assertEqual(catalog["pantheon-of-hearts"]["age_rating"], 18)
+        for adv_id, adv in catalog.items():
+            expected = 18 if adv_id == "pantheon-of-hearts" else 13
+            self.assertEqual(adv["age_rating"], expected)
 
 
 def test_cloud_adventure_refresh_checks_only_gcs_sentinel(tmp_path: Path) -> None:

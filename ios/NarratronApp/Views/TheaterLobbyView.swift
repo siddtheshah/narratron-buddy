@@ -564,10 +564,39 @@ private struct AdventureCatalogView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
 
-            Text(adventure.name)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(NarratronTheme.textPrimary)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(adventure.name)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(NarratronTheme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Text(adventure.ageRatingBadgeText)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(
+                        adventure.ageRating >= 18
+                            ? NarratronTheme.dangerAccent
+                            : NarratronTheme.textPrimary
+                    )
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        (adventure.ageRating >= 18
+                            ? NarratronTheme.dangerAccent.opacity(0.18)
+                            : NarratronTheme.surfaceElevated.opacity(0.95)),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                adventure.ageRating >= 18
+                                    ? NarratronTheme.dangerAccent.opacity(0.55)
+                                    : NarratronTheme.textMuted.opacity(0.35),
+                                lineWidth: 1
+                            )
+                    )
+                    .fixedSize()
+                    .accessibilityLabel("Rated \(adventure.ageRating)+")
+            }
             if let description = adventure.description, !description.isEmpty {
                 Text(description)
                     .font(.subheadline)

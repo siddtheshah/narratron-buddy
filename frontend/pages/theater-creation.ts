@@ -17,6 +17,7 @@ export interface AdventurePreset {
   readonly difficulty?: string;
   readonly version?: string;
   readonly has_game?: boolean;
+  readonly age_rating: number;
 }
 
 export interface TheaterSummary {
@@ -161,6 +162,13 @@ function getButton(id: string): HTMLButtonElement | null {
 function getDetails(id: string): HTMLDetailsElement | null {
   const el = document.getElementById(id);
   return el instanceof HTMLDetailsElement ? el : null;
+}
+
+function formatAgeRating(ageRating: number): string {
+  if (!Number.isInteger(ageRating) || ageRating <= 0) {
+    throw new Error(`Invalid adventure age_rating: ${String(ageRating)}`);
+  }
+  return `${ageRating}+`;
 }
 
 function escapeHtml(value: unknown): string {
@@ -346,6 +354,14 @@ export function initializeTheaterCreation(): TheaterCreationController | null {
       if (desc) desc.innerText = adv.description || '';
       if (pills) {
         const items: string[] = [];
+        const ageLabel = formatAgeRating(adv.age_rating);
+        const ageClass =
+          adv.age_rating >= 18
+            ? 'preset-age-rating preset-age-rating-mature'
+            : 'preset-age-rating';
+        items.push(
+          `<span class="${ageClass}" title="Rated ${escapeHtml(ageLabel)}">${escapeHtml(ageLabel)}</span>`,
+        );
         if (adv.has_game === true) items.push('<span>🎮 Game</span>');
         if (adv.lore_count) items.push(`<span>📜 ${adv.lore_count} Lore Docs</span>`);
         if (adv.track_count) items.push(`<span>🎵 ${adv.track_count} Soundtracks</span>`);

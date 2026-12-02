@@ -15,6 +15,7 @@ export interface AdventureSummary {
   readonly difficulty?: string;
   readonly version?: string;
   readonly has_game?: boolean;
+  readonly age_rating: number;
 }
 
 interface DeployTheaterResponse {
@@ -66,6 +67,13 @@ function formatAdventureVersion(version: string): string {
   const trimmed = version.trim();
   if (!trimmed) return '';
   return trimmed.startsWith('v') || trimmed.startsWith('V') ? trimmed : `v${trimmed}`;
+}
+
+export function formatAgeRating(ageRating: number): string {
+  if (!Number.isInteger(ageRating) || ageRating <= 0) {
+    throw new Error(`Invalid adventure age_rating: ${String(ageRating)}`);
+  }
+  return `${ageRating}+`;
 }
 
 export function initAdventuresPage(): AdventuresController | null {
@@ -203,6 +211,14 @@ export function initAdventuresPage(): AdventuresController | null {
 
     const pills = document.createElement('div');
     pills.className = 'card-meta-pills';
+
+    const ageRatingLabel = formatAgeRating(adv.age_rating);
+    const agePill = createMetaPill(ageRatingLabel, `Rated ${ageRatingLabel}`);
+    agePill.classList.add('meta-pill-age');
+    if (adv.age_rating >= 18) {
+      agePill.classList.add('meta-pill-age-mature');
+    }
+    pills.append(agePill);
 
     const loreCount = adv.lore_count || 0;
     const trackCount = adv.track_count || 0;
