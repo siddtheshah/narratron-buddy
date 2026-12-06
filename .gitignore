@@ -9,7 +9,6 @@ __pycache__/
 .corpus-venv/
 .agents/*
 !.agents/environment.json
-.agents/
 output/
 scratch/
 theaters/
