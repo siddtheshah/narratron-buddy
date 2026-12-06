@@ -8,9 +8,78 @@
     flex-direction: column;
     align-items: center;
     gap: 0.3rem;
-    padding: 0 6%;
+    width: fit-content;
+    max-width: min(88%, 940px);
+    margin: 0 auto;
+    padding: 0;
     box-sizing: border-box;
     pointer-events: none;
+}
+
+#scene-dialogue-overlay:not(:empty) {
+    padding: 0.35rem 0.75rem;
+}
+
+#scene-dialogue-overlay:not(:empty)::before {
+    content: "";
+    position: absolute;
+    inset: -0.9rem -2rem;
+    z-index: -1;
+    pointer-events: none;
+    background: rgba(10, 15, 28, 0.76);
+    -webkit-mask-image:
+        linear-gradient(
+            to right,
+            transparent 0%,
+            rgba(0, 0, 0, 0.18) 0.6rem,
+            rgba(0, 0, 0, 0.65) 1.3rem,
+            #000 2.15rem,
+            #000 calc(100% - 2.15rem),
+            rgba(0, 0, 0, 0.65) calc(100% - 1.3rem),
+            rgba(0, 0, 0, 0.18) calc(100% - 0.6rem),
+            transparent 100%
+        ),
+        linear-gradient(
+            to bottom,
+            transparent 0%,
+            rgba(0, 0, 0, 0.18) 0.3rem,
+            rgba(0, 0, 0, 0.65) 0.68rem,
+            #000 1.1rem,
+            #000 calc(100% - 1.1rem),
+            rgba(0, 0, 0, 0.65) calc(100% - 0.68rem),
+            rgba(0, 0, 0, 0.18) calc(100% - 0.3rem),
+            transparent 100%
+        );
+    -webkit-mask-composite: source-in;
+    mask-image:
+        linear-gradient(
+            to right,
+            transparent 0%,
+            rgba(0, 0, 0, 0.18) 0.6rem,
+            rgba(0, 0, 0, 0.65) 1.3rem,
+            #000 2.15rem,
+            #000 calc(100% - 2.15rem),
+            rgba(0, 0, 0, 0.65) calc(100% - 1.3rem),
+            rgba(0, 0, 0, 0.18) calc(100% - 0.6rem),
+            transparent 100%
+        ),
+        linear-gradient(
+            to bottom,
+            transparent 0%,
+            rgba(0, 0, 0, 0.18) 0.3rem,
+            rgba(0, 0, 0, 0.65) 0.68rem,
+            #000 1.1rem,
+            #000 calc(100% - 1.1rem),
+            rgba(0, 0, 0, 0.65) calc(100% - 0.68rem),
+            rgba(0, 0, 0, 0.18) calc(100% - 0.3rem),
+            transparent 100%
+        );
+    mask-composite: intersect;
+}
+
+#scene-dialogue-overlay .scene-description,
+#scene-dialogue-overlay .scene-dialogue-bubble {
+    max-width: 100%;
 }
 
 .narration,
@@ -27,7 +96,8 @@
 }
 
 .scene-description {
-    width: min(88vw, 900px);
+    width: auto;
+    max-width: min(88vw, 900px);
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 5;

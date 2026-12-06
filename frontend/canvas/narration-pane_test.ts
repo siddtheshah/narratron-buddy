@@ -233,3 +233,75 @@ test('narration-pane cleanly fits 5 lines without clipping and expands longer te
   const expandedHeight = await captionLocator.evaluate((el) => el.clientHeight);
   expect(expandedHeight).toBeGreaterThan(eightLineCollapsed.clientHeight);
 });
+
+test('narration-pane applies smoothly feathered dark backdrop without blur only when populated', async ({
+  canvas,
+  page,
+}) => {
+  await canvas.mount({
+    stylesheets: ['/static/css/narration-pane.css'],
+    html: '<div id="stage" style="position:relative;width:640px;height:360px;"><div id="narration-pane-mount"></div></div>',
+  });
+
+  const styles = await page.evaluate(async (moduleUrl: string) => {
+    const { createNarrationPane } = await window.__importModule<NarrationPaneModule>(moduleUrl);
+    const pane = await createNarrationPane(document.getElementById('narration-pane-mount'));
+    const readBackdrop = () => {
+      const overlayCs = getComputedStyle(pane.element);
+      const beforeCs = getComputedStyle(pane.element, '::before');
+      return {
+        overlayBackdropFilter: overlayCs.backdropFilter,
+        beforeContent: beforeCs.content,
+        beforeBackgroundColor: beforeCs.backgroundColor,
+        beforeBackdropFilter: beforeCs.backdropFilter,
+        beforeMaskImage: beforeCs.maskImage || beforeCs.webkitMaskImage,
+        beforeMaskComposite: beforeCs.maskComposite || beforeCs.webkitMaskComposite,
+      };
+    };
+
+    const emptyInitial = readBackdrop();
+
+    const caption = document.createElement('div');
+    caption.className = 'scene-description';
+    caption.textContent = 'Rain patters against the lantern glass.';
+    pane.element.appendChild(caption);
+    const withNarration = readBackdrop();
+
+    pane.element.replaceChildren();
+    const bubble = document.createElement('div');
+    bubble.className = 'scene-dialogue-bubble speech';
+    bubble.textContent = 'Watch the shadows near the pier.';
+    pane.element.appendChild(bubble);
+    const withDialogue = readBackdrop();
+
+    pane.element.replaceChildren();
+    const emptyCleared = readBackdrop();
+
+    return {
+      emptyInitial,
+      withNarration,
+      withDialogue,
+      emptyCleared,
+    };
+  }, NARRATION_PANE_MODULE_URL);
+
+  expect(styles.emptyInitial.overlayBackdropFilter).toBe('none');
+  expect(styles.emptyInitial.beforeContent).toBe('none');
+
+  expect(styles.withNarration.overlayBackdropFilter).toBe('none');
+  expect(styles.withNarration.beforeContent).toBe('""');
+  expect(styles.withNarration.beforeBackgroundColor).toBe('rgba(10, 15, 28, 0.76)');
+  expect(styles.withNarration.beforeBackdropFilter).toBe('none');
+  expect(styles.withNarration.beforeMaskImage).toContain('linear-gradient');
+  expect(styles.withNarration.beforeMaskComposite).toMatch(/intersect|source-in/);
+
+  expect(styles.withDialogue.overlayBackdropFilter).toBe('none');
+  expect(styles.withDialogue.beforeContent).toBe('""');
+  expect(styles.withDialogue.beforeBackgroundColor).toBe('rgba(10, 15, 28, 0.76)');
+  expect(styles.withDialogue.beforeBackdropFilter).toBe('none');
+  expect(styles.withDialogue.beforeMaskImage).toContain('linear-gradient');
+  expect(styles.withDialogue.beforeMaskComposite).toMatch(/intersect|source-in/);
+
+  expect(styles.emptyCleared.overlayBackdropFilter).toBe('none');
+  expect(styles.emptyCleared.beforeContent).toBe('none');
+});

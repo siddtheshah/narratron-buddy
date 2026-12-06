@@ -284,3 +284,103 @@ test('openCanvas hide-text button stops pointerdown/mousedown propagation', asyn
 
   expect(containerEvents).toEqual([]);
 });
+
+test('dialogue and narration backdrop disappears when on-screen text is toggled off', async ({
+  canvas,
+  page,
+}) => {
+  await canvas.openCanvas({
+    isOrator: true,
+    apiRoutes: {
+      '/api/latest': async (route) => {
+        await route.fulfill({
+          json: {
+            viewer_collab_enabled: true,
+            orator_cursor: 0,
+            latest: '/static/narratron-avatar.png',
+            time: 1,
+            history: [{ page_id: 'p1', url: '/static/narratron-avatar.png', time: 1 }],
+            narration: 'Lantern light flickers across the harbor stones.',
+            scene_dialogue: [{ speaker: 'Captain', text: 'Keep watch on the gate.', kind: 'speech' }],
+          },
+        });
+      },
+    },
+  });
+
+  const btn = page.locator('#hide-canvas-text-btn');
+  const overlay = page.locator('#scene-dialogue-overlay');
+
+  await expect(overlay.locator('.scene-description')).toHaveText(
+    'Lantern light flickers across the harbor stones.',
+  );
+  await expect(overlay.locator('.scene-dialogue-bubble')).toBeVisible();
+  await expect(overlay).toBeVisible();
+
+  const readBeforeBackdrop = () =>
+    overlay.evaluate((el) => {
+      const beforeCs = getComputedStyle(el, '::before');
+      return {
+        content: beforeCs.content,
+        backgroundColor: beforeCs.backgroundColor,
+        backdropFilter: beforeCs.backdropFilter,
+        maskImage: beforeCs.maskImage || beforeCs.webkitMaskImage,
+      };
+    });
+
+  const initialBox = await overlay.boundingBox();
+  expect(initialBox).not.toBeNull();
+  expect(initialBox!.width).toBeGreaterThan(0);
+  expect(initialBox!.height).toBeGreaterThan(0);
+  await expect(overlay).toHaveCSS('backdrop-filter', 'none');
+  const initialBefore = await readBeforeBackdrop();
+  expect(initialBefore.content).toBe('""');
+  expect(initialBefore.backgroundColor).toBe('rgba(10, 15, 28, 0.76)');
+  expect(initialBefore.backdropFilter).toBe('none');
+  expect(initialBefore.maskImage).toContain('linear-gradient');
+
+  await btn.click();
+
+  await expect(overlay).toHaveCSS('display', 'none');
+  expect(await overlay.boundingBox()).toBeNull();
+
+  await btn.click();
+
+  await expect(overlay).toBeVisible();
+  await expect(overlay).toHaveCSS('backdrop-filter', 'none');
+  const restoredBefore = await readBeforeBackdrop();
+  expect(restoredBefore.content).toBe('""');
+  expect(restoredBefore.backgroundColor).toBe('rgba(10, 15, 28, 0.76)');
+  expect(restoredBefore.backdropFilter).toBe('none');
+  expect(restoredBefore.maskImage).toContain('linear-gradient');
+});
+
+test('empty dialogue and narration container has no darkened or blurred backdrop', async ({
+  canvas,
+  page,
+}) => {
+  await canvas.openCanvas({
+    isOrator: false,
+    apiRoutes: {
+      '/api/latest': async (route) => {
+        await route.fulfill({
+          json: {
+            viewer_collab_enabled: true,
+            orator_cursor: 0,
+            latest: '/static/narratron-avatar.png',
+            time: 1,
+            history: [{ page_id: 'p1', url: '/static/narratron-avatar.png', time: 1 }],
+            narration: '',
+            scene_dialogue: [],
+          },
+        });
+      },
+    },
+  });
+
+  const overlay = page.locator('#scene-dialogue-overlay');
+  await expect(overlay).toHaveCount(1);
+  await expect(overlay).toHaveCSS('backdrop-filter', 'none');
+  const beforeContent = await overlay.evaluate((el) => getComputedStyle(el, '::before').content);
+  expect(beforeContent).toBe('none');
+});
