@@ -1,4 +1,4 @@
-/** Shared credit purchasing flow for Deploy and Theater Builder. */
+/** Shared credit purchasing flow for pages with the account topbar. */
 
 import { checkAuthStatus, openAuthModal } from './auth-flow.js';
 import type {} from '../pages/theater-creation.js';

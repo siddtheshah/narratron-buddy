@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, TEMPLATES_DIR, test } from '../testing/canvas_fixtures';
+import { CANVAS_ORIGIN, expect, TEMPLATES_DIR, test } from '../testing/canvas_fixtures';
 
 interface TopbarHarnessWindow extends Window {
-  authModalCalls?: Array<string | undefined>;
   pricingCalls?: number;
 }
 
@@ -15,6 +14,37 @@ function renderTopbarSnippet(showPricing = false): string {
   return html;
 }
 
+test('the credit pill opens the purchase dialog on pages without a pricing button', async ({
+  canvas,
+  page,
+}) => {
+  await canvas.serveRoute(
+    (url: URL) => url.origin === CANVAS_ORIGIN && url.pathname === '/api/auth/me',
+    async (route) => {
+      await route.fulfill({
+        json: { authenticated: true, user: { username: 'Ada', credits: 12.5 } },
+      });
+    },
+  );
+
+  await canvas.mount({
+    html: renderTopbarSnippet(),
+    stylesheets: ['/static/css/auth-flow.css'],
+    moduleScripts: ['import "/static/generated/shared/auth-flow.js";'],
+  });
+
+  const creditPill = page.getByRole('button', { name: /12\.5.*Buy/ });
+  await creditPill.click();
+
+  const dialog = page.getByRole('dialog', { name: /Buy Credits/ });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#buyCreditsCurrentBalance')).toHaveText('Balance: 12.5 Cr');
+  await expect(dialog.locator('[data-credit-rates]')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(creditPill).toBeFocused();
+});
+
 test('shared_topbar mobile menu toggles and closes via scrim, nav item, Escape, and desktop resize', async ({
   canvas,
   page,
@@ -22,14 +52,20 @@ test('shared_topbar mobile menu toggles and closes via scrim, nav item, Escape, 
   const topbarHtml = renderTopbarSnippet(true);
   expect(topbarHtml).toContain('/static/generated/shared/shared-topbar.js');
 
+  await canvas.serveRoute(
+    (url: URL) => url.origin === CANVAS_ORIGIN && url.pathname === '/api/auth/me',
+    async (route) => {
+      await route.fulfill({ json: { authenticated: false } });
+    },
+  );
+
   await canvas.mount({
     viewport: { width: 420, height: 800 },
     html: topbarHtml,
+    stylesheets: ['/static/css/auth-flow.css'],
     moduleScripts: [
       `
-      window.authModalCalls = [];
       window.pricingCalls = 0;
-      window.openAuthModal = (tab) => window.authModalCalls.push(tab);
       window.openPricingModal = () => { window.pricingCalls += 1; };
       `,
     ],
@@ -57,9 +93,8 @@ test('shared_topbar mobile menu toggles and closes via scrim, nav item, Escape, 
   await expect(header).toHaveClass(/mobile-menu-open/);
   await header.locator('.auth-nav-btn', { hasText: 'Log In' }).click();
   await expect(header).not.toHaveClass(/mobile-menu-open/);
-  expect(
-    await page.evaluate(() => (window as unknown as TopbarHarnessWindow).authModalCalls),
-  ).toEqual(['login']);
+  await expect(page.locator('#authModal')).toHaveClass(/active/);
+  await page.keyboard.press('Escape');
 
   // Pressing Escape closes the menu.
   await toggle.click();
