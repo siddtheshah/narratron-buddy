@@ -55,6 +55,7 @@ export interface GameRendererOptions {
   readonly keyboardCanvas?: HTMLElement | null;
   readonly canvasSceneContainer?: HTMLElement | null;
   readonly onOpenCanvasPage?: () => Promise<void>;
+  readonly onCloseCanvasPage?: () => Promise<boolean | void>;
   readonly canOpenCanvasPage?: () => boolean;
 }
 
@@ -273,6 +274,7 @@ export function createGameRenderer({
   keyboardCanvas = null,
   canvasSceneContainer = null,
   onOpenCanvasPage,
+  onCloseCanvasPage,
   canOpenCanvasPage = canEdit,
 }: GameRendererOptions): GameRenderer {
   const stylesheet = document.createElement('link');
@@ -289,6 +291,7 @@ export function createGameRenderer({
   // A viewBox selects the shared game page. False means another page is selected.
   let canvasPage: string | false | null = null;
   let opening = false;
+  let closing = false;
   let openRequest = 0;
   let unseenUpdate = false;
   let highlightUntil = 0;
@@ -449,16 +452,36 @@ export function createGameRenderer({
 
   toggleButton.addEventListener('click', async (event: MouseEvent) => {
     event.stopPropagation();
-    if (!game) return;
+    if (!game || closing) return;
     if (open || opening) {
+      if (isCanvasGame() && typeof canvasPage === 'string' && onCloseCanvasPage && canOpenCanvasPage()) {
+        const request = ++openRequest;
+        opening = false;
+        closing = true;
+        try {
+          const closed = await onCloseCanvasPage();
+          if (request !== openRequest || !game) return;
+          if (closed === false) close();
+        } catch (failure: unknown) {
+          if (request === openRequest) {
+            error = errorMessage(failure, 'Could not close game.');
+          }
+        } finally {
+          if (request === openRequest) {
+            closing = false;
+            draw();
+          }
+        }
+        return;
+      }
       close();
       return;
     }
     const request = ++openRequest;
     opening = true;
     try {
-      if (isCanvasGame() && canvasPage === false && onOpenCanvasPage) {
-        if (canOpenCanvasPage()) await onOpenCanvasPage();
+      if (isCanvasGame() && canvasPage === false && onOpenCanvasPage && canOpenCanvasPage()) {
+        await onOpenCanvasPage();
         return;
       }
       await beforeOpen();
@@ -776,10 +799,8 @@ export function createGameRenderer({
     panelActions = new Map<string, RenderedGameAction>();
     const canvasGame = isCanvasGame();
     if (embedded) open = Boolean(game);
-    if (canvasGame && canvasPage !== null) open = canvasPage !== false;
     if (!game) open = false;
-    toggleButton.hidden = !game || (canvasGame && canvasPage !== null &&
-      (typeof canvasPage === 'string' || !canOpenCanvasPage()));
+    toggleButton.hidden = !game;
     toggleButton.setAttribute('aria-expanded', String(open));
     const controlledSurface = canvasGame ? canvasSceneContainer : container;
     if (controlledSurface?.id) toggleButton.setAttribute('aria-controls', controlledSurface.id);
@@ -1055,8 +1076,13 @@ export function createGameRenderer({
       ]);
       if (nextSignature === signature) return;
       signature = nextSignature;
-      if (page !== canvasPage) keyboardReleased = false;
+      const pageChanged = page !== canvasPage;
+      const definitionChanged = target?.definition_hash !== game?.definition_hash;
+      if (pageChanged) keyboardReleased = false;
       canvasPage = page;
+      if ((pageChanged || definitionChanged) && target?.rendered_canvas !== undefined && page !== null) {
+        open = page !== false;
+      }
       const changed =
         target?.definition_hash !== game?.definition_hash || target?.revision !== game?.revision;
       if (changed) inputValues.clear();

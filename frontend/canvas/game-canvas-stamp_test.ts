@@ -88,10 +88,14 @@ test('opening a game creates a bookmarkable page with independent annotations', 
 
   const scene = page.locator('#game-canvas-scene');
   const clue = page.locator('#canvas-text-layer').getByText('Game clue');
+  const toggle = page.getByRole('button', { name: 'Toggle game canvas' });
   await expect(scene).toBeHidden();
-  await page.getByRole('button', { name: 'Toggle game canvas' }).click();
+  await expect(toggle).toBeVisible();
+  await toggle.click();
   await expect(scene.locator('circle')).toBeVisible();
   await expect(clue).toBeVisible();
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('#page-indicator')).toHaveText('2 / 2');
 
   const bookmark = page.getByRole('button', { name: 'Bookmark current page' });
@@ -99,17 +103,192 @@ test('opening a game creates a bookmarkable page with independent annotations', 
   await page.locator('#page-prev-btn').click();
   await expect(scene).toBeHidden();
   await expect(clue).toHaveCount(0);
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#page-indicator')).toHaveText('1 / 2');
 
   await bookmark.hover();
   await page.locator('.bookmark-item').filter({ hasText: 'Game canvas' }).click();
   await expect(scene.locator('circle')).toBeVisible();
   await expect(clue).toBeVisible();
+  await expect(toggle).toBeVisible();
   expect(actions).toEqual([
     { action: 'show_game_page' },
     { action: 'previous_image' },
     { action: 'bookmark_page', page_id: 'game-page' },
   ]);
+});
+
+test('game toggle button stays visible and clickable inside and outside a game page', async ({
+  canvas,
+  page,
+}) => {
+  const game: GamePayload = {
+    definition_hash: 'relay',
+    revision: 0,
+    rendered_canvas: {
+      kind: 'svg',
+      props: { viewBox: '0 0 100 50' },
+      children: [{ kind: 'circle', props: { cx: 50, cy: 25, r: 10 }, children: [], action: null }],
+      action: null,
+    },
+  };
+  const imagePage: HistoryItem = {
+    kind: 'image', page_id: 'image-page', url: '/static/narratron-avatar.png', time: 1,
+  };
+  const gamePage: HistoryItem = {
+    kind: 'game', page_id: 'game-page', game_definition_hash: 'relay', game_view_box: '0 0 100 50',
+    canvas_page: { width: 100, height: 50 },
+  };
+  const history = [imagePage];
+  let cursor = 0;
+  const actions: { action: string; page_id?: string }[] = [];
+
+  await canvas.openCanvas({
+    isOrator: true,
+    apiRoutes: {
+      '/api/latest': async (route) => {
+        await route.fulfill({
+          json: {
+            history,
+            orator_cursor: cursor,
+            latest: history[cursor]?.url ?? null,
+            game_state: game,
+          },
+        });
+      },
+      '/api/doodles': async (route, url) =>
+        route.fulfill({
+          json: {
+            type: 'doodle_snapshot',
+            page_id: url.searchParams.get('page_id'),
+            enabled: true,
+            batches: [],
+            stamps: [],
+            annotations: [],
+          },
+        }),
+      '/api/theaters/stage/orator-action': async (route) => {
+        const body = route.request().postDataJSON() as { action: string; page_id?: string };
+        actions.push(body);
+        if (body.action === 'show_game_page') {
+          if (!history.some((item) => item.page_id === gamePage.page_id)) {
+            history.push(gamePage);
+          }
+          cursor = history.findIndex((item) => item.page_id === gamePage.page_id);
+        } else if (body.action === 'bookmark_page' && body.page_id) {
+          cursor = history.findIndex((item) => item.page_id === body.page_id);
+        }
+        await route.fulfill({ json: { orator_cursor: cursor } });
+      },
+    },
+  });
+
+  const scene = page.locator('#game-canvas-scene');
+  const toggle = page.getByRole('button', { name: 'Toggle game canvas' });
+
+  await expect(scene).toBeHidden();
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+  // Outside game page -> click opens game page
+  await toggle.click();
+  await expect(scene.locator('circle')).toBeVisible();
+  await expect(page.locator('#page-indicator')).toHaveText('2 / 2');
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+  // Inside game page -> click returns to the previous scene page
+  await toggle.click();
+  await expect(scene).toBeHidden();
+  await expect(page.locator('#page-indicator')).toHaveText('1 / 2');
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+  // Clicking again reopens the existing game page
+  await toggle.click();
+  await expect(scene.locator('circle')).toBeVisible();
+  await expect(page.locator('#page-indicator')).toHaveText('2 / 2');
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+  expect(actions).toEqual([
+    { action: 'show_game_page' },
+    { action: 'bookmark_page', page_id: 'image-page' },
+    { action: 'show_game_page' },
+  ]);
+});
+
+test('viewer can toggle game canvas both outside and inside a game page', async ({
+  canvas,
+  page,
+}) => {
+  const game: GamePayload = {
+    definition_hash: 'relay',
+    revision: 0,
+    rendered_canvas: {
+      kind: 'svg',
+      props: { viewBox: '0 0 100 50' },
+      children: [{ kind: 'circle', props: { cx: 50, cy: 25, r: 10 }, children: [], action: null }],
+      action: null,
+    },
+  };
+  const imagePage: HistoryItem = {
+    kind: 'image', page_id: 'image-page', url: '/static/narratron-avatar.png', time: 1,
+  };
+  const gamePage: HistoryItem = {
+    kind: 'game', page_id: 'game-page', game_definition_hash: 'relay', game_view_box: '0 0 100 50',
+    canvas_page: { width: 100, height: 50 },
+  };
+  const history = [imagePage, gamePage];
+  let cursor = 0;
+
+  await canvas.openCanvas({
+    isOrator: false,
+    apiRoutes: {
+      '/api/latest': async (route) => {
+        await route.fulfill({
+          json: {
+            history,
+            orator_cursor: cursor,
+            latest: history[cursor]?.url ?? null,
+            game_state: game,
+          },
+        });
+      },
+      '/api/doodles': async (route, url) =>
+        route.fulfill({
+          json: {
+            type: 'doodle_snapshot',
+            page_id: url.searchParams.get('page_id'),
+            enabled: true,
+            batches: [],
+            stamps: [],
+            annotations: [],
+          },
+        }),
+    },
+  });
+
+  const scene = page.locator('#game-canvas-scene');
+  const toggle = page.getByRole('button', { name: 'Toggle game canvas' });
+
+  // Outside game page (page 1 / 2)
+  await expect(scene).toBeHidden();
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(scene.locator('circle')).toBeVisible();
+  await toggle.click();
+  await expect(scene).toBeHidden();
+
+  // Navigate to game page (page 2 / 2)
+  await page.locator('#page-next-btn').click();
+  await expect(scene.locator('circle')).toBeVisible();
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(scene).toBeHidden();
+  await toggle.click();
+  await expect(scene.locator('circle')).toBeVisible();
 });
 
 test('the game button opens and closes the committed canvas for a viewer', async ({

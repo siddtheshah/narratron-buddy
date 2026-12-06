@@ -369,6 +369,8 @@ let musicPinned = false;
 let lastGameCanvasRevision: number | null | undefined = null;
 let latestGame: GamePayload | null = null;
 let usesGamePages = false;
+let lastNonGamePageId: string | null = null;
+let lastNonGameHistoryIndex: number | null = null;
 let micMode: MicMode = readInitialMicMode();
 
 let musicPlayer: MusicPlayerController | null = null;
@@ -544,6 +546,49 @@ const gameRenderer =
           const response = await postCanvasHistoryAction({ action: 'show_game_page' });
           if (!response.ok) throw new Error('Could not open the game canvas.');
           await fetchLatestImage();
+        },
+        onCloseCanvasPage: async () => {
+          const history = historyPaging?.getHistory() ?? [];
+          let targetIndex = -1;
+          if (lastNonGamePageId) {
+            targetIndex = history.findIndex(
+              (item) => item.kind !== 'game' && item.page_id === lastNonGamePageId,
+            );
+          }
+          if (targetIndex < 0 && lastNonGameHistoryIndex !== null) {
+            const candidate = history[lastNonGameHistoryIndex];
+            if (candidate && candidate.kind !== 'game') {
+              targetIndex = lastNonGameHistoryIndex;
+            }
+          }
+          if (targetIndex < 0) {
+            for (let i = history.length - 1; i >= 0; i--) {
+              if (history[i].kind !== 'game') {
+                targetIndex = i;
+                break;
+              }
+            }
+          }
+          if (targetIndex < 0) return false;
+          const target = history[targetIndex];
+          const response = await postCanvasHistoryAction(
+            target.page_id
+              ? { action: 'bookmark_page', page_id: target.page_id }
+              : { action: 'bookmark_image', history_index: targetIndex },
+          );
+          if (!response.ok) throw new Error('Could not close the game canvas.');
+          const result = (await response.json()) as TheaterActionResponse;
+          if (historyPaging) {
+            const cursor = target.page_id
+              ? historyPaging.getHistory().findIndex((item) => item.page_id === target.page_id)
+              : Number(result.orator_cursor);
+            if (cursor >= 0) {
+              historyPaging.setOratorCursorIndex(cursor);
+              historyPaging.displayHistoryImage(cursor, 'none');
+            }
+          }
+          await fetchLatestImage();
+          return true;
         },
         beforeOpen: async () => {
           if (isCurrentOrator() && agentConnection && !agentConnection.isAgentStarted()) {
@@ -797,6 +842,10 @@ historyPaging = createHistoryPagingController({
   onRefreshBookmarks: () => {
     canvasBookmarks?.refresh();
     const page = historyPaging?.getCurrentItem();
+    if (page && page.kind !== 'game') {
+      lastNonGamePageId = page.page_id ?? null;
+      lastNonGameHistoryIndex = historyPaging?.getCurrentViewIndex() ?? null;
+    }
     const gamePage = page?.kind === 'game' && page.game_definition_hash === latestGame?.definition_hash
       ? page.game_view_box ?? '0 0 300 150' : false;
     gameRenderer?.render(latestGame, usesGamePages ? gamePage : null);
