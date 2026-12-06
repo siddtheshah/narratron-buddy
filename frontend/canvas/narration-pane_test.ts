@@ -157,3 +157,79 @@ test('createNarrationPane enforces mount, fetch status, and non-empty template e
   }, NARRATION_PANE_MODULE_URL);
   expect(emptyTemplateError).toBe('Narration pane template is empty.');
 });
+
+test('narration-pane cleanly fits 5 lines without clipping and expands longer text on hover', async ({
+  canvas,
+  page,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await canvas.mount({
+    stylesheets: ['/static/css/narration-pane.css'],
+    html: '<div id="stage" style="position:relative;width:100%;height:100vh;"><div id="narration-pane-mount"></div></div>',
+  });
+
+  const fiveLineMetrics = await page.evaluate(async (moduleUrl: string) => {
+    const { createNarrationPane } = await window.__importModule<NarrationPaneModule>(moduleUrl);
+    const pane = await createNarrationPane(document.getElementById('narration-pane-mount'));
+    pane.setDrawingColorSelected(false);
+
+    const caption = document.createElement('div');
+    caption.className = 'scene-description';
+    // Five explicit lines via <br> to verify the 5th line is never clipped.
+    caption.innerHTML = [
+      'Line 1: Mist drifts across the stone courtyard.',
+      'Line 2: Lanterns sway above the arched doorway.',
+      'Line 3: Footsteps echo along the wet flagstones.',
+      'Line 4: A distant bell tolls through the fog.',
+      'Line 5: The iron gate slowly swings ajar.',
+    ].join('<br>');
+    pane.element.appendChild(caption);
+    pane.prepare(caption);
+
+    const cs = getComputedStyle(caption);
+    const rect = caption.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(caption);
+    const lineRects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+    const fifthLineBottom = Math.max(...lineRects.map((r) => r.bottom));
+
+    return {
+      lineCount: lineRects.length,
+      clientHeight: caption.clientHeight,
+      scrollHeight: caption.scrollHeight,
+      boxBottom: rect.bottom,
+      paddingBottom: parseFloat(cs.paddingBottom),
+      fifthLineBottom,
+    };
+  }, NARRATION_PANE_MODULE_URL);
+
+  expect(fiveLineMetrics.lineCount).toBe(5);
+  expect(fiveLineMetrics.scrollHeight).toBeLessThanOrEqual(fiveLineMetrics.clientHeight);
+  // The 5th line's bottom must sit cleanly inside the content box (above bottom padding).
+  expect(fiveLineMetrics.fifthLineBottom).toBeLessThanOrEqual(
+    fiveLineMetrics.boxBottom - fiveLineMetrics.paddingBottom + 1,
+  );
+
+  // Now render 8 lines: collapsed height stays capped at 5 lines, hover expands & scrolls.
+  const eightLineCollapsed = await page.evaluate(() => {
+    const caption = document.querySelector<HTMLElement>('.scene-description')!;
+    caption.innerHTML = Array.from(
+      { length: 8 },
+      (_, i) => `Line ${i + 1}: The corridor stretches deeper into shadow.`,
+    ).join('<br>');
+    return {
+      clientHeight: caption.clientHeight,
+      scrollHeight: caption.scrollHeight,
+      lineClamp: getComputedStyle(caption).webkitLineClamp,
+    };
+  });
+
+  expect(eightLineCollapsed.lineClamp).toBe('5');
+  expect(eightLineCollapsed.scrollHeight).toBeGreaterThan(eightLineCollapsed.clientHeight);
+
+  const captionLocator = page.locator('.scene-description');
+  await captionLocator.hover();
+  await expect(captionLocator).toHaveCSS('overflow-y', 'auto');
+  const expandedHeight = await captionLocator.evaluate((el) => el.clientHeight);
+  expect(expandedHeight).toBeGreaterThan(eightLineCollapsed.clientHeight);
+});

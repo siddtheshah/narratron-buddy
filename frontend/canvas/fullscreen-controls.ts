@@ -10,6 +10,8 @@ export interface CreateFullscreenControlsOptions {
   readonly sidebar?: HTMLElement | null;
   readonly expandButton?: HTMLElement | null;
   readonly sideToggleButton?: HTMLElement | null;
+  readonly bottomBar?: HTMLElement | null;
+  readonly doodleToolbar?: HTMLElement | null;
   readonly breakpoint?: number;
   readonly layoutResize?: LayoutResizeController;
   readonly onResizeCanvases?: () => void;
@@ -58,6 +60,7 @@ const EXIT_FULLSCREEN_ICON_PATH =
 
 const DEFAULT_CINEMATIC_INACTIVITY_MS = 2500;
 const DEFAULT_RESIZE_DELAY_MS = 100;
+const FULLSCREEN_DIALOGUE_CLEARANCE_GAP_PX = 14;
 
 /**
  * Coordinate browser fullscreen transitions, cinematic UI auto-hide timers,
@@ -73,6 +76,8 @@ export function createFullscreenControlsController(
     sidebar = null,
     expandButton = null,
     sideToggleButton = null,
+    bottomBar = null,
+    doodleToolbar = null,
     breakpoint,
     layoutResize: providedLayoutResize,
     onResizeCanvases,
@@ -84,6 +89,48 @@ export function createFullscreenControlsController(
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
   let fallbackCollapsed = false;
   let fallbackTeardown: (() => void) | null = null;
+  let barResizeObserver: ResizeObserver | null = null;
+
+  function updateFullscreenDialogueClearance(): void {
+    if (!document.body.classList.contains('fullscreen-cinematic')) {
+      document.body.style.removeProperty('--fullscreen-dialogue-bottom');
+      return;
+    }
+    const candidates = [doodleToolbar, bottomBar].filter(
+      (el): el is HTMLElement => el !== null && el.getBoundingClientRect().height > 0,
+    );
+    if (candidates.length === 0) {
+      document.body.style.removeProperty('--fullscreen-dialogue-bottom');
+      return;
+    }
+    const highestTop = Math.min(...candidates.map((el) => el.getBoundingClientRect().top));
+    const clearancePx = Math.max(
+      0,
+      Math.ceil(window.innerHeight - highestTop + FULLSCREEN_DIALOGUE_CLEARANCE_GAP_PX),
+    );
+    document.body.style.setProperty('--fullscreen-dialogue-bottom', `${clearancePx}px`);
+  }
+
+  function startBarClearanceTracking(): void {
+    updateFullscreenDialogueClearance();
+    window.addEventListener('resize', updateFullscreenDialogueClearance);
+    if (typeof ResizeObserver === 'function' && !barResizeObserver) {
+      barResizeObserver = new ResizeObserver(() => {
+        updateFullscreenDialogueClearance();
+      });
+      if (bottomBar) barResizeObserver.observe(bottomBar);
+      if (doodleToolbar) barResizeObserver.observe(doodleToolbar);
+    }
+  }
+
+  function stopBarClearanceTracking(): void {
+    window.removeEventListener('resize', updateFullscreenDialogueClearance);
+    if (barResizeObserver) {
+      barResizeObserver.disconnect();
+      barResizeObserver = null;
+    }
+    document.body.style.removeProperty('--fullscreen-dialogue-bottom');
+  }
 
   function isFullscreenActive(): boolean {
     const doc = document as VendorFullscreenDocument;
@@ -174,10 +221,12 @@ export function createFullscreenControlsController(
       }
       document.body.classList.add('fullscreen-cinematic');
       window.addEventListener('mousemove', handleCinematicMouseMove);
+      startBarClearanceTracking();
       showCinematicUI();
     } else {
       document.body.classList.remove('fullscreen-cinematic', 'ui-visible');
       window.removeEventListener('mousemove', handleCinematicMouseMove);
+      stopBarClearanceTracking();
       if (mouseInactivityTimer !== null) {
         clearTimeout(mouseInactivityTimer);
         mouseInactivityTimer = null;
@@ -229,6 +278,7 @@ export function createFullscreenControlsController(
         document.removeEventListener(evt, updateFullscreenUI);
       }
       window.removeEventListener('mousemove', handleCinematicMouseMove);
+      stopBarClearanceTracking();
       fallbackTeardown?.();
       fallbackTeardown = null;
       if (mouseInactivityTimer !== null) {

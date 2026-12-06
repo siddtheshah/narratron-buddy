@@ -1880,6 +1880,10 @@
             transition: opacity 0.4s ease, transform 0.4s ease;
         }
 
+        body.fullscreen-cinematic #scene-dialogue-overlay {
+            bottom: max(clamp(1.25rem, 5vh, 3.5rem), var(--fullscreen-dialogue-bottom, 7.25rem));
+        }
+
         body.fullscreen-cinematic #chat-sidebar:not(.collapsed) {
             position: absolute !important;
             top: 1.5rem !important;

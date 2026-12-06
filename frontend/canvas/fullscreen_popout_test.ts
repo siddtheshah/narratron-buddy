@@ -114,3 +114,71 @@ test('fullscreen mode swaps SVG icon, activates cinematic UI fade, collapses sid
   await expect(page.locator('body')).not.toHaveClass(/fullscreen-cinematic/);
   await expect(fullscreenBtn).toHaveAttribute('title', 'Full Screen (F11)');
 });
+
+test('fullscreen keeps narration and dialogue positioned above the sketching bar', async ({
+  canvas,
+  page,
+}) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await canvas.openCanvas({
+    isOrator: true,
+    apiRoutes: {
+      '/api/latest': {
+        viewer_collab_enabled: true,
+        orator_cursor: 0,
+        latest: '/static/narratron-avatar.png',
+        time: 1,
+        narration:
+          'Lantern light flickers along the damp cobblestones while thunder rolls over the harbor.',
+        dialogue: [{ speaker: 'Captain', text: 'Keep your eyes on the treeline.', kind: 'speech' }],
+      },
+    },
+  });
+  await installFullscreenMock(page);
+
+  const fullscreenBtn = page.locator('#fullscreen-btn');
+  const overlay = page.locator('#scene-dialogue-overlay');
+  const toolbar = page.locator('#doodle-toolbar');
+
+  await expect(overlay.locator('.scene-description')).toBeVisible();
+  await expect(toolbar).toBeVisible();
+
+  await fullscreenBtn.click();
+  await expect(page.locator('body')).toHaveClass(/fullscreen-cinematic/);
+  await expect(page.locator('body')).toHaveClass(/ui-visible/);
+
+  const assertOverlayAboveToolbar = async (): Promise<void> => {
+    const rects = await page.evaluate(() => {
+      const overlayRect = document
+        .getElementById('scene-dialogue-overlay')!
+        .getBoundingClientRect();
+      const toolbarRect = document.getElementById('doodle-toolbar')!.getBoundingClientRect();
+      return {
+        overlayBottom: overlayRect.bottom,
+        toolbarTop: toolbarRect.top,
+        toolbarHeight: toolbarRect.height,
+      };
+    });
+    expect(rects.toolbarHeight).toBeGreaterThan(0);
+    expect(rects.overlayBottom).toBeLessThanOrEqual(rects.toolbarTop - 8);
+  };
+
+  // Above the sketching bar while controls are visible.
+  await assertOverlayAboveToolbar();
+
+  // Still positioned above the sketching bar area after cinematic controls fade out.
+  await page.clock.fastForward(2600);
+  await expect(page.locator('body')).not.toHaveClass(/ui-visible/);
+  await assertOverlayAboveToolbar();
+
+  // Reveal UI via mousemove, then exit fullscreen and verify clearance override is removed.
+  await page.evaluate(() => window.dispatchEvent(new MouseEvent('mousemove')));
+  await expect(page.locator('body')).toHaveClass(/ui-visible/);
+  await fullscreenBtn.click();
+  await expect(page.locator('body')).not.toHaveClass(/fullscreen-cinematic/);
+  const customProp = await page.evaluate(() =>
+    document.body.style.getPropertyValue('--fullscreen-dialogue-bottom'),
+  );
+  expect(customProp).toBe('');
+});

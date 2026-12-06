@@ -1682,6 +1682,8 @@ const fullscreenControls = createFullscreenControlsController({
   sidebar: document.getElementById('chat-sidebar'),
   expandButton: document.getElementById('popout-expand-btn'),
   sideToggleButton: document.getElementById('chat-side-toggle-btn'),
+  bottomBar: document.getElementById('bottom-bar'),
+  doodleToolbar: document.getElementById('doodle-toolbar'),
   onResizeCanvases: () => {
     resizeRendererCanvas();
     resizeDoodleCanvas();

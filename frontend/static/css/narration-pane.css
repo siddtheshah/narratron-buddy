@@ -28,7 +28,11 @@
 
 .scene-description {
     width: min(88vw, 900px);
-    max-height: min(22vh, 10rem);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 5;
+    line-clamp: 5;
+    max-height: calc(5 * 1.35em + 1.1rem + 4px);
     overflow: hidden;
     box-sizing: border-box;
     padding: 0.55rem 0.85rem;
@@ -47,6 +51,9 @@
 
 #scene-dialogue-overlay.narration-interactive .scene-description:hover,
 #scene-dialogue-overlay.narration-interactive .scene-description:focus-visible {
+    display: block;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
     max-height: min(55vh, 32rem);
     overflow-y: auto;
     overscroll-behavior: contain;
