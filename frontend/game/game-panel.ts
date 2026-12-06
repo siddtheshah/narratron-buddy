@@ -116,3 +116,11 @@ export function createPanelFrame(
   frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><meta charset="utf-8">${html}<script nonce="${nonce}">${bridge}</script>`;
   return frame;
 }
+
+export function updatePanelFrame(
+  frame: HTMLIFrameElement,
+  parameters: GameRecord,
+  actions: Readonly<Record<string, boolean>>,
+): void {
+  frame.contentWindow?.postMessage({ type: 'game-panel-update', parameters, actions }, '*');
+}

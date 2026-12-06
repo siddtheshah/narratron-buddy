@@ -180,6 +180,7 @@ test('canvas hotkeys work after clicking game panel', async ({ canvas, page }) =
     ...snapshots.panel_0,
     panel_html: `<!doctype html><html><body>
       <p id="status" data-panel-text="count"></p>
+      <input id="radio-tab" type="radio" name="hotkey-tab" checked>
       <button data-panel-action="increment" data-panel-disabled="full">Add one</button>
       <button data-panel-action="unknown">Disabled action</button>
     </body></html>`,
@@ -324,5 +325,179 @@ test('canvas hotkeys work after clicking game panel', async ({ canvas, page }) =
     'begin:hotkey',
     'release',
   ]);
+
+  // Radio/checkbox inputs used for local CSS controls still forward canvas hotkeys.
+  await frame.locator('#radio-tab').focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.waitForFunction(() => (window as unknown as PanelTestWindow).micPressLog?.length === 3);
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Shift');
+  await page.waitForFunction(() => (window as unknown as PanelTestWindow).micPressLog?.length === 4);
+  expect(canvas.pageErrors.filter((err) => !err.message.includes('serviceWorker'))).toEqual([]);
+});
+
+test('html panel reuses iframe across updates so pure CSS radio tabs and details persist locally', async ({
+  canvas,
+  page,
+}) => {
+  canvas.allowPageErrors();
+  let actionCount = 0;
+
+  const tabbedHtml = `<!doctype html><html><head><style>
+    .tab-radio { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .tab-pane { display: none; }
+    #tab-combat:checked ~ .pane-combat,
+    #tab-loadout:checked ~ .pane-loadout,
+    #tab-rules:checked ~ .pane-rules { display: block; }
+  </style></head><body>
+    <main>
+      <input class="tab-radio" type="radio" name="console-tab" id="tab-combat" checked>
+      <input class="tab-radio" type="radio" name="console-tab" id="tab-loadout">
+      <input class="tab-radio" type="radio" name="console-tab" id="tab-rules">
+      <nav aria-label="Console tabs">
+        <label for="tab-combat">Combat</label>
+        <label for="tab-loadout">Loadout</label>
+        <label for="tab-rules">Rules</label>
+      </nav>
+      <section class="tab-pane pane-combat" aria-label="Combat">
+        <p id="count" data-panel-text="count"></p>
+        <button data-panel-action="increment">Add one</button>
+      </section>
+      <section class="tab-pane pane-loadout" aria-label="Loadout">
+        <p>Loadout inventory</p>
+        <p id="loadout-count" data-panel-text="count"></p>
+        <details id="reserve-details">
+          <summary>Reserve notes</summary>
+          <p>Stored details</p>
+        </details>
+        <button data-panel-action="increment">Loadout action</button>
+      </section>
+      <section class="tab-pane pane-rules" aria-label="Rules">
+        <p>Game rules</p>
+      </section>
+    </main>
+  </body></html>`;
+
+  const rev0: GamePayload = {
+    ...snapshots.panel_0,
+    definition_hash: 'tabbed-v1',
+    panel_html: tabbedHtml,
+  };
+  const rev1: GamePayload = {
+    ...snapshots.panel_1,
+    definition_hash: 'tabbed-v1',
+    panel_html: tabbedHtml,
+  };
+  const otherDef: GamePayload = {
+    ...snapshots.panel_1,
+    definition_hash: 'tabbed-v2',
+    revision: 0,
+    panel_html: tabbedHtml,
+  };
+
+  await canvas.serveRoute(
+    (url) => url.origin === canvas.origin && url.pathname === '/action',
+    async (route) => {
+      actionCount += 1;
+      await route.fulfill({ json: rev1 });
+    },
+  );
+
+  await canvas.mount({
+    html: '<button id="toggle"></button><div id="root"></div>',
+  });
+
+  await page.evaluate(
+    async ({ moduleUrl, initialJson }) => {
+      const { createGameRenderer } = await window.__importModule<GameRendererModule>(moduleUrl);
+      const win = window as unknown as PanelTestWindow & { initialFrame?: HTMLIFrameElement | null };
+      win.editable = true;
+      win.renderer = createGameRenderer({
+        container: document.querySelector('#root') as HTMLElement,
+        toggleButton: document.querySelector('#toggle') as HTMLElement,
+        actionUrl: () => '/action',
+        canEdit: () => win.editable,
+        initiallyOpen: true,
+        refresh: () => {},
+      });
+      win.renderer.render(JSON.parse(initialJson) as GamePayload);
+      win.initialFrame = document.querySelector<HTMLIFrameElement>('iframe.game-html-panel');
+    },
+    { moduleUrl: RENDERER_MODULE_URL, initialJson: JSON.stringify(rev0) },
+  );
+
+  const frame = page.frameLocator('iframe.game-html-panel');
+  await expect(frame.locator('#tab-combat')).toBeChecked();
+  await expect(frame.getByText('Loadout inventory')).toBeHidden();
+  await expect(frame.getByText('Game rules')).toBeHidden();
+
+  // Clicking Loadout label switches panes via CSS without hitting /action.
+  await frame.locator('label[for="tab-loadout"]').click();
+  expect(actionCount).toBe(0);
+  await expect(frame.locator('#tab-loadout')).toBeChecked();
+  await expect(frame.getByText('Loadout inventory')).toBeVisible();
+  await expect(frame.locator('#count')).toBeHidden();
+
+  // Expand <details> inside the iframe and submit a server action; same iframe is reused.
+  await frame.locator('#reserve-details summary').click();
+  await expect(frame.locator('#reserve-details')).toHaveAttribute('open', '');
+  await frame.getByRole('button', { name: 'Loadout action' }).click();
+  await expect(frame.locator('#loadout-count')).toHaveText('1');
+  expect(actionCount).toBe(1);
+  expect(
+    await page.evaluate(() => {
+      const win = window as unknown as PanelTestWindow & { initialFrame?: HTMLIFrameElement | null };
+      return document.querySelector('iframe.game-html-panel') === win.initialFrame;
+    }),
+  ).toBe(true);
+  await expect(frame.locator('#tab-loadout')).toBeChecked();
+  await expect(frame.locator('#reserve-details')).toHaveAttribute('open', '');
+
+  // Switching to read-only reuses the same iframe, removes drag controls, disables actions, and keeps tabs working.
+  await page.evaluate(() => {
+    const win = window as unknown as PanelTestWindow;
+    win.editable = false;
+    win.renderer.render();
+  });
+  await expect(page.locator('.game-move')).toHaveCount(0);
+  await expect(frame.getByRole('button', { name: 'Loadout action' })).toBeDisabled();
+  expect(
+    await page.evaluate(() => {
+      const win = window as unknown as PanelTestWindow & { initialFrame?: HTMLIFrameElement | null };
+      return document.querySelector('iframe.game-html-panel') === win.initialFrame;
+    }),
+  ).toBe(true);
+  await frame.locator('label[for="tab-rules"]').click();
+  await expect(frame.locator('#tab-rules')).toBeChecked();
+  await expect(frame.getByText('Game rules')).toBeVisible();
+
+  // Toggling the panel closed and back open preserves the reused iframe and selected tab.
+  const panel = page.locator('.game-panel');
+  await page.locator('#toggle').click();
+  await expect(panel).toBeHidden();
+  await page.locator('#toggle').click();
+  await expect(panel).toBeVisible();
+  expect(
+    await page.evaluate(() => {
+      const win = window as unknown as PanelTestWindow & { initialFrame?: HTMLIFrameElement | null };
+      return document.querySelector('iframe.game-html-panel') === win.initialFrame;
+    }),
+  ).toBe(true);
+  await expect(frame.locator('#tab-rules')).toBeChecked();
+
+  // Changing definition_hash replaces the iframe and resets tab and details state.
+  await page.evaluate((nextJson) => {
+    (window as unknown as PanelTestWindow).renderer.render(JSON.parse(nextJson) as GamePayload);
+  }, JSON.stringify(otherDef));
+  expect(
+    await page.evaluate(() => {
+      const win = window as unknown as PanelTestWindow & { initialFrame?: HTMLIFrameElement | null };
+      return document.querySelector('iframe.game-html-panel') === win.initialFrame;
+    }),
+  ).toBe(false);
+  await expect(frame.locator('#tab-combat')).toBeChecked();
+  await expect(frame.locator('#count')).toBeVisible();
+  await expect(frame.locator('#reserve-details')).not.toHaveAttribute('open', '');
   expect(canvas.pageErrors.filter((err) => !err.message.includes('serviceWorker'))).toEqual([]);
 });

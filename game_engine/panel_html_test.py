@@ -185,3 +185,32 @@ def test_named_panel_action_retains_explicit_contributor_permission(tmp_path: Pa
     assert not game.error
     game.act(GameAction(name="add", arguments={"amount": 1}, revision=0), actor="contributor")
     assert game.state == {"count": 1}
+
+
+def test_panel_accepts_passive_toggle_inputs_and_labels() -> None:
+    html = (
+        '<input type="radio" name="tabs" id="t1" checked>'
+        '<input type="checkbox" name="opt" id="opt1" />'
+        '<label for="t1">First</label>'
+    )
+    validated = validate_panel_html(html.encode())
+    assert 'type="radio"' in validated
+    assert 'type="checkbox"' in validated
+    assert 'for="t1"' in validated
+    assert "</input>" not in validated
+
+
+@pytest.mark.parametrize("html", [
+    '<input>',
+    '<input type="text">',
+    '<input type="file">',
+    '<input type="submit">',
+    '<input type="image">',
+    '<input type="radio" type="checkbox">',
+    '<input type="radio" formaction="/submit">',
+    '<div for="t1">x</div>',
+    '<button data-panel-tab="first">First</button>',
+])
+def test_panel_rejects_unsupported_input_types_and_tab_attributes(html: str) -> None:
+    with pytest.raises(ValueError, match="Unsupported"):
+        validate_panel_html(html.encode())

@@ -9,7 +9,7 @@ import {
   type RenderedGameAction,
   type RenderedGameNode,
 } from './game-runtime.js';
-import { createPanelFrame } from './game-panel.js';
+import { createPanelFrame, updatePanelFrame } from './game-panel.js';
 
 export interface GamePlacement {
   readonly left_pct?: number;
@@ -67,6 +67,14 @@ export interface GameRenderer {
 interface DraftEntry {
   readonly name: string;
   readonly arguments: GameRecord;
+}
+
+interface HtmlPanelHost {
+  readonly key: string;
+  readonly panel: HTMLElement;
+  readonly controls: HTMLDivElement;
+  readonly frame: HTMLIFrameElement;
+  readonly feedback: HTMLDivElement;
 }
 
 const TAGS: Readonly<Record<string, string>> = {
@@ -312,6 +320,9 @@ export function createGameRenderer({
   const inputValues = new Map<string, string>();
   const rendererId = `game-renderer-${++rendererSequence}`;
   let panelFrame: HTMLIFrameElement | null = null;
+  let htmlPanelHost: HtmlPanelHost | null = null;
+  let panelFrameReady = false;
+  let panelPendingUpdate: { parameters: GameRecord; actions: Readonly<Record<string, boolean>> } | null = null;
   let panelActions = new Map<string, RenderedGameAction>();
   let keyboardReleased = false;
   let canvasPointerActive = false;
@@ -375,6 +386,12 @@ export function createGameRenderer({
     if (data.type === 'game-panel-action' && typeof data.id === 'string') {
       const action = panelActions.get(data.id);
       if (action) void send(action);
+    } else if (data.type === 'game-panel-ready') {
+      panelFrameReady = true;
+      if (panelPendingUpdate !== null) {
+        updatePanelFrame(panelFrame, panelPendingUpdate.parameters, panelPendingUpdate.actions);
+        panelPendingUpdate = null;
+      }
     } else if (data.type === 'game-panel-key') {
       if (data.eventType !== 'keydown' && data.eventType !== 'keyup') return;
       panelFrame.dispatchEvent(
@@ -794,8 +811,190 @@ export function createGameRenderer({
     return element;
   }
 
-  function draw(): void {
+  function resetHtmlPanelHost(): void {
+    htmlPanelHost = null;
     panelFrame = null;
+    panelFrameReady = false;
+    panelPendingUpdate = null;
+  }
+
+  function createPanelShell(): { panel: HTMLElement; controls: HTMLDivElement } {
+    const panel = document.createElement('section');
+    panel.className = 'game-panel';
+    for (const eventName of ['pointerdown', 'pointermove', 'pointerup', 'click', 'dblclick', 'wheel']) {
+      panel.addEventListener(eventName, (e: Event) => e.stopPropagation());
+    }
+
+    const controls = document.createElement('div');
+    controls.className = 'game-panel-controls a2ui-surface-controls';
+
+    const moveBtn = document.createElement('button');
+    moveBtn.type = 'button';
+    moveBtn.className = 'game-panel-control game-move a2ui-surface-control a2ui-move';
+    moveBtn.title = 'Drag to reposition';
+    moveBtn.setAttribute('aria-label', 'Drag to reposition this game');
+    moveBtn.textContent = '⠿';
+    moveBtn.style.touchAction = 'none';
+    controls.append(moveBtn);
+
+    panel.addEventListener('pointerdown', (event: PointerEvent) => {
+      // Only the outer padding and move control are drag handles.
+      if (
+        event.target !== panel &&
+        (!(event.target instanceof Node) || !moveBtn.contains(event.target))
+      ) {
+        return;
+      }
+      if (event.button !== 0 || activePointerId !== null || !canMove()) return;
+      activePointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+      startLeft = latestLeft;
+      startTop = latestTop;
+      moveBtn.classList.add('dragging');
+      panel.classList.add('dragging');
+      panel.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      event.stopPropagation();
+    });
+
+    panel.addEventListener('pointermove', (event: PointerEvent) => {
+      if (event.pointerId !== activePointerId) return;
+      const rect = container.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      latestLeft = Math.max(2, Math.min(98, startLeft + ((event.clientX - startX) / rect.width) * 100));
+      latestTop = Math.max(2, Math.min(98, startTop + ((event.clientY - startY) / rect.height) * 100));
+      panel.style.left = `${latestLeft}%`;
+      panel.style.top = `${latestTop}%`;
+      event.stopPropagation();
+    });
+
+    const finishDrag = async (event: PointerEvent): Promise<void> => {
+      if (event.pointerId !== activePointerId) return;
+      activePointerId = null;
+      moveBtn.classList.remove('dragging');
+      panel.classList.remove('dragging');
+      if (panel.hasPointerCapture(event.pointerId)) {
+        panel.releasePointerCapture(event.pointerId);
+      }
+      event.stopPropagation();
+      if (event.type !== 'pointerup') {
+        latestLeft = startLeft;
+        latestTop = startTop;
+        panel.style.left = `${latestLeft}%`;
+        panel.style.top = `${latestTop}%`;
+        return;
+      }
+      if (latestLeft === startLeft && latestTop === startTop) return;
+      if (!canEdit()) {
+        localPlacement = { left_pct: latestLeft, top_pct: latestTop };
+        return;
+      }
+      try {
+        await onMove({ left_pct: latestLeft, top_pct: latestTop });
+      } catch (failure: unknown) {
+        console.error('Could not persist game panel position:', failure);
+      }
+    };
+
+    panel.addEventListener('pointerup', finishDrag);
+    panel.addEventListener('pointercancel', finishDrag);
+    panel.addEventListener('lostpointercapture', finishDrag);
+    return { panel, controls };
+  }
+
+  function syncPanelShell(panel: HTMLElement, controls: HTMLDivElement): void {
+    panel.classList.toggle('game-panel-updated', open && Date.now() < highlightUntil);
+    panel.setAttribute('aria-busy', String(pending));
+    if (!panel.classList.contains('dragging')) {
+      panel.style.left = `${latestLeft}%`;
+      panel.style.top = `${latestTop}%`;
+    }
+    const movable = canMove();
+    panel.classList.toggle('game-panel-editable', movable);
+    panel.classList.toggle('a2ui-surface-editable', movable);
+    if (movable) {
+      if (controls.parentElement !== panel) panel.prepend(controls);
+    } else {
+      controls.remove();
+    }
+  }
+
+  function populateFeedback(
+    feedbackTarget: Element,
+    shortcuts: readonly GameShortcut[] | undefined,
+  ): void {
+    if (!game) return;
+    if (keyboardCanvas && shortcuts?.length) {
+      feedbackTarget.append(
+        message(
+          shortcuts.map(({ key, label }) => `${keyLabels[key] || key} ${label}`).join(' · '),
+          'game-message',
+        ),
+      );
+    }
+    if (draft.length) {
+      const controls = document.createElement('div');
+      controls.className = 'game-node game-column game-draft-controls';
+      const last = draft[draft.length - 1];
+      const ready = Boolean(game.client?.transitions[last.name]?.triggering);
+      const status = message(
+        ready
+          ? 'Move previewed · submit to confirm.'
+          : 'Exploring · changes are private until submitted.',
+        'game-message',
+      );
+      status.setAttribute('role', 'status');
+      controls.append(status);
+      const actions = document.createElement('div');
+      actions.className = 'game-node game-row game-draft-actions';
+      const createDraftButton = (
+        btnLabel: string,
+        callback: () => void,
+      ): HTMLButtonElement => {
+        const element = document.createElement('button');
+        element.className = 'game-node game-button';
+        element.textContent = btnLabel;
+        element.disabled = pending;
+        element.addEventListener('click', callback);
+        actions.append(element);
+        return element;
+      };
+      const permission: GamePermission =
+        draftPermission === '[false,true]' ? 'contributor' : 'orator';
+      const submit = createDraftButton('Submit', () => {
+        void send({ ...last, permission }, true);
+      });
+      submit.disabled = pending || !ready;
+      submit.classList.toggle('game-submit-ready', ready);
+      createDraftButton('Undo', () => {
+        draft.pop();
+        draftViews.pop();
+        error = '';
+        draw();
+      });
+      createDraftButton('Discard changes', () => {
+        clearDraft();
+        error = '';
+        draw();
+      });
+      controls.append(actions);
+      feedbackTarget.append(controls);
+    }
+    if (!canEdit()) {
+      const note = canContribute()
+        ? 'Contributor mode · collaboration-enabled actions are unlocked.'
+        : 'Read-only · the active orator controls the game.';
+      feedbackTarget.append(message(note, 'game-message'));
+    }
+    if (error || game.error) {
+      const alert = message(error || game.error || '', 'game-error');
+      alert.setAttribute('role', 'alert');
+      feedbackTarget.append(alert);
+    }
+  }
+
+  function draw(): void {
     panelActions = new Map<string, RenderedGameAction>();
     const canvasGame = isCanvasGame();
     if (embedded) open = Boolean(game);
@@ -866,103 +1065,11 @@ export function createGameRenderer({
         canvasCommands.remove();
       }
     }
-    container.replaceChildren();
-    if (!game || canvasGame) return;
-
-    const panel = document.createElement('section');
-    panel.className = 'game-panel';
-    panel.classList.toggle('game-panel-updated', open && Date.now() < highlightUntil);
-    panel.setAttribute('aria-busy', String(pending));
-    if (!panel.classList.contains('dragging')) {
-      panel.style.left = `${latestLeft}%`;
-      panel.style.top = `${latestTop}%`;
+    if (!game || canvasGame) {
+      resetHtmlPanelHost();
+      container.replaceChildren();
+      return;
     }
-    for (const eventName of ['pointerdown', 'pointermove', 'pointerup', 'click', 'dblclick', 'wheel']) {
-      panel.addEventListener(eventName, (e: Event) => e.stopPropagation());
-    }
-
-    let move: HTMLButtonElement | null = null;
-    if (canMove()) {
-      panel.classList.add('game-panel-editable', 'a2ui-surface-editable');
-      const controls = document.createElement('div');
-      controls.className = 'game-panel-controls a2ui-surface-controls';
-
-      const moveBtn = document.createElement('button');
-      move = moveBtn;
-      moveBtn.type = 'button';
-      moveBtn.className = 'game-panel-control game-move a2ui-surface-control a2ui-move';
-      moveBtn.title = 'Drag to reposition';
-      moveBtn.setAttribute('aria-label', 'Drag to reposition this game');
-      moveBtn.textContent = '⠿';
-      moveBtn.style.touchAction = 'none';
-
-      panel.addEventListener('pointerdown', (event: PointerEvent) => {
-        // Only the outer padding and move control are drag handles.
-        if (
-          event.target !== panel &&
-          (!(event.target instanceof Node) || !moveBtn.contains(event.target))
-        ) {
-          return;
-        }
-        if (event.button !== 0 || activePointerId !== null || !canMove()) return;
-        activePointerId = event.pointerId;
-        startX = event.clientX;
-        startY = event.clientY;
-        startLeft = latestLeft;
-        startTop = latestTop;
-        moveBtn.classList.add('dragging');
-        panel.classList.add('dragging');
-        panel.setPointerCapture(event.pointerId);
-        event.preventDefault();
-        event.stopPropagation();
-      });
-
-      controls.append(moveBtn);
-      panel.append(controls);
-    }
-
-    panel.addEventListener('pointermove', (event: PointerEvent) => {
-      if (event.pointerId !== activePointerId) return;
-      const rect = container.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      latestLeft = Math.max(2, Math.min(98, startLeft + ((event.clientX - startX) / rect.width) * 100));
-      latestTop = Math.max(2, Math.min(98, startTop + ((event.clientY - startY) / rect.height) * 100));
-      panel.style.left = `${latestLeft}%`;
-      panel.style.top = `${latestTop}%`;
-      event.stopPropagation();
-    });
-
-    const finishDrag = async (event: PointerEvent): Promise<void> => {
-      if (event.pointerId !== activePointerId) return;
-      activePointerId = null;
-      if (move) move.classList.remove('dragging');
-      panel.classList.remove('dragging');
-      if (panel.hasPointerCapture(event.pointerId)) {
-        panel.releasePointerCapture(event.pointerId);
-      }
-      event.stopPropagation();
-      if (event.type !== 'pointerup') {
-        latestLeft = startLeft;
-        latestTop = startTop;
-        panel.style.left = `${latestLeft}%`;
-        panel.style.top = `${latestTop}%`;
-        return;
-      }
-      if (latestLeft === startLeft && latestTop === startTop) return;
-      if (!canEdit()) {
-        localPlacement = { left_pct: latestLeft, top_pct: latestTop };
-        return;
-      }
-      try {
-        await onMove({ left_pct: latestLeft, top_pct: latestTop });
-      } catch (failure: unknown) {
-        console.error('Could not persist game panel position:', failure);
-      }
-    };
-
-    panel.addEventListener('pointerup', finishDrag);
-    panel.addEventListener('pointercancel', finishDrag);
-    panel.addEventListener('lostpointercapture', finishDrag);
 
     if (typeof game.panel_html === 'string') {
       const root = currentView()[0];
@@ -971,85 +1078,54 @@ export function createGameRenderer({
           panelActions.set(node.props.id, node.action);
         }
       }
-      panelFrame = createPanelFrame(
-        game.panel_html,
-        root?.props || {},
-        Object.fromEntries([...panelActions].map(([id, action]) => [id, !pending && canAct(action)])),
+      const parameters = root?.props || {};
+      const actionStates = Object.fromEntries(
+        [...panelActions].map(([id, action]) => [id, !pending && canAct(action)]),
       );
-      if (panelFrame.dataset.panelWidth) {
-        panel.style.setProperty('--game-panel-width', panelFrame.dataset.panelWidth);
+      const key = `${game.definition_hash}\0${game.panel_html}`;
+      if (htmlPanelHost && htmlPanelHost.key === key && htmlPanelHost.panel.parentElement === container) {
+        panelFrame = htmlPanelHost.frame;
+        syncPanelShell(htmlPanelHost.panel, htmlPanelHost.controls);
+        htmlPanelHost.feedback.replaceChildren();
+        populateFeedback(htmlPanelHost.feedback, shortcuts);
+        htmlPanelHost.feedback.hidden = htmlPanelHost.feedback.childElementCount === 0;
+        if (panelFrameReady) {
+          updatePanelFrame(htmlPanelHost.frame, parameters, actionStates);
+        } else {
+          panelPendingUpdate = { parameters, actions: actionStates };
+        }
+        return;
       }
-      if (panelFrame.dataset.panelHeight) {
-        panel.style.setProperty('--game-panel-height', panelFrame.dataset.panelHeight);
+
+      resetHtmlPanelHost();
+      container.replaceChildren();
+      const { panel, controls } = createPanelShell();
+      const frame = createPanelFrame(game.panel_html, parameters, actionStates);
+      if (frame.dataset.panelWidth) {
+        panel.style.setProperty('--game-panel-width', frame.dataset.panelWidth);
       }
-      panel.append(panelFrame);
-    } else {
-      currentView().forEach((node, index) => panel.append(nodeView(node, 0, String(index))));
+      if (frame.dataset.panelHeight) {
+        panel.style.setProperty('--game-panel-height', frame.dataset.panelHeight);
+      }
+      const feedback = document.createElement('div');
+      feedback.className = 'game-panel-feedback';
+      panelFrame = frame;
+      htmlPanelHost = { key, panel, controls, frame, feedback };
+      panel.append(frame, feedback);
+      syncPanelShell(panel, controls);
+      populateFeedback(feedback, shortcuts);
+      feedback.hidden = feedback.childElementCount === 0;
+      container.append(panel);
+      return;
     }
 
-    const feedback = panel.querySelector('[data-game-layout="sidebar"] > .game-column') || panel;
-    if (keyboardCanvas && shortcuts?.length) {
-      feedback.append(message(shortcuts.map(({ key, label }) => `${keyLabels[key] || key} ${label}`).join(' · '), 'game-message'));
-    }
-    if (draft.length) {
-      const controls = document.createElement('div');
-      controls.className = 'game-node game-column game-draft-controls';
-      const last = draft[draft.length - 1];
-      const ready = Boolean(game.client?.transitions[last.name]?.triggering);
-      const status = message(
-        ready
-          ? 'Move previewed · submit to confirm.'
-          : 'Exploring · changes are private until submitted.',
-        'game-message',
-      );
-      status.setAttribute('role', 'status');
-      controls.append(status);
-      const actions = document.createElement('div');
-      actions.className = 'game-node game-row game-draft-actions';
-      const createDraftButton = (
-        btnLabel: string,
-        callback: () => void,
-      ): HTMLButtonElement => {
-        const element = document.createElement('button');
-        element.className = 'game-node game-button';
-        element.textContent = btnLabel;
-        element.disabled = pending;
-        element.addEventListener('click', callback);
-        actions.append(element);
-        return element;
-      };
-      const permission: GamePermission =
-        draftPermission === '[false,true]' ? 'contributor' : 'orator';
-      const submit = createDraftButton('Submit', () => {
-        void send({ ...last, permission }, true);
-      });
-      submit.disabled = pending || !ready;
-      submit.classList.toggle('game-submit-ready', ready);
-      createDraftButton('Undo', () => {
-        draft.pop();
-        draftViews.pop();
-        error = '';
-        draw();
-      });
-      createDraftButton('Discard changes', () => {
-        clearDraft();
-        error = '';
-        draw();
-      });
-      controls.append(actions);
-      feedback.append(controls);
-    }
-    if (!canEdit()) {
-      const note = canContribute()
-        ? 'Contributor mode · collaboration-enabled actions are unlocked.'
-        : 'Read-only · the active orator controls the game.';
-      feedback.append(message(note, 'game-message'));
-    }
-    if (error || game.error) {
-      const alert = message(error || game.error || '', 'game-error');
-      alert.setAttribute('role', 'alert');
-      feedback.append(alert);
-    }
+    resetHtmlPanelHost();
+    container.replaceChildren();
+    const { panel, controls } = createPanelShell();
+    currentView().forEach((node, index) => panel.append(nodeView(node, 0, String(index))));
+    syncPanelShell(panel, controls);
+    const feedbackTarget = panel.querySelector('[data-game-layout="sidebar"] > .game-column') || panel;
+    populateFeedback(feedbackTarget, shortcuts);
     container.append(panel);
   }
 

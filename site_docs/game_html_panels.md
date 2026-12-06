@@ -53,8 +53,11 @@ The matching `panel.html` could be:
 Actions support the same `confirmation` and `permission` fields as structured
 view actions. Server checks of actor roles, arguments, guards, revisions, and
 canvas effects remain in place. HTML panels use server evaluation; local browser
-previews are disabled. Each redraw recreates the frame, so ephemeral DOM state
-such as expanded `<details>` is reset.
+previews are disabled. While the game package stays the same, updates push new
+parameters and action states into the existing frame, preserving local DOM
+state such as checked radio/checkbox inputs, scroll position, and expanded
+`<details>`. Changing the game package recreates the frame and resets that
+local state.
 
 ## HTML restrictions
 
@@ -74,7 +77,9 @@ Inline SVG markup remains unsupported. The expanded panel, including embedded
 images, is limited to 1 MiB. Changes to referenced SVGs change package identity.
 
 Panels are passive HTML with inline CSS. Standard text, section, list, table,
-button, details, progress, and meter elements are supported. The loader rejects
+button, label (`for`), passive toggle inputs (`<input type="radio">` and
+`<input type="checkbox">` with `name`/`checked` for local CSS UI controls such
+as tabs or toggles), details, progress, and meter elements are supported. The loader rejects
 scripts, event handlers, links, forms, inline SVG, embeds, other resource attributes,
 and authored metadata. The file must be UTF-8, at most 128 KiB, and contain at
 most 2,048 elements. A declared panel requires its HTML file at runtime and on

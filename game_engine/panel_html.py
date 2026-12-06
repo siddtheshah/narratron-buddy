@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 MAX_PANEL_BYTES = 131_072
 MAX_EXPANDED_PANEL_BYTES = 1_048_576
-TAGS = frozenset("html head body title style div span p section article header footer main aside nav h1 h2 h3 h4 h5 h6 strong em b i small code pre br hr ul ol li dl dt dd table thead tbody tfoot tr th td caption button label details summary progress meter img".split())
+TAGS = frozenset("html head body title style div span p section article header footer main aside nav h1 h2 h3 h4 h5 h6 strong em b i small code pre br hr ul ol li dl dt dd table thead tbody tfoot tr th td caption button label input details summary progress meter img".split())
 ATTRIBUTES = frozenset("id class style title role aria-label aria-live aria-hidden colspan rowspan open min max value data-panel-text data-panel-action data-panel-hidden data-panel-disabled".split())
 
 
@@ -32,6 +32,7 @@ class PanelParser(HTMLParser):
             raise ValueError(f"Unsupported panel HTML element or element budget: {tag}")
         attributes: list[str] = []
         image_source = False
+        input_type = False
         for name, value in attrs:
             if tag == "img" and name == "src":
                 from game_engine.game_runtime import normalize_game_svg_path
@@ -53,17 +54,32 @@ class PanelParser(HTMLParser):
             if tag == "img" and name in {"alt", "width", "height"}:
                 attributes.append(f' {name}="{escape(value or "", quote=True)}"')
                 continue
+            if tag == "input" and name == "type":
+                normalized_type = (value or "").lower()
+                if input_type or normalized_type not in {"radio", "checkbox"}:
+                    raise ValueError(f"Unsupported panel input type: {value}")
+                input_type = True
+                attributes.append(f' type="{escape(normalized_type, quote=True)}"')
+                continue
+            if tag == "input" and name in {"name", "checked"}:
+                attributes.append(f" {name}" if value is None else f' {name}="{escape(value, quote=True)}"')
+                continue
+            if tag == "label" and name == "for":
+                attributes.append(f' for="{escape(value or "", quote=True)}"')
+                continue
             if name not in ATTRIBUTES:
                 raise ValueError(f"Unsupported panel HTML attribute: {name}")
             attributes.append(f' {name}="{escape(value or "", quote=True)}"')
         if tag == "img" and not image_source:
             raise ValueError("Panel images require an SVG source.")
+        if tag == "input" and not input_type:
+            raise ValueError("Unsupported panel input type: missing")
         self.parts.append(f"<{tag}{''.join(attributes)}>")
         self.in_style = tag == "style"
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
-        if tag != "img":
+        if tag not in {"img", "input", "br", "hr"}:
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag: str) -> None:
