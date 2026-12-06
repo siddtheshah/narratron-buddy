@@ -188,8 +188,10 @@ class StorySession:
         self.runner: Runner | None = None
         self._closed = False
         self.planner_context: Callable[[], str] | None = None
+        self.planner_completion_feedback: Callable[[], str] | None = None
         self.history_context: Callable[[StoryRole], str] | None = None
         self._history_snapshots: dict[str, str] = {}
+        self._planner_updates: dict[str, list[str]] = {}
         self._creation_lock = asyncio.Lock()
 
     async def _build_role_request(
@@ -208,6 +210,7 @@ class StorySession:
                     branch=_invocation_branch(callback_context.invocation_id),
                     content=types.Content(role="user", parts=[types.Part(text=prompt)]),
                 ))
+                self._planner_updates.setdefault(callback_context.invocation_id, []).append(prompt)
         result = build_role_request(callback_context, llm_request)
         if self.history_context is not None:
             invocation_id = callback_context.invocation_id
@@ -287,7 +290,10 @@ class StorySession:
             if session is None:
                 logger.debug("[StorySession] Creating ADK session %s", self.session_id)
                 await self.session_service.create_session(app_name=APP_NAME, user_id=USER_ID, session_id=self.session_id)
+        planner_updates: list[str] = []
+        feedback = ""
         for attempt in range(self.max_attempts):
+            attempt_prompt = "\n\n".join(part for part in (prompt, *planner_updates, feedback) if part)
             final_text = ""
             structured_args: dict[str, JsonValue] | None = None
             malformed = False
@@ -303,7 +309,7 @@ class StorySession:
                     user_id=USER_ID,
                     session_id=self.session_id,
                     invocation_id=invocation_id,
-                    new_message=types.Content(role="user", parts=[types.Part(text=prompt)]),
+                    new_message=types.Content(role="user", parts=[types.Part(text=attempt_prompt)]),
                 ):
                     if (
                         event.error_code == "MALFORMED_FUNCTION_CALL"
@@ -339,7 +345,15 @@ class StorySession:
                             )
             finally:
                 self._history_snapshots.pop(invocation_id, None)
+                planner_updates.extend(self._planner_updates.pop(invocation_id, []))
             if final_text.strip():
+                if role == "planner" and self.planner_completion_feedback is not None:
+                    feedback = self.planner_completion_feedback()
+                    if feedback:
+                        logger.warning("[StorySession] Planner finished without a scratchpad update")
+                        if attempt + 1 == self.max_attempts:
+                            raise ValueError(feedback)
+                        continue
                 if structured_args is not None:
                     return json.dumps(structured_args, ensure_ascii=False)
                 return final_text

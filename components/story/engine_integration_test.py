@@ -391,6 +391,10 @@ class FakeGenAIClient:
         contents: list[types.Content],
         config: types.GenerateContentConfig | None,
     ) -> types.GenerateContentResponse:
+        if "Scratchpad edit staged." not in flatten_genai_contents(contents):
+            return make_genai_tool_call_response(
+                "overwrite_scratchpad", {"text": ""}, f"pln-scratchpad-{len(self.calls)}",
+            )
         return make_genai_text_response("Planning complete.")
 
     async def _dispatch(
@@ -860,7 +864,7 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
                 {"topic": "Ambush", "info": "Keeper prepares a counter-demand if player stalls."},
                 "pln-3",
             )
-        return make_genai_text_response("Planner updated ambush contingency.")
+        return integration_harness.genai_client._default_planner(contents, config)
 
     integration_harness.genai_client.recorder_handler = recorder_llm
     integration_harness.genai_client.planner_handler = planner_llm
@@ -1407,7 +1411,7 @@ def test_adk_planner_failures_never_block_foreground_and_coalesce_backlog(
                 {"topic": "Ambush", "info": "Coalesced plan from newest state."},
                 "pln-coalesce-1",
             )
-        return make_genai_text_response("Coalesced planning finished.")
+        return integration_harness.genai_client._default_planner(contents, config)
 
     integration_harness.genai_client.planner_handler = planner_llm
     bundle = integration_harness.start_engine(theater)
@@ -1751,6 +1755,75 @@ def test_output_dwell_supersedes_intermediate_scene_and_starts_after_beautificat
             beautify_release.set()
 
 
+def test_private_planner_scratchpad_requires_a_write_and_survives_restart(
+    integration_harness: StoryEngineIntegrationHarness,
+) -> None:
+    theater = integration_harness.prepare_theater(story_config={"deep_planning": {"scratchpad_character_limit": 30}})
+    client = integration_harness.genai_client
+    bundle = integration_harness.start_engine(theater)
+    planning = bundle.engine.background_planning
+    private_plan = "PRIVATE: watch the northern gate"
+    saved_plan = "PRIVATE:\nwatch the north"
+    consolidated = "PRIVATE: signal at dusk"
+
+    def run_script(*responses: types.GenerateContentResponse) -> None:
+        script = iter(responses)
+
+        def plan(
+            contents: list[types.Content], config: types.GenerateContentConfig | None,
+        ) -> types.GenerateContentResponse:
+            return next(script)
+
+        client.planner_handler = plan
+
+    run_script(
+        make_genai_tool_call_response("update_sticky_note", {"topic": "Ambush", "info": "Uncommitted plan"}, "sticky"),
+        make_genai_tool_call_response("overwrite_scratchpad", {"text": private_plan}, "oversized"),
+        make_genai_text_response("Tried to finish."),
+        make_genai_text_response("Tried to finish again."),
+    )
+    planning.enqueue("first", {"kind": "player_intention", "action": "Look north"})
+    assert not planning.wait(5.0)
+    requests = client.calls_for("planner")
+    assert len(requests) == 4
+    assert "Scratchpad edit rejected" in flatten_genai_contents(requests[2].contents)
+    assert "Scratchpad update required" in flatten_genai_contents(requests[3].contents)
+    assert "Uncommitted plan" not in bundle.engine.notepad.snapshot().notes.values()
+
+    run_script(
+        make_genai_tool_call_response("append_scratchpad", {"text": "PRIVATE:"}, "append-first"),
+        make_genai_tool_call_response("append_scratchpad", {"text": "watch the north"}, "append-second"),
+        make_genai_tool_call_response("append_scratchpad", {"text": " x " * 8}, "append-overflow"),
+        make_genai_text_response("Saved the working plan."),
+    )
+    planning.retry()
+    assert planning.wait(5.0)
+    assert "Warning: Consolidate" in flatten_genai_contents(client.calls_for("planner")[-2].contents)
+    integration_harness.close_bundle(bundle)
+
+    bundle = integration_harness.start_engine(theater)
+    planning = bundle.engine.background_planning
+    run_script(
+        make_genai_tool_call_response("overwrite_scratchpad", {"text": consolidated}, "consolidate"),
+        make_genai_text_response("Consolidated the plan."),
+    )
+    planning.enqueue("second", {"kind": "player_intention", "action": "Wait"})
+    assert planning.wait(5.0)
+    assert json.dumps(saved_plan)[1:-1] in "".join(
+        part.text or "" for content in client.calls_for("planner")[-2].contents for part in content.parts or []
+    )
+    assert all("PRIVATE:" not in value for value in bundle.engine.notepad.snapshot().notes.values())
+    integration_harness.close_bundle(bundle)
+
+    bundle = integration_harness.start_engine(theater)
+    client.planner_handler = client._default_planner
+    start = len(client.calls_for("planner"))
+    assert "error" not in bundle.engine.resolve_action("Leave the gate", drain=True)
+    assert consolidated in flatten_genai_contents(client.calls_for("planner")[start].contents)
+    assert all("PRIVATE:" not in flatten_genai_contents(call.contents) for call in client.calls_for("recorder"))
+    assert all("PRIVATE:" not in call.request.prompt for call in integration_harness.text_provider.calls_for("responder"))
+
+
 def test_slow_planner_assimilates_mid_invocation_updates_and_retries_stale_snapshot(
     integration_harness: StoryEngineIntegrationHarness,
 ) -> None:
@@ -1787,17 +1860,14 @@ def test_slow_planner_assimilates_mid_invocation_updates_and_retries_stale_snaps
                 {"topic": "Ambush", "info": "Adapted to Turn 2 in flight."},
                 "pln-mid-2",
             )
-        if planner_call_count == 3:
-            # Complete invocation 1 (if notepad moved again, BackgroundPlanning retries via StaleNoteSnapshot)
-            return make_genai_text_response("Finished mid-invocation planning.")
-        # Retry pass after StaleNoteSnapshot refreshes snapshot
-        if planner_call_count == 4:
+        # Retry pass after StaleNoteSnapshot refreshes the snapshot.
+        if "Adapted to Turn 2 in flight." not in serialized and "staged." not in serialized:
             return make_genai_tool_call_response(
                 "update_sticky_note",
                 {"topic": "Ambush", "info": "Reconciled after stale snapshot retry."},
                 "pln-retry-1",
             )
-        return make_genai_text_response("Reconciled after retry.")
+        return integration_harness.genai_client._default_planner(contents, config)
 
     rec_calls = 0
 
@@ -1882,10 +1952,10 @@ def test_planner_token_budget_caps_runaway_tool_loop_via_real_adk_callbacks(
                 candidates_tokens=200,
                 thoughts_tokens=100,
             )
-        # Keep trying to call tools indefinitely, spending another 300 tokens -> remaining drops <= 0!
+        # The second tool call saves the scratchpad and uses the remaining allowance.
         return make_genai_tool_call_response(
-            "deep_read_lore",
-            {"document": "world.txt"},
+            "overwrite_scratchpad",
+            {"text": "Retain upper gallery contingencies."},
             f"pln-budget-{planner_calls}",
             candidates_tokens=200,
             thoughts_tokens=100,
@@ -1992,7 +2062,7 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
                 {"topic": "Ambush", "info": "PERSISTED_PLANNER_NOTE_V1"},
                 f"pln-r-{planner_call_id}",
             )
-        return make_genai_text_response("Planner acknowledged state.")
+        return integration_harness.genai_client._default_planner(contents, config)
 
     integration_harness.genai_client.recorder_handler = recorder_llm
     integration_harness.genai_client.planner_handler = planner_llm
@@ -2229,7 +2299,7 @@ def test_adk_planner_timeout_leaves_foreground_unblocked_and_recovers_on_retry(
                 {"topic": "Ambush", "info": "PLANNER_AFTER_TIMEOUT"},
                 f"pln-to-{planner_calls}",
             )
-        return make_genai_text_response("Recovered planner.")
+        return integration_harness.genai_client._default_planner(contents, config)
 
     integration_harness.genai_client.planner_handler = planner_llm
     bundle = integration_harness.start_engine(theater)
@@ -2248,6 +2318,7 @@ def test_adk_planner_timeout_leaves_foreground_unblocked_and_recovers_on_retry(
         res2 = bundle.engine.resolve_action("Inspect the iron hinges")
         assert "error" not in res2
         assert bundle.engine.cycle.wait(5.0)
+        assert not bundle.engine.wait_for_deep_planning(5.0)
 
         # Recover planner backend and retry pending planning updates
         fail_with_timeout = False

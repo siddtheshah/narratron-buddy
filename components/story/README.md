@@ -99,6 +99,20 @@ newest updates; successful publication acknowledges older updates together with
 the current checkpoint. The planner receives the latest state and the bounded
 interleaved journal history rather than replaying every missed update.
 
+The planner receives a private free-text scratchpad at the start of each pass.
+It can append working notes or overwrite them to consolidate its plans. The
+scratchpad saves in `story.sqlite` with planner note publication and update
+acknowledgements, and is only supplied to the planner. A pass must successfully
+write the scratchpad before it can commit. The planner can explicitly retain
+its current text by overwriting it with the same text. Set its character cap
+with `story_planning.deep_planning.scratchpad_character_limit` (default 12000).
+The planner sees a consolidation warning starting at 80% of the cap. Oversized
+edits are rejected and the previous text is preserved.
+The planner prompt keeps the journal prefix first, followed by the shared
+sticky notes, saved scratchpad, game snapshot, and newest story updates.
+Tool continuations append incoming updates to the active conversation.
+See [ADR-003](adr/adr-003-private-planner-scratchpad.md) for the design decision.
+
 `story_planning.deep_planning.token_budget_per_event` in `app.yaml` caps generated
 and thinking tokens across model/tool continuations (default 16384). Zero
 disables planning, including pending work recovered on restart; foreground

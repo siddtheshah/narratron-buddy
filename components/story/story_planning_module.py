@@ -57,6 +57,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_DEEP_THINKING_BUDGET = 2048
 DEFAULT_DEEP_MAX_OUTPUT_TOKENS = 6144
 DEFAULT_TOKEN_BUDGET_PER_EVENT = 16384
+DEFAULT_SCRATCHPAD_CHARACTER_LIMIT = 12000
 DEFAULT_DEEP_PLANNER_TIMEOUT_SECONDS = 45.0
 DEFAULT_DEEP_HEARTBEAT_SECONDS = 1.0
 DEFAULT_DEEP_HEARTBEAT_FAILURE_RETRIES = 2
@@ -75,6 +76,12 @@ Freeform sticky creation is enabled. You may also create and update shared freef
 {% endif -%}
 Follow your pinned PLANNER.md for adventure-specific priorities. The responder (RESPONDER.md) owns immediate action resolution and narration, and the recorder (RECORDER.md) owns factual state recording and bookkeeping. Player Action events are intentions awaiting resolution: research relevant lore and prepare plans immediately, but never record attempted actions as successful, spend resources, advance clocks, or apply consequences until a Responder Response or committed game event establishes them. The response is a second event for the same action, not another player turn; never apply its costs or consequences twice.
 
+{% if has_scratchpad -%}
+# Private Planning Scratchpad
+The `planner_scratchpad` in your task is your saved working plan. Use it to carry forward off-screen motives, plausible branches, dependencies, open questions, and the reasoning you will need on a later turn. Its format is free text. Treat it as working material and reconcile it with the latest established events.
+Use `append_scratchpad(text)` for new material and `overwrite_scratchpad(text)` to consolidate, revise, or remove obsolete material. A planning pass requires a successful scratchpad write before completion. If the latest events leave the working plan current, explicitly retain it with `overwrite_scratchpad`. The task and tool results report character usage and warn when consolidation is due. Accepted edits save when the planning pass commits. Keep the scratchpad private. Use shared sticky notes for concise guidance that the other story roles need. When later story updates omit sticky notes or game state, reuse the most recent value supplied in this pass.
+
+{% endif -%}
 # Non-Negotiable Planning Rules
 - Committed events are immutable facts. Replan around them; never retcon them to protect an outline.
 - Independent Analysis & Responder Communication: The turn responder directly communicates cues via 'Turn responder direct communication & planning signals' to improve recall (such as `[STICKY UPDATE: <Topic>]`) and planning requests to highlight emerging developments. While you must promptly review all flagged stickies, DO NOT solely rely on responder signals. The responder operates quickly and focuses on immediate narration; it may overlook subtle lore rules, looming deadlines, or off-screen consequences. You are the sole authoritative owner of planner-owned sticky notes and must perform your own independent analysis across the entire turn (action, narration, dialogue, dice results, and lore constraints). Update any planner-owned sticky note that requires modification, even if the responder omitted or failed to flag it. Factual recording of inventory, location, stats, and resources is maintained by the recorder.
@@ -82,7 +89,7 @@ Follow your pinned PLANNER.md for adventure-specific priorities. The responder (
 - Maintain causal continuity across many turns. Advance factions and antagonists off-screen when their knowledge, resources, motives, and elapsed time justify it.
 - Audit earlier player behavior when lore calls for counter-plotting. Opposition should investigate evidence the player plausibly left, but must not gain impossible knowledge.
 {% if not allow_freeform -%}
-- Use the author-defined sticky fields as the only durable planning vocabulary. Do not invent a parallel generic summary, thread tracker, consequence list, clock, or faction model.
+- Use the author-defined sticky fields for all shared planning guidance.
 - Think across short, medium, and long horizons, but publish only the configured sticky state.
 {% else -%}
 - Think across short, medium, and long horizons. Publish concise contingent plans in declared planner-owned topics or shared freeform topics.
@@ -338,6 +345,13 @@ class StoryPlanningModule:
         )
         if self.token_budget_per_event < 0:
             raise ValueError("story_planning.deep_planning.token_budget_per_event cannot be negative.")
+        self.scratchpad_character_limit = TypeAdapter(int).validate_python(
+            self.deep_planning_config.get("scratchpad_character_limit", DEFAULT_SCRATCHPAD_CHARACTER_LIMIT),
+        )
+        if self.scratchpad_character_limit < 1:
+            raise ValueError("story_planning.deep_planning.scratchpad_character_limit must be positive.")
+        self._saved_scratchpad = ""
+        self.staged_scratchpad: str | None = None
         self._story_tokens_remaining: int = self.token_budget_per_event
         raw_gcloud = self.config.get("gcloud") or {}
         gcloud_dict: dict[str, object] = dict(raw_gcloud)
@@ -615,6 +629,7 @@ class StoryPlanningModule:
             has_game=self.game_state is not None and self.game_state.program is not None,
             allow_freeform=not self.notepad.enforce_structured,
             enable_dice=self.config.get("enable_dice", True) is not False,
+            has_scratchpad=self.story_session is not None,
         ).strip()
 
     def take_game_action(self, name: str, arguments_json: str, revision: int) -> str:
@@ -656,12 +671,14 @@ class StoryPlanningModule:
                 *([self.roll_dice] if self.config.get("enable_dice", True) is not False else []),
                 self.staged_notes.check_schema,
                 self.staged_notes.update_sticky_note,
+                *([self.append_scratchpad, self.overwrite_scratchpad] if self.story_session is not None else []),
             ],
             disallow_transfer_to_parent=True,
             disallow_transfer_to_peers=True,
             output_key="story_planner_output",
             include_contents="none" if self.story_session is not None else "default",
             generate_content_config=generate_content_config,
+            before_agent_callback=self._begin_scratchpad_attempt if self.story_session is not None else None,
             before_model_callback=self._limit_story_budget,
             after_model_callback=self._count_story_tokens,
         )
@@ -705,7 +722,44 @@ class StoryPlanningModule:
             )
         return None
 
-    def plan_story_updates(self, handoff: dict[str, JsonValue], source: NoteSnapshot) -> dict[str, str]:
+    def _begin_scratchpad_attempt(self, callback_context: CallbackContext) -> None:
+        # A retry starts with the saved plan and its own staged edits.
+        self.staged_scratchpad = None
+        self.staged_notes.updates.clear()
+
+    def scratchpad_completion_feedback(self) -> str:
+        if self.staged_scratchpad is None:
+            return "Scratchpad update required. Call append_scratchpad or overwrite_scratchpad successfully before finishing."
+        return ""
+
+    def _scratchpad_usage(self, text: str) -> str:
+        length = len(text)
+        limit = self.scratchpad_character_limit
+        usage = f"Scratchpad uses {length} of {limit} characters."
+        if length * 5 >= limit * 4:
+            usage += " Warning: Consolidate the scratchpad with overwrite_scratchpad to make room."
+        return usage
+
+    def append_scratchpad(self, text: str) -> str:
+        """Append free text to the private scratchpad, separating entries with a newline."""
+        if not text:
+            return "Scratchpad edit rejected. Supply text to append or use overwrite_scratchpad."
+        current = self._saved_scratchpad if self.staged_scratchpad is None else self.staged_scratchpad
+        return self.overwrite_scratchpad(f"{current}\n{text}" if current else text)
+
+    def overwrite_scratchpad(self, text: str) -> str:
+        """Replace the entire private scratchpad with free text. Pass empty text to clear it."""
+        if len(text) > self.scratchpad_character_limit:
+            return (
+                f"Warning: Scratchpad edit rejected. It would use {len(text)} of "
+                f"{self.scratchpad_character_limit} characters. Use overwrite_scratchpad with a shorter plan."
+            )
+        self.staged_scratchpad = text
+        return f"Scratchpad edit staged. {self._scratchpad_usage(text)}"
+
+    def plan_story_updates(
+        self, handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str = "",
+    ) -> dict[str, str]:
         """Assimilate incoming story content without waiting for a cycle boundary."""
         if self.token_budget_per_event == 0:
             logger.debug("[StoryPlanningModule] Skipping plan_story_updates: token_budget_per_event=0")
@@ -715,11 +769,15 @@ class StoryPlanningModule:
         self.reset_deep_lore_call_counts()
         self.reset_story_budget()
         self.staged_notes.updates.clear()
+        self._saved_scratchpad = scratchpad
+        self.staged_scratchpad = None
+        # StorySession prepends the journal. Keep reusable state before this pass's updates.
         prompt = json.dumps({
-            "story_context": handoff,
-            "source_revision": source.revision,
-            "sticky_notes": source.notes,
+            "sticky_notes": dict(sorted(source.notes.items())),
+            "planner_scratchpad": {"text": scratchpad, "usage": self._scratchpad_usage(scratchpad)},
             "game_state": handoff.get("game_state"),
+            "source_revision": source.revision,
+            "story_updates": handoff["story_updates"],
         }, ensure_ascii=False)
         logger.debug(
             "[StoryPlanningModule] plan_story_updates starting (source_rev=%d, budget=%d, timeout=%.1fs, prompt_len=%d)",

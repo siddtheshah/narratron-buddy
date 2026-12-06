@@ -1,6 +1,7 @@
 """Dependency-boundary tests for ``StoryPlanningModule``."""
 
 from collections.abc import AsyncGenerator, AsyncIterator
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -178,6 +179,26 @@ class TestStoryPlanningModuleDependencies(unittest.TestCase):
         module.reset_story_budget()
         module.reset_story_budget()
         assert module._story_tokens_remaining == 10
+
+    def test_new_updates_keep_an_identical_prompt_prefix(self) -> None:
+        module = self._make_module(MagicMock(spec=LoreLibrary))
+        session = MagicMock(spec=StorySession)
+        module.story_session = session
+        source = module.notepad.snapshot()
+        for action in ("Look", "Listen"):
+            module.plan_story_updates(
+                {"story_updates": [{"action": action}], "game_state": {"revision": 4}},
+                source, scratchpad="Private working plan",
+            )
+
+        first, second = (call.args[1] for call in session.run.call_args_list)
+        prefix, separator, _ = first.partition('"story_updates": ')
+        assert separator
+        assert second.startswith(prefix + separator)
+        assert list(json.loads(first)) == [
+            "sticky_notes", "planner_scratchpad", "game_state", "source_revision", "story_updates",
+        ]
+        assert json.loads(second)["story_updates"] == [{"action": "Listen"}]
 
     def test_zero_budget_skips_both_planner_entry_points(self) -> None:
         module = self._make_module(MagicMock(spec=LoreLibrary), {"deep_planning": {"token_budget_per_event": 0}})

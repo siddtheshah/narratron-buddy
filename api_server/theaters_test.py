@@ -1393,6 +1393,8 @@ music:
         # Create image inside output/images/
         img_path = images_dir / "scene_01.jpg"
         img_path.write_bytes(b"fake_jpeg_data")
+        (out_dir / "story.sqlite").write_bytes(b"private story data")
+        (out_dir / "story_adk.sqlite").write_bytes(b"private planner transcript")
 
         # Simulate a visual component update and history addition.
         cs = object_registry.canvas_states.get(theater_id)
@@ -1408,6 +1410,8 @@ music:
         zip_bytes = export_res.content
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
             filenames = zf.namelist()
+            self.assertNotIn("output/story.sqlite", filenames)
+            self.assertNotIn("output/story_adk.sqlite", filenames)
             base_names = [Path(f).name for f in filenames if f.endswith((".jpg", ".png", ".jpeg", ".webp"))]
             self.assertIn("scene_01.jpg", base_names)
             # Ensure no file path entry is duplicated in the ZIP export

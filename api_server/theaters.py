@@ -1004,6 +1004,11 @@ async def serve_theater_avatar(
     )
 
 
+def _is_private_story_database(path: Path) -> bool:
+    name = path.name.casefold()
+    return any(name == database or name.startswith(f"{database}-") for database in ("story.sqlite", "story_adk.sqlite"))
+
+
 @app.get("/theaters/{theater_id}/output/{filename:path}")
 async def serve_theater_output(
     request: Request,
@@ -1037,7 +1042,7 @@ async def serve_theater_output(
                 file_path = found[0]
             else:
                 raise HTTPException(status_code=404, detail="Theater output file not found")
-    if not file_path.is_file():
+    if not file_path.is_file() or _is_private_story_database(file_path.resolve()):
         raise HTTPException(status_code=404, detail="Theater output file not found")
 
     target_file = file_path
@@ -2053,7 +2058,7 @@ def export_theater_assets(theater_id: str, request: Request):
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
         if theater_dir.exists():
             for file_path in theater_dir.rglob("*"):
-                if file_path.is_file():
+                if file_path.is_file() and not _is_private_story_database(file_path.resolve()):
                     arc_name = file_path.relative_to(theater_dir)
                     zip_file.write(file_path, arcname=str(arc_name).replace("\\", "/"))
 

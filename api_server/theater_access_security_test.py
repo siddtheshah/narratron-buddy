@@ -430,6 +430,10 @@ def test_serve_theater_output_and_stamp_set_security_headers_and_block_glob(
     glob_res = client.get("/theaters/secret_stage/output/*.png?join_key=KEY-SECRET")
     assert glob_res.status_code == 404
 
+    for filename in ("story.sqlite", "story_adk.sqlite", "story.sqlite-wal", "story_adk.sqlite-journal"):
+        (output_dir / filename).write_bytes(b"private story data")
+        assert client.get(f"/theaters/secret_stage/output/{filename}?join_key=KEY-SECRET").status_code == 404
+
 
 def test_create_and_deploy_theater_rejects_traversal_in_reference_and_playlist_uploads(
     test_environment: tuple[TestClient, Path, dict[str, str | int]],

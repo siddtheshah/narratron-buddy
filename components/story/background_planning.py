@@ -1,6 +1,7 @@
 """Durable story updates consumed by a planner independently of canvas cycles."""
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import json
 import logging
 from pathlib import Path
@@ -39,6 +40,13 @@ class BackgroundPlanning:
                     completed INTEGER NOT NULL DEFAULT 0
                 )"""
             )
+            self._connection.execute(
+                """CREATE TABLE IF NOT EXISTS planner_scratchpad (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    content TEXT NOT NULL
+                )"""
+            )
+            self._connection.execute("INSERT OR IGNORE INTO planner_scratchpad VALUES (1, '')")
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="story-planning")
         self._active = False
         self._closed = False
@@ -47,6 +55,7 @@ class BackgroundPlanning:
         self._game_source: dict[str, JsonValue] | None = None
         if planner.story_session is not None:
             planner.story_session.planner_context = self._new_context
+            planner.story_session.planner_completion_feedback = planner.scratchpad_completion_feedback
 
     def enqueue(self, event_id: str, payload: dict[str, JsonValue]) -> None:
         with self._condition:
@@ -102,11 +111,10 @@ class BackgroundPlanning:
         self._source = self.notepad.snapshot()
         self._game_source = self.game_snapshot()
         return {
-            "story_updates": [json.loads(payload) for _, payload in rows],
-            "source_revision": self._source.revision,
-            "sticky_notes": self._source.notes,
+            "sticky_notes": dict(sorted(self._source.notes.items())),
             "game_state": self._game_source,
-            "instruction": "Reconcile all staged plans with these latest updates. Player intentions are not committed outcomes.",
+            "source_revision": self._source.revision,
+            "story_updates": [json.loads(payload) for _, payload in rows],
         }
 
     def _new_context(self) -> str:
@@ -121,15 +129,33 @@ class BackgroundPlanning:
             self._through,
         )
         self.planner.reset_story_budget()
-        return json.dumps(self._context(rows), ensure_ascii=False)
+        previous_notes, previous_game = self._source.notes, self._game_source
+        context = self._context(rows)
+        if self._source.notes == previous_notes:
+            del context["sticky_notes"]
+        if self._game_source == previous_game:
+            del context["game_state"]
+        return json.dumps(context, ensure_ascii=False)
 
-    def _commit(self, snapshot: NoteSnapshot) -> None:
+    def _load_scratchpad(self) -> str:
+        with self._condition:
+            row = self._connection.execute("SELECT content FROM planner_scratchpad WHERE singleton = 1").fetchone()
+        return row[0]
+
+    def _commit(self, snapshot: NoteSnapshot, *, scratchpad: str, source_scratchpad: str) -> None:
         with self._condition, self._connection:
             self._connection.execute(
                 """INSERT INTO recorded_notes (singleton, snapshot_json) VALUES (1, ?)
                    ON CONFLICT(singleton) DO UPDATE SET snapshot_json = excluded.snapshot_json""",
                 (RecordedNotes.from_snapshot(snapshot).model_dump_json(),),
             )
+            if scratchpad != source_scratchpad:
+                changed = self._connection.execute(
+                    "UPDATE planner_scratchpad SET content = ? WHERE singleton = 1 AND content = ?",
+                    (scratchpad, source_scratchpad),
+                ).rowcount
+                if changed != 1:
+                    raise StaleNoteSnapshot("Planner scratchpad changed during planning.")
             self._connection.execute(
                 "UPDATE story_planning_updates SET completed = 1 WHERE position <= ?", (self._through,),
             )
@@ -158,7 +184,9 @@ class BackgroundPlanning:
                         self._through,
                         self._source.revision,
                     )
-                    updates = self.planner.plan_story_updates(handoff, self._source)
+                    source_scratchpad = self._load_scratchpad()
+                    updates = self.planner.plan_story_updates(handoff, self._source, scratchpad=source_scratchpad)
+                    scratchpad = self.planner.staged_scratchpad
                     logger.debug(
                         "[BackgroundPlanning] Planner produced %d update(s): %s",
                         len(updates),
@@ -168,7 +196,11 @@ class BackgroundPlanning:
                         if self.game_snapshot() != self._game_source:
                             raise StaleNoteSnapshot("Game state changed during planning.")
                         self.notepad.publish_role_updates(
-                            "planner", updates, source=self._source, persist=self._commit,
+                            "planner", updates, source=self._source,
+                            persist=partial(
+                                self._commit, source_scratchpad=source_scratchpad,
+                                scratchpad=source_scratchpad if scratchpad is None else scratchpad,
+                            ),
                         )
                         break
                     except StaleNoteSnapshot as exc:
@@ -215,5 +247,6 @@ class BackgroundPlanning:
         self._executor.shutdown(wait=True)
         if self.planner.story_session is not None:
             self.planner.story_session.planner_context = None
+            self.planner.story_session.planner_completion_feedback = None
         self._connection.close()
         logger.debug("[BackgroundPlanning] Closed background planning")
