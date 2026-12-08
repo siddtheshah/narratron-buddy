@@ -28,6 +28,16 @@ the build, and Playwright tests. Python route and backend tests live in `testlab
 
 ## Provider benchmarks
 
+Open the [Layered Animation Bench](http://127.0.0.1:8015/animation-benchmark)
+and choose **Nano Banana 3 (Gemini)** under **Decomposition provider**. Keep
+your preferred **Base image provider**, choose a scene, and run decomposition.
+Nano Banana 3 uses `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) and requests three
+canvas-aligned 1K PNG layers in a single Gemini Interactions API call. Use the
+layer filters and **Base Image** view to inspect cutout edges and alignment.
+The debug trace includes decomposition latency and token usage. Qwen Image
+Layered remains available for comparison and uses `FAL_API_KEY`. See Google's
+[layer decomposition guide](https://aistudio.google.com/docs/image-generation#layer-decomposition).
+
 The Music Provider Bench can run a regular generator or the **TEST ONLY: Generate base + audio adapter** fixture. Select Lyria as the base and Stable Audio 3 Small Music Base A2A (FAL) as the adapter, then use the source-preservation control (lower noise preserves more of the Lyria track). This fixture generates a new base for A/B evaluation. Production variants pass a previously generated or stored track to `MusicAdapter`. Set `FAL_API_KEY` alongside the Lyria/Gemini key before launching it.
 
 The Speech Provider Bench compares Gemini 3.8 Flash TTS, ByteDance **Seed Speech v2** on FAL, and Chirp 3 HD using fixed narrative dialogue lines. The Gemini presets demonstrate 3.8's structured sustained delivery directions and transcript-level vocal tags such as `<short pause>`. Gemini uses `GEMINI_API_KEY`; Seed Speech uses `FAL_API_KEY`. (Seedance is ByteDance's video family; Seed Speech is its FAL TTS endpoint.)

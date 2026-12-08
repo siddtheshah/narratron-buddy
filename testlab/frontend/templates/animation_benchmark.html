@@ -318,11 +318,12 @@ small { color: #aab4cc; }
 <body>
 <main>
   <h1>Layered Animation Bench</h1>
-  <p>Generate a default or custom scene, plan its layers with the text provider, then decompose it with <code>fal-ai/qwen-image-layered</code>. The debug trace retains every prompt, plan, and provider result.</p>
+  <p>Generate a scene, split it into layers, and preview each layer in motion.</p>
   
   <section class="panel">
     <div class="row">
       <label>Base image provider <select id="provider"></select></label>
+      <label>Decomposition provider <select id="decompositionProvider"></select></label>
       <button id="run">Run decomposition</button>
     </div>
     <h2>Default prompts</h2>

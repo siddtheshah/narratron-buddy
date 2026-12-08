@@ -15,11 +15,24 @@ def test_animation_benchmark_routes():
     catalog = client.get("/api/animation-benchmark/catalog")
     assert catalog.status_code == 200
     assert catalog.json()["prompts"][0]["id"] == "forest-path"
+    assert [provider["id"] for provider in catalog.json()["decomposition_providers"]] == [
+        "fal-qwen-image-layered", "gemini-nano-banana-3",
+    ]
 
 
 def test_animation_benchmark_validates_required_input():
     response = TestClient(app).post("/api/animation-benchmark/runs", json={})
     assert response.status_code == 400
+
+
+def test_animation_benchmark_rejects_unknown_decomposition_provider() -> None:
+    response = TestClient(app).post("/api/animation-benchmark/runs", json={
+        "provider_id": "gemini",
+        "prompt_id": "forest-path",
+        "decomposition_provider_id": "unknown",
+    })
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Unknown decomposition provider."
 
 
 def test_generic_websocket_fallback_accepts_connection():

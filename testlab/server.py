@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import mimetypes
+import os
 from pathlib import Path
 import threading
 import time
@@ -13,7 +14,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
 from typing import Any
-from pydantic import JsonValue
+from pydantic import BaseModel, Field, JsonValue
 from game_engine.game_runtime import GameAction
 from game_engine.game_state import StaleGameAction
 
@@ -56,7 +57,9 @@ from testlab.benchmarks.speech_benchmark import BenchmarkSpeechPrompt, get_speec
 from testlab.benchmarks.animation_benchmark import get_animation_prompt, animation_prompt_catalog
 from testlab.labs.layered_animation_lab import get_layered_animation_catalog, list_piece_images
 from testlab.benchmarks.video_benchmark import get_video_prompt, video_prompt_catalog
-from providers.fal_qwen_layered_provider import FalQwenLayeredProvider, LayeredImageRequest
+from providers.fal_qwen_layered_provider import FalQwenLayeredProvider
+from providers.gemini_nano_banana_layered_provider import GeminiNanoBananaLayeredProvider
+from providers.layered_image_provider import LayeredImageRequest
 from testlab.labs.a2ui_canvas_lab import (
     A2UICanvasTestConfig,
     default_canvas_config,
@@ -221,15 +224,31 @@ def animation_benchmark_lab():
 
 
 @app.get("/api/animation-benchmark/catalog")
-def animation_benchmark_catalog():
-    return {"prompts": animation_prompt_catalog(), "providers": list_image_provider_specs()}
+def animation_benchmark_catalog() -> dict[str, JsonValue]:
+    return {
+        "prompts": animation_prompt_catalog(),
+        "providers": list_image_provider_specs(),
+        "decomposition_providers": [
+            {"id": FalQwenLayeredProvider.id, "name": "Qwen Image Layered (FAL)"},
+            {"id": GeminiNanoBananaLayeredProvider.id, "name": "Nano Banana 3 (Gemini)"},
+        ],
+    }
+
+
+class AnimationBenchmarkRunRequest(BaseModel):
+    provider_id: str = ""
+    decomposition_provider_id: str = FalQwenLayeredProvider.id
+    prompt: str = ""
+    prompt_id: str = ""
+    provider_options: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 @app.post("/api/animation-benchmark/runs")
-def start_animation_benchmark_run(body: dict[str, Any]):
-    provider_id = str(body.get("provider_id") or "").strip()
-    prompt = str(body.get("prompt") or "").strip()
-    prompt_id = str(body.get("prompt_id") or "").strip()
+def start_animation_benchmark_run(body: AnimationBenchmarkRunRequest) -> dict[str, JsonValue]:
+    provider_id = body.provider_id.strip()
+    decomposition_provider_id = body.decomposition_provider_id.strip()
+    prompt = body.prompt.strip()
+    prompt_id = body.prompt_id.strip()
     if not prompt and prompt_id:
         try:
             prompt = get_animation_prompt(prompt_id).prompt
@@ -237,11 +256,20 @@ def start_animation_benchmark_run(body: dict[str, Any]):
             raise HTTPException(status_code=400, detail="Unknown animation benchmark prompt.") from exc
     if not provider_id or not prompt:
         raise HTTPException(status_code=400, detail="Select an image provider and enter a scene prompt.")
+    if decomposition_provider_id not in (FalQwenLayeredProvider.id, GeminiNanoBananaLayeredProvider.id):
+        raise HTTPException(status_code=400, detail="Unknown decomposition provider.")
     run_id = uuid.uuid4().hex
-    run = {"id": run_id, "status": "running", "prompt": prompt, "provider_id": provider_id, "events": [], "debug": {}}
+    run = {
+        "id": run_id, "status": "running", "prompt": prompt, "provider_id": provider_id,
+        "decomposition_provider_id": decomposition_provider_id, "events": [], "debug": {},
+    }
     with _runs_lock:
         _animation_runs[run_id] = run
-    threading.Thread(target=_run_animation_benchmark, args=(run_id, provider_id, prompt, dict(body.get("provider_options") or {})), daemon=True).start()
+    threading.Thread(
+        target=_run_animation_benchmark,
+        args=(run_id, provider_id, decomposition_provider_id, prompt, body.provider_options),
+        daemon=True,
+    ).start()
     return run
 
 
@@ -1530,20 +1558,37 @@ def _estimated_speech_output_cost(provider_id: str, text: str) -> float | None:
     return round(len(text) / 1_000 * rate, 6) if rate is not None else None
 
 
-def _run_animation_benchmark(run_id: str, provider_id: str, prompt: str, provider_options: dict[str, Any]) -> None:
-    """Run the same two-stage base-image + Qwen decomposition pipeline with rich diagnostics."""
+def _run_animation_benchmark(
+    run_id: str,
+    provider_id: str,
+    decomposition_provider_id: str,
+    prompt: str,
+    provider_options: dict[str, JsonValue],
+) -> None:
+    """Generate a base image and send it to the selected decomposition provider."""
     started = time.perf_counter()
     output_dir = ANIMATION_OUTPUT / run_id
     try:
-        output_dir.mkdir(parents=True, exist_ok=False)
         from tools.animation_tool import AnimationTools
 
+        use_nano_banana = decomposition_provider_id == GeminiNanoBananaLayeredProvider.id
+        if use_nano_banana:
+            api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+            if not api_key:
+                raise ImageProviderError("GEMINI_API_KEY or GOOGLE_API_KEY is required for Nano Banana 3.")
+            decomposition_provider = GeminiNanoBananaLayeredProvider(api_key)
+        else:
+            decomposition_provider = FalQwenLayeredProvider()
+
+        output_dir.mkdir(parents=True, exist_ok=False)
         # Keep the bench planner independent from the production theater's
         # story planner while diagnosing structured-output behavior.
         planner_provider_id = str(provider_options.pop("planner_provider", "gemini-3"))
         planner_model = str(provider_options.pop("planner_model", "gemini-3.5-flash-lite"))
         planner = get_text_response_provider(planner_provider_id, {"model": planner_model})
-        plan, planner_debug = AnimationTools.plan_layers_with_provider(planner, prompt)
+        plan, planner_debug = AnimationTools.plan_layers_with_provider(
+            planner, prompt, require_foreground=use_nano_banana,
+        )
         flattened_prompt = AnimationTools._flatten_layer_plan(prompt, plan)
         decomposition_prompt = AnimationTools._decomposition_prompt(prompt, plan)
         with _runs_lock:
@@ -1553,17 +1598,48 @@ def _run_animation_benchmark(run_id: str, provider_id: str, prompt: str, provide
         base_extension = mimetypes.guess_extension(base.mime_type) or ".webp"
         base_filename = f"base{base_extension}"
         (output_dir / base_filename).write_bytes(base.image_bytes)
+        decomposition_request = LayeredImageRequest(
+            image_bytes=base.image_bytes, mime_type=base.mime_type or "image/jpeg",
+            prompt=decomposition_prompt, num_layers=len(plan), aspect_ratio="16:9",
+        )
         with _runs_lock:
-            _animation_runs[run_id]["events"].append({"stage": "decomposing_qwen", "at": time.time(), "base_model": base.model})
-        result = FalQwenLayeredProvider().decompose(LayeredImageRequest(
-            image_bytes=base.image_bytes, mime_type=base.mime_type or "image/jpeg", prompt=decomposition_prompt, num_layers=len(plan)
-        ))
+            _animation_runs[run_id]["events"].append({
+                "stage": "decomposing", "at": time.time(), "base_model": base.model,
+                "decomposition_model": decomposition_provider.model,
+            })
+            if use_nano_banana:
+                _animation_runs[run_id]["debug"]["decomposition_prompt"] = GeminiNanoBananaLayeredProvider.decomposition_prompt(
+                    decomposition_request
+                )
+        decomposition_started = time.perf_counter()
+        result = decomposition_provider.decompose(decomposition_request)
+        decomposition_latency_ms = round((time.perf_counter() - decomposition_started) * 1000, 1)
         layers = []
         for index, (data, mime_type) in enumerate(result.images[:len(plan)]):
             filename = f"layer_{index + 1}{mimetypes.guess_extension(mime_type) or '.webp'}"
             (output_dir / filename).write_bytes(data)
             layers.append({**plan[index], "order": index, "url": f"/benchmark-animations/{run_id}/{filename}", "mime_type": mime_type})
-        manifest = {"id": run_id, "base_url": f"/benchmark-animations/{run_id}/{base_filename}", "layers": layers, "plan": plan, "provider": {"base": base.provider, "base_model": base.model, "qwen_model": "fal-ai/qwen-image-layered", "qwen_request_id": result.request_id, "qwen_usage": result.usage}}
+        manifest = {
+            "id": run_id,
+            "base_url": f"/benchmark-animations/{run_id}/{base_filename}",
+            "layers": layers,
+            "plan": plan,
+            "provider": {
+                "base": base.provider,
+                "base_model": base.model,
+                "decomposition_provider": decomposition_provider_id,
+                "decomposition_model": decomposition_provider.model,
+                "decomposition_request_id": result.request_id,
+                "decomposition_usage": result.usage,
+                "decomposition_latency_ms": decomposition_latency_ms,
+            },
+        }
+        if not use_nano_banana:
+            manifest["provider"].update({
+                "qwen_model": decomposition_provider.model,
+                "qwen_request_id": result.request_id,
+                "qwen_usage": result.usage,
+            })
         (output_dir / "animation.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         with _runs_lock:
             _animation_runs[run_id].update({"status": "completed", "manifest": manifest, "latency_ms": round((time.perf_counter() - started) * 1000, 1)})

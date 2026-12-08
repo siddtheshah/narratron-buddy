@@ -29,6 +29,7 @@ export interface AnimationPromptSpec {
 
 export interface AnimationCatalogResponse {
   readonly providers: readonly AnimationProviderSpec[];
+  readonly decomposition_providers: readonly Pick<AnimationProviderSpec, 'id' | 'name'>[];
   readonly prompts: readonly AnimationPromptSpec[];
 }
 
@@ -38,6 +39,7 @@ export interface AnimationRunPayload {
   readonly latency_ms?: number | null;
   readonly manifest?: AnimationManifest;
   readonly detail?: string;
+  readonly error?: string;
 }
 
 export interface AnimationBenchmarkController {
@@ -58,6 +60,7 @@ function getEl(id: string): HTMLElement | null {
 /** Wires the Animation Benchmark Lab controls, API polling, and animated layer stage. */
 export function initAnimationBenchmark(): AnimationBenchmarkController | null {
   const providerElRaw = getEl('provider');
+  const decompositionProviderEl = getEl('decompositionProvider');
   const promptsEl = getEl('prompts');
   const statusEl = getEl('status');
   const customPromptTextRaw = getEl('customPromptText');
@@ -75,6 +78,7 @@ export function initAnimationBenchmark(): AnimationBenchmarkController | null {
 
   if (
     !(providerElRaw instanceof HTMLSelectElement) ||
+    !(decompositionProviderEl instanceof HTMLSelectElement) ||
     !promptsEl ||
     !statusEl ||
     !(customPromptTextRaw instanceof HTMLTextAreaElement ||
@@ -337,6 +341,9 @@ export function initAnimationBenchmark(): AnimationBenchmarkController | null {
         providerEl.add(new Option(p.name, p.id)),
       );
     }
+    for (const provider of data.decomposition_providers) {
+      decompositionProviderEl.add(new Option(provider.name, provider.id));
+    }
 
     data.prompts.forEach((p: AnimationPromptSpec, index: number): void => {
       const input = document.createElement('input');
@@ -367,9 +374,10 @@ export function initAnimationBenchmark(): AnimationBenchmarkController | null {
     const selected = document.querySelector<HTMLInputElement>('input[name="prompt-choice"]:checked');
     const body: {
       provider_id: string;
+      decomposition_provider_id: string;
       prompt?: string;
       prompt_id?: string;
-    } = { provider_id: providerEl.value };
+    } = { provider_id: providerEl.value, decomposition_provider_id: decompositionProviderEl.value };
 
     if (useCustomPrompt.checked) {
       if (!custom) {
@@ -392,6 +400,7 @@ export function initAnimationBenchmark(): AnimationBenchmarkController | null {
 
     let run = (await response.json()) as AnimationRunPayload;
     if (!response.ok) {
+      statusEl.textContent = run.detail ?? 'Could not start the benchmark.';
       debugEl.textContent = JSON.stringify(run, null, 2);
       runBtn.disabled = false;
       return;
@@ -404,7 +413,7 @@ export function initAnimationBenchmark(): AnimationBenchmarkController | null {
         run.status === 'completed'
           ? `Completed${seconds}.`
           : run.status === 'failed'
-            ? `Failed${seconds}.`
+            ? `Failed${seconds}. ${run.error ?? ''}`.trim()
             : run.status;
       debugEl.textContent = JSON.stringify(run, null, 2);
 

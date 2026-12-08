@@ -48,6 +48,10 @@ test.describe('Testlab Animation Benchmark TS module', () => {
           contentType: 'application/json',
           body: JSON.stringify({
             providers: [{ id: 'gemini-anim', name: 'Gemini Animation', status: 'available' }],
+            decomposition_providers: [
+              { id: 'fal-qwen-image-layered', name: 'Qwen Image Layered (FAL)' },
+              { id: 'gemini-nano-banana-3', name: 'Nano Banana 3 (Gemini)' },
+            ],
             prompts: [
               { id: 'forest-path', title: 'Forest Path', prompt: 'Sunlit forest canopy' },
               { id: 'coastal-light', title: 'Coastal Light', prompt: 'Waves at dusk' },
@@ -58,6 +62,11 @@ test.describe('Testlab Animation Benchmark TS module', () => {
       }
 
       if (req.method() === 'POST' && url.pathname === '/api/animation-benchmark/runs') {
+        expect(req.postDataJSON()).toEqual({
+          provider_id: 'gemini-anim',
+          decomposition_provider_id: 'gemini-nano-banana-3',
+          prompt_id: 'forest-path',
+        });
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -94,6 +103,13 @@ test.describe('Testlab Animation Benchmark TS module', () => {
                   description: 'Soft ambient spores',
                   url: '/assets/layer1.png',
                 },
+                {
+                  order: 2,
+                  name: 'Foreground Ferns',
+                  effect: 'sway',
+                  description: 'Ferns framing the path',
+                  url: '/assets/layer2.png',
+                },
               ],
             },
           }),
@@ -117,13 +133,16 @@ test.describe('Testlab Animation Benchmark TS module', () => {
 
     // Reset to preset prompt and run benchmark
     await page.locator('input[name="prompt-choice"][value="forest-path"]').check();
+    const decompositionProvider = page.getByLabel('Decomposition provider');
+    await expect(decompositionProvider).toHaveValue('fal-qwen-image-layered');
+    await decompositionProvider.selectOption({ label: 'Nano Banana 3 (Gemini)' });
     await page.locator('#run').click();
 
     await expect(page.locator('#status')).toHaveText('Completed in 1.45 s.');
-    await expect(page.locator('#layerCountBadge')).toHaveText('2 layers');
-    await expect(page.locator('#activeFilterBadge')).toHaveText('All Layers (2)');
-    await expect(page.locator('#stage img')).toHaveCount(2);
-    await expect(page.locator('#layerFilterList .layer-card')).toHaveCount(2);
+    await expect(page.locator('#layerCountBadge')).toHaveText('3 layers');
+    await expect(page.locator('#activeFilterBadge')).toHaveText('All Layers (3)');
+    await expect(page.locator('#stage img')).toHaveCount(3);
+    await expect(page.locator('#layerFilterList .layer-card')).toHaveCount(3);
 
     // Solo second layer
     await page.locator('.layer-card').nth(1).locator('.solo-btn').click();
@@ -137,7 +156,7 @@ test.describe('Testlab Animation Benchmark TS module', () => {
 
     // Back to all layers
     await page.locator('#btnAllLayers').click();
-    await expect(page.locator('#activeFilterBadge')).toHaveText('All Layers (2)');
-    await expect(page.locator('#stage img')).toHaveCount(2);
+    await expect(page.locator('#activeFilterBadge')).toHaveText('All Layers (3)');
+    await expect(page.locator('#stage img')).toHaveCount(3);
   });
 });

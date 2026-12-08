@@ -56,6 +56,10 @@ class AnimationLayerPlanResponse(BaseModel):
     foreground: AnimationLayer | None = None
 
 
+class ThreeLayerPlanResponse(AnimationLayerPlanResponse):
+    foreground: AnimationLayer
+
+
 ANIMATION_EFFECTS_DOCUMENTATION = (
     "AVAILABLE LAYER ANIMATION EFFECTS:\n"
     "- none: Fixed static content (always use for background layers).\n"
@@ -773,26 +777,46 @@ class AnimationProvider:
     def plan_layers_with_provider(
         text_response_provider: TextResponseProvider,
         scene_prompt: str,
+        *,
+        require_foreground: bool = False,
     ) -> tuple[list[dict[str, str]], dict[str, JsonValue]]:
-        """Use the text provider to return the exact layer grounding for Qwen.
+        """Use the text provider to return the layer grounding for decomposition.
 
         There is intentionally no heuristic or recovery plan: a valid LLM plan
         is a prerequisite to creating a layered animation.
         """
+        layer_count_instruction = (
+            "Return exactly one background, one subject, and one foreground."
+            if require_foreground else
+            "Return exactly one required background, one required subject, and an optional "
+            "foreground (null when there is no near-camera occluder)."
+        )
+        foreground_instruction = (
+            "FOREGROUND: only close-to-camera objects that visibly overlap or frame the subject, "
+            "such as leaves, grass, smoke, rain, or nearby waves; otherwise use null."
+        )
+        if require_foreground:
+            foreground_instruction = (
+                "FOREGROUND: Prefer close-to-camera objects that visibly overlap or frame the subject, "
+                "such as leaves, grass, smoke, rain, or nearby waves. If nothing overlaps the subject, "
+                "select an existing distinct prop or region that can be isolated as the third layer. "
+                "Exclude it from the background and subject."
+            )
+        response_schema = ThreeLayerPlanResponse if require_foreground else AnimationLayerPlanResponse
         request = TextResponseRequest(
             prompt=(
-                "Plan a clean, semantic transparent-layer stack for a locally animated 2D scene. Return exactly one required background, one required subject, "
-                "and an optional foreground (null when there is no near-camera occluder). Descriptions must be concise (14 words or fewer).\n"
+                "Plan a clean, semantic transparent-layer stack for a locally animated 2D scene. "
+                f"{layer_count_instruction} Descriptions must be concise (14 words or fewer).\n"
                 "BACKGROUND: combine the entire static environment behind the focal subject into one layer—never split it into sky, coast, sea, terrain, buildings, or lighting layers. Its effect must be none.\n"
                 "SUBJECT: the single focal character, creature, vehicle, or landmark, including attached parts and immediately associated light. Do not make a second subject layer.\n"
-                "FOREGROUND: only close-to-camera objects that visibly overlap or frame the subject, such as leaves, grass, smoke, rain, or nearby waves; otherwise use null.\n\n"
+                f"{foreground_instruction}\n\n"
                 f"{ANIMATION_EFFECTS_DOCUMENTATION}\n\n"
                 "Do not invent scene elements. Return JSON only.\n\n"
                 f"Scene prompt:\n{scene_prompt}"
             ),
             temperature=0.1,
             max_output_tokens=512,
-            response_schema=AnimationLayerPlanResponse,
+            response_schema=response_schema,
         )
         # A truncated structured response is an upstream-model failure, not a
         # reason to manufacture a plan. Retry once with the same constrained
@@ -806,7 +830,7 @@ class AnimationProvider:
             )
             response = text_response_provider.generate(request)
         parsed = response.parsed
-        draft = AnimationLayerPlanResponse.model_validate(parsed)
+        draft = response_schema.model_validate(parsed)
         plan = [
             {"name": "background", **draft.background.model_dump()},
             {"name": "subject", **draft.subject.model_dump()},
