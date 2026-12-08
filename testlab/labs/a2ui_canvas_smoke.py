@@ -1,8 +1,7 @@
-"""Run one real provider call that creates and validates two A2UI health bars.
+"""Generate and validate two knight health bars in an isolated temporary theater.
 
-Usage:
-    python testlab/labs/a2ui_canvas_smoke.py
-    python testlab/labs/a2ui_canvas_smoke.py --image testlab/assets/images/trace-knight-sword.png
+From the repository root, run ``uv run python testlab/labs/a2ui_canvas_smoke.py``.
+Add ``--image testlab/assets/images/trace-knight-sword.png`` to supply a canvas image.
 """
 
 from __future__ import annotations

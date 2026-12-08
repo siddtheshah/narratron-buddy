@@ -1,17 +1,30 @@
 """Local adventure runner for testing narrative consistency with real story planning and mocked peripherals.
 
+Open ``/adventure-runner``, start a session, and choose the Game tab to play the
+adventure's ``game/game.yaml`` (or ``game.yml`` or ``game.json``). The runner copies
+the game package into an isolated theater and shares its live game state with the
+story responder and planner. Player moves use the main canvas runtime's validation,
+revision checks, and planner callbacks. Moves and resulting narration appear in
+session history. Reset reloads the package into a fresh game.
+
+The CLI autoplayer can submit in-character text or use an enabled game control.
+It receives the visible game panel, including enabled buttons, their exact
+arguments, and the current revision. Game moves run as the player, and the story
+planner controls Narratron actions. Autoplay waits for queued planning before
+choosing its next move and never retries a committed game move.
+
 Usage:
     # Interactive CLI mode:
-    python testlab/labs/adventure_runner.py --adventure example_adventure
+    uv run python testlab/labs/adventure_runner.py --adventure example_adventure
 
     # Non-interactive smoke test:
-    python testlab/labs/adventure_runner.py --adventure example_adventure --smoke
+    uv run python testlab/labs/adventure_runner.py --adventure example_adventure --smoke
 
     # Autonomous player mode (Autoplay):
-    python testlab/labs/adventure_runner.py --adventure example_adventure --autoplay --turns 10
+    uv run python testlab/labs/adventure_runner.py --adventure example_adventure --autoplay --turns 10
 
     # Autoplay with custom directives and persona:
-    python testlab/labs/adventure_runner.py --adventure example_adventure --autoplay --turns 20 \
+    uv run python testlab/labs/adventure_runner.py --adventure example_adventure --autoplay --turns 20 \
         --autoplay-instructions "Play in a realistic style: cautious, pragmatic mortal assistant prioritizing survival."
 """
 

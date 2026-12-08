@@ -1,4 +1,12 @@
-/** Music Provider Bench page controller: catalog, adapter options, SSE progress, polling, gallery, and notes. */
+/**
+ * The Music Provider Bench runs regular generators and the "TEST ONLY: Generate
+ * base + audio adapter" fixture. For an A/B run, choose Lyria as the base and
+ * Stable Audio 3 Small Music Base A2A (FAL) as the adapter. Lower source noise
+ * preserves more of the Lyria track. Set FAL_API_KEY alongside the Lyria/Gemini key.
+ *
+ * The fixture generates a fresh base track for each run. In production, music
+ * variants pass a previously generated or stored track to MusicAdapter.
+ */
 
 export interface MusicProviderSpec {
   readonly id: string;

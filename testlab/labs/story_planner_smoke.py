@@ -1,7 +1,6 @@
 """Run one real Vertex-backed Story Planner turn outside the Test Lab web UI.
 
-Usage:
-    python testlab/labs/story_planner_smoke.py
+From the repository root, run ``uv run python testlab/labs/story_planner_smoke.py``.
 """
 
 from __future__ import annotations

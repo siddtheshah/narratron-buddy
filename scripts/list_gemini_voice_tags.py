@@ -1,6 +1,6 @@
 """Print the filter values available in Gemini's Extended Voice Library.
 
-Run with ``uv run python testlab/list_gemini_voice_tags.py`` after setting
+Run with ``uv run python scripts/list_gemini_voice_tags.py`` after setting
 ``GEMINI_API_KEY`` or ``GOOGLE_API_KEY``. The script never prints the key.
 """
 

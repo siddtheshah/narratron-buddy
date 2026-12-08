@@ -1,4 +1,25 @@
-"""HTTP entry points for the isolated game harness."""
+"""HTTP entry points for manual play and scenario replay in Game Testing Lab.
+
+Start the server with ``uv run python -m testlab`` and open ``/game-lab``. Choose
+a workspace ``game.yaml``, ``game.yml``, or ``game.json``, a text provider, an
+optional model override, and a player scenario. The default model is
+``gemini-3.5-flash-lite``.
+
+Load fresh game snapshots the package for an isolated session and uses the canvas
+game renderer, including its board, buttons, selection, confirmations, and disabled
+controls. Triggering moves run the AI response sequence automatically. Inspect the
+model state, AI explanations, and full transcript alongside the game, or download
+the session JSON. On an AI failure, the panel displays the error and preserves
+the last committed state. Load a fresh game to pick up changes in the source
+package. Close session cleans up its temporary files. Creating a session also
+cleans up idle sessions older than one hour.
+
+Automated scenario validation replays steps in a separate temporary game. The
+default checkers scenario selects a piece and makes an opening move. The JSON
+report shows prompts, raw replies, committed AI actions with revisions,
+before and after state, timings, and errors. See ``game_harness.py`` for the CLI
+and scenario format.
+"""
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory

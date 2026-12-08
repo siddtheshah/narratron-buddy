@@ -2,6 +2,15 @@
 
 Run with ``uv run python -m testlab.labs.game_harness --help``.
 """
+
+# Run the checkers scenario from the repository root with this command:
+# uv run python -m testlab.labs.game_harness --game adventures/example_adventure/game/game.yaml --scenario testlab/assets/scenarios/checkers.json --provider gemini-3 --output output/game-test/report.json
+# Live runs use provider configuration and credentials from .env. The default
+# model is gemini-3.5-flash-lite. Override it with --model. Exit status is 0 on
+# pass and 1 on failure.
+# Offline checks:
+# uv run pytest -n 0 testlab/labs/game_harness_test.py testlab/labs/game_lab_test.py
+
 from __future__ import annotations
 
 import argparse
@@ -46,15 +55,22 @@ class Move(GameModel):
 
 
 class PlayerStep(GameModel):
+    # Action names and arguments come from the loaded game package. For checkers,
+    # a move may use {"name": "move", "arguments": {"source": 40, "target": 33}}.
     move: Move
+    # Defaults to one committed AI action if a triggering move makes an AI action
+    # available, and zero otherwise.
     min_ai_actions: int | None = Field(default=None, ge=0, le=32)
+    # Compare only the listed full-state fields after the AI response sequence.
     expected_state: dict[str, JsonValue] = Field(default_factory=dict)
+    # Require the AI to have no remaining available actions at the end of the turn.
     require_quiescent: bool = False
 
 
 class GameScenario(GameModel):
     name: str = "player-moves"
     steps: list[PlayerStep] = Field(min_length=1, max_length=100)
+    # Limit the number of committed AI actions for each player step.
     max_ai_actions: int = Field(default=8, ge=1, le=32)
 
 
@@ -110,7 +126,16 @@ def play_turn(
     max_ai_actions: int = 8,
     player_action: GameAction | None = None,
 ) -> TurnTrace:
-    """Apply one player move and its AI reactions to an existing isolated game."""
+    """Apply one player move and its AI reactions to an existing isolated game.
+
+    Generation requires a triggering move and at least one available Narratron
+    action. Each request includes the package's Narratron instructions, projected
+    model state, current revision, and available action contracts. The provider
+    returns a structured action and a nonempty explanation. Production GameState
+    checks the actor, parameters, guards, state schema, invariants, and views before
+    the next request sees the updated state. A null action ends the sequence, and
+    the action budget caps the number of committed reactions.
+    """
     assert game.program is not None
     trace = TurnTrace(player=step.move, before=json.loads(json.dumps(game.state)))
     started = perf_counter()
@@ -207,8 +232,10 @@ def run_game_test(
 ) -> GameReport:
     """Start a fresh temporary game; never modify the source package or theater saves.
 
-    This tests model action selection directly, without the story planner scheduler.
-    A failure stops the scenario, retaining all preceding committed moves in the trace.
+    This evaluates model action selection through the text provider. Story planner
+    scheduling, the heartbeat queue, and strategic playing strength are outside the
+    scope of replay. The first failure stops the scenario and records the current
+    state. A passing scenario must exercise at least one AI response.
     """
     report = GameReport(scenario=scenario.name)
     try:

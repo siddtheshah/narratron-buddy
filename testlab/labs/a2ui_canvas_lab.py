@@ -1,4 +1,10 @@
-"""Reusable A2UI Canvas smoke-test helpers for Test Lab and CLI diagnostics."""
+"""Run isolated A2UI generation turns for the browser lab and CLI smoke test.
+
+Open ``/a2ui-canvas`` to choose a model, canvas request, optional workspace-local
+image, expected surface count, and optional persistence expectation. The browser
+starts with a general canvas prompt. The CLI smoke test uses the two-knight
+health-bar fixture.
+"""
 
 from __future__ import annotations
 

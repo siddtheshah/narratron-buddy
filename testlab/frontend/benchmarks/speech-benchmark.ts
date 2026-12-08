@@ -1,4 +1,15 @@
-/** Speech Provider Bench page controller: provider/dialogue selection, voice options, polling, and audio playback. */
+/**
+ * The Speech Provider Bench compares Gemini 3.8 Flash TTS, ByteDance Seed Speech
+ * v2 on FAL, and Chirp 3 HD with fixed narrative dialogue. Gemini presets use
+ * sustained delivery directions and transcript-level tags such as <short pause>.
+ * Set GEMINI_API_KEY for Gemini and FAL_API_KEY for Seed Speech.
+ *
+ * Enter bare tags such as female or male in a provider card's Voice tags / filters
+ * field to benchmark automatic voice selection. Gemini also accepts Extended Voice
+ * Library filters such as female, accent=General American, persona=Storyteller & Narrator.
+ * Each result reports the selected voice ID. With GEMINI_API_KEY set, run
+ * `uv run python scripts/list_gemini_voice_tags.py` to list available filter values.
+ */
 
 export interface SpeechProviderSpec {
   readonly id: string;

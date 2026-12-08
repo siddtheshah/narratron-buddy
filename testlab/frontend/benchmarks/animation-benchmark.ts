@@ -1,4 +1,14 @@
-/** Animation Benchmark Lab page controller: catalog loading, run polling, layer filters, and CSS motion loop. */
+/**
+ * To compare layer decomposition at /animation-benchmark, choose a scene and a
+ * base image provider, then select Nano Banana 3 (Gemini) as the decomposition
+ * provider. It uses GEMINI_API_KEY or GOOGLE_API_KEY and requests three aligned
+ * 1K PNG layers in one Gemini Interactions API call. Qwen Image Layered uses
+ * FAL_API_KEY and can decompose the same scene for comparison.
+ *
+ * Use the layer filters and Base Image view to inspect cutout edges and alignment.
+ * The debug trace records decomposition latency and token usage.
+ * See https://aistudio.google.com/docs/image-generation#layer-decomposition.
+ */
 
 import { layerCssTransform } from '/static/generated/shared/animation-effects.js';
 
