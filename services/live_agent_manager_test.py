@@ -9,7 +9,7 @@ import time
 import unittest
 from collections.abc import AsyncGenerator, Iterator
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call as mock_call, patch
 
 import pytest
 
@@ -753,6 +753,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
 
         with (
             patch("services.live_agent_manager.get_theater_config", return_value=config),
+            patch("services.live_agent_manager.get_app_config", return_value={"speech": config["speech"]}),
             patch(
                 "services.live_agent_manager.get_speech_provider",
                 return_value=configured_provider,
@@ -807,6 +808,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
 
         with (
             patch("services.live_agent_manager.get_theater_config", return_value=config),
+            patch("services.live_agent_manager.get_app_config", return_value={"speech": config["speech"]}),
             patch(
                 "services.live_agent_manager.get_speech_provider",
                 return_value=configured_provider,
@@ -836,7 +838,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
     @patch("services.live_agent_manager.create_tool_bundle_for_session")
     @patch("services.live_agent_manager.LiveAgentSession.start_background_tasks")
     @patch("services.live_agent_manager.create_agent")
-    def test_creates_session_with_separate_character_and_narration_speech_providers(
+    def test_app_speech_providers_ignore_legacy_theater_overrides(
         self, mock_create_agent: MagicMock, mock_tasks: MagicMock, mock_create_bundle: MagicMock
     ) -> None:
         mock_agent = MagicMock()
@@ -850,11 +852,11 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         gemini_provider = MagicMock(id="gemini-flash-tts")
         chirp_provider = MagicMock(id="google-chirp-3-hd")
 
-        def mock_get_provider(provider_id: str, options: dict[str, str]) -> MagicMock:
-            if provider_id == "google-chirp-3-hd":
-                return chirp_provider
-            return gemini_provider
-
+        app_speech = {
+            "provider": "gemini-flash-tts",
+            "model": "gemini-3.8-flash-lite-tts",
+            "narration_provider": "google-chirp-3-hd",
+        }
         config = {
             "story_planning": {
                 "adventure_mode": True,
@@ -862,15 +864,21 @@ class TestLiveAgentSessionManager(unittest.TestCase):
                 "narration_voicing": True,
             },
             "speech": {
-                "character_provider": "gemini-flash-tts",
-                "narration_provider": "google-chirp-3-hd",
+                "character_provider": "fal-seed-speech",
                 "narration_voice": "en-US-Chirp3-HD-Kore",
+                "max_attempts": 99,
+                "voice_language_code": "en-GB",
+                **app_speech,
             },
         }
 
         with (
             patch("services.live_agent_manager.get_theater_config", return_value=config),
-            patch("services.live_agent_manager.get_speech_provider", side_effect=mock_get_provider),
+            patch("services.live_agent_manager.get_app_config", return_value={"speech": app_speech}),
+            patch(
+                "services.live_agent_manager.get_speech_provider",
+                side_effect=[gemini_provider, chirp_provider],
+            ) as get_provider,
         ):
             manager = LiveAgentSessionManager(
                 music_catalog=MagicMock(spec=MusicCatalog),
@@ -882,6 +890,11 @@ class TestLiveAgentSessionManager(unittest.TestCase):
                 theater_id="separate-providers",
             )
 
+        provider_options = {**app_speech, "voice_language_code": "en-GB"}
+        self.assertEqual(get_provider.call_args_list, [
+            mock_call("gemini-flash-tts", provider_options),
+            mock_call("google-chirp-3-hd", provider_options),
+        ])
         canvas_manager.story.enable_scene_speech.assert_called_once_with(
             gemini_provider,
             accent_augmentation=True,
@@ -889,7 +902,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
             character_voicing=True,
             narration_voicing=True,
             narration_provider=chirp_provider,
-            narration_voice="en-US-Chirp3-HD-Kore",
+            narration_voice=None,
         )
 
     @patch("services.live_agent_manager.create_tool_bundle_for_session")

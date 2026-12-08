@@ -134,7 +134,3 @@ speech:
     gender_augmentation: true
     # When true, synthesizes scene narration using the speech provider.
     narration_voicing: false
-    # Speech provider for character dialogue (defaults to provider, e.g. "gemini-flash-tts").
-    character_provider: null
-    # Speech provider for scene narration (e.g. "google-chirp-3-hd").
-    narration_provider: null

@@ -31,7 +31,7 @@ from services.preloaded_in_memory_artifact_service import PreloadedInMemoryArtif
 from services.priority_live_request_queue import PriorityLiveRequestQueue
 from services.music_catalog import MusicCatalog
 from storage.database import DatabaseManager
-from utils.config_loader import get_theater_config
+from utils.config_loader import get_app_config, get_theater_config
 from components.canvas.canvas_state_service import CanvasStateService
 from components.canvas.canvas_state_manager import CanvasStateManager
 from components.theater_manager import TheaterManager
@@ -1555,21 +1555,26 @@ class LiveAgentSessionManager:
         )
 
         if char_voicing or narr_voicing:
+            app_speech = get_app_config().get("speech", {})
+            provider_options = dict(app_speech)
+            if "voice_language_code" in speech_dict:
+                provider_options.setdefault("voice_language_code", speech_dict["voice_language_code"])
+
             char_provider_id = str(
-                speech_dict.get("character_provider")
-                or speech_dict.get("provider")
+                app_speech.get("character_provider")
+                or app_speech.get("provider")
                 or "gemini-flash-tts"
             )
             narr_provider_id = str(
-                speech_dict.get("narration_provider")
-                or speech_dict.get("character_provider")
-                or speech_dict.get("provider")
+                app_speech.get("narration_provider")
+                or app_speech.get("character_provider")
+                or app_speech.get("provider")
                 or "google-chirp-3-hd"
             )
 
-            primary_provider = get_speech_provider(char_provider_id, speech_dict)
+            primary_provider = get_speech_provider(char_provider_id, provider_options)
             narration_provider = (
-                get_speech_provider(narr_provider_id, speech_dict)
+                get_speech_provider(narr_provider_id, provider_options)
                 if narr_voicing and narr_provider_id != char_provider_id
                 else primary_provider
             )
@@ -1589,7 +1594,7 @@ class LiveAgentSessionManager:
                 character_voicing=char_voicing,
                 narration_voicing=narr_voicing,
                 narration_provider=narration_provider,
-                narration_voice=str(speech_dict.get("narration_voice") or "").strip() or None,
+                narration_voice=str(app_speech.get("narration_voice") or "").strip() or None,
             )
         theater = self.theater_manager.theater(theater_id)
         tool_bundle = create_tool_bundle_for_session(
