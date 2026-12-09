@@ -19,6 +19,11 @@
     .custom-panel-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
     .custom-prompt-input{width:100%;min-height:72px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#0b0e1c;color:var(--ink);font:inherit;font-size:.88rem;resize:vertical;box-sizing:border-box}
     .custom-prompt-input:focus{outline:2px solid var(--accent);border-color:transparent}
+    .prompt-controls,.prompt-settings{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+    .prompt-field{display:flex;align-items:center;gap:8px}
+    .prompt-controls select{border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:#111528;color:var(--ink);font:inherit}
+    .prompt-settings{margin-top:12px}
+    .prompt-grid .choice[hidden]{display:none}
   </style>
 </head>
 <body>
@@ -29,8 +34,33 @@
   <section class="panel"><h2 class="section-title">Providers</h2><div id="providers" class="provider-grid"></div></section>
   <section class="panel">
     <h2 class="section-title">Prompts</h2>
-    <div class="actions" style="margin-top:0"><button id="selectAll" type="button">Select all prompts</button><button id="deselectAll" type="button" style="background:#252d4a">Deselect all</button><label class="status">Runs per provider/prompt <input id="repetitions" type="number" min="1" max="20" value="1" style="width:58px;margin-left:6px"></label><span id="referenceCountStatus" class="status">Includes reference-aware prompts.</span></div>
+    <div class="prompt-controls">
+      <div class="prompt-field">
+        <label for="promptDifficulty">Difficulty</label>
+        <select id="promptDifficulty">
+          <option value="all">All difficulties</option>
+          <option value="easy">Easy</option>
+          <option value="medium">Medium</option>
+          <option value="hard">Hard</option>
+        </select>
+      </div>
+      <div class="prompt-field">
+        <label for="promptSort">Sort by difficulty</label>
+        <select id="promptSort">
+          <option value="ascending">Easiest first</option>
+          <option value="descending">Hardest first</option>
+        </select>
+      </div>
+      <button id="selectAll" type="button">Select all prompts</button>
+      <button id="deselectAll" type="button" style="background:#252d4a">Deselect all</button>
+    </div>
+    <div class="prompt-settings">
+      <label class="status">Runs per provider/prompt <input id="repetitions" type="number" min="1" max="20" value="1" style="width:58px;margin-left:6px"></label>
+      <span id="promptSelectionStatus" class="status" role="status"></span>
+      <span id="referenceCountStatus" class="status"></span>
+    </div>
     <div id="prompts" class="prompt-grid" style="margin-top:14px"></div>
+    <p id="noMatchingPrompts" class="status" hidden>No prompts match this difficulty.</p>
     <div class="custom-panel">
       <div class="custom-panel-header">
         <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer">

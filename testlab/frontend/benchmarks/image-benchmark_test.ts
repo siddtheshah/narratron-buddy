@@ -21,7 +21,7 @@ interface RecordedImageRunRequest {
 }
 
 test.describe('Testlab Image Provider Bench TS module', () => {
-  test('renders catalog options, routing badges, provider detail stats, lightbox, and notes', async ({
+  test('filters and sorts prompts, runs a benchmark, and reviews its gallery', async ({
     canvas,
     page,
   }): Promise<void> => {
@@ -89,6 +89,7 @@ test.describe('Testlab Image Provider Bench TS module', () => {
                   title: 'Cinematic Scene',
                   dimension: 'Composition',
                   prompt: 'A moonlit caravan crossing a misty stone bridge.',
+                  difficulty: 'easy',
                   reference_count: 2,
                 },
                 {
@@ -96,6 +97,15 @@ test.describe('Testlab Image Provider Bench TS module', () => {
                   title: 'Dynamic Worm Angle',
                   dimension: 'Dynamic perspective',
                   prompt: "A worm's-eye view of towering clockwork spires.",
+                  difficulty: 'hard',
+                  reference_count: 0,
+                },
+                {
+                  id: 'readable-sign',
+                  title: 'Readable Sign',
+                  dimension: 'Typography',
+                  prompt: 'A bookstore sign reading MOON & MOSS.',
+                  difficulty: 'medium',
                   reference_count: 0,
                 },
               ],
@@ -189,9 +199,15 @@ test.describe('Testlab Image Provider Bench TS module', () => {
 
     await page.goto(`${CANVAS_ORIGIN}/image-benchmark`);
 
-    await expect(page.locator('#selectAll')).toHaveText('Select all 2');
+    const visiblePromptTitles = page.locator('#prompts .choice:visible strong');
+    const promptSelection = page.locator('#promptSelectionStatus');
+    const sort = page.getByLabel('Sort by difficulty');
+    const difficulty = page.getByLabel('Difficulty', { exact: true });
+
+    await expect(visiblePromptTitles).toHaveText(['1. Cinematic Scene', '3. Readable Sign', '2. Dynamic Worm Angle']);
+    await expect(page.locator('#selectAll')).toHaveText('Select all 3');
     await expect(page.locator('#referenceCountStatus')).toHaveText(
-      'Includes 1 reference-aware prompts.',
+      '1 reference-aware prompt shown',
     );
     await expect(
       page.locator('[data-provider-id="openai-gpt-image-flare"][data-provider-option="quality"]'),
@@ -200,8 +216,22 @@ test.describe('Testlab Image Provider Bench TS module', () => {
       page.locator('[data-provider-id="hybrid-flux-gemini"][data-provider-option="classifier_model"]'),
     ).toHaveValue('gemini-2.5-flash-lite');
 
-    // Validation message when no prompts selected
+    await sort.selectOption('descending');
+    await expect(visiblePromptTitles).toHaveText(['2. Dynamic Worm Angle', '3. Readable Sign', '1. Cinematic Scene']);
+    await expect(page.locator('#prompts .choice:visible .pill').first()).toHaveText('Hard');
+    await difficulty.selectOption('hard');
+    await expect(visiblePromptTitles).toHaveText(['2. Dynamic Worm Angle']);
+    await expect(promptSelection).toHaveText('1 selected (1 hidden by filter)');
+    await page.getByRole('button', { name: 'Select all shown (1)' }).click();
+    await expect(promptSelection).toHaveText('2 selected (1 hidden by filter)');
+    await difficulty.selectOption('all');
+    await expect(page.locator('#prompts input[value="dynamic-worm-angle"]')).toBeChecked();
+    await expect(page.locator('#prompts input[value="cinematic-scene"]')).toBeChecked();
+    await expect(page.locator('#prompts input[value="readable-sign"]')).not.toBeChecked();
+
+    await difficulty.selectOption('hard');
     await page.locator('#deselectAll').click();
+    await expect(promptSelection).toHaveText('0 selected');
     await page.locator('#run').click();
     await expect(page.locator('#status')).toContainText('Select an available provider');
 
@@ -217,6 +247,7 @@ test.describe('Testlab Image Provider Bench TS module', () => {
     await expect(page.locator('#galleryResults')).toContainText('Stayed → openai-gpt-image-flare');
 
     expect(runRequests).toHaveLength(1);
+    expect(runRequests[0].prompt_ids).toEqual([]);
     expect(runRequests[0].custom_prompts).toEqual([
       {
         prompt: 'Brass astrolabe over misty falls.',

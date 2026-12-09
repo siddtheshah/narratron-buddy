@@ -5,10 +5,20 @@ from testlab.server import app, _estimated_output_cost
 from testlab import server
 
 
-def test_image_prompt_catalog():
+def test_image_prompt_catalog() -> None:
     catalog = prompt_catalog()
-    assert len(catalog) >= 14
     assert catalog[0]["id"] == "cinematic-scene"
+    assert {entry["difficulty"] for entry in catalog} == {"easy", "medium", "hard"}
+    hard_ids = {entry["id"] for entry in catalog if entry["difficulty"] == "hard"}
+    assert {
+        "instruction-depth",
+        "dynamic-worm-angle",
+        "tiered-spatial-placement",
+        "aerial-chase-layout",
+        "depth-occlusion-stack",
+        "under-bed-flashlight",
+        "ice-rink-shoulder-slide",
+    } <= hard_ids
 
     prompt = get_prompt("cinematic-scene")
     assert prompt.id == "cinematic-scene"
@@ -29,7 +39,7 @@ def test_image_prompt_catalog():
     assert "relative depth" in depth_prompt.prompt
 
 
-def test_testlab_server_image_benchmark_routes():
+def test_testlab_server_image_benchmark_routes() -> None:
     client = TestClient(app)
 
     response = client.get("/image-benchmark")
@@ -39,7 +49,7 @@ def test_testlab_server_image_benchmark_routes():
     catalog_response = client.get("/api/image-benchmark/catalog")
     assert catalog_response.status_code == 200
     data = catalog_response.json()
-    assert "prompts" in data
+    assert data["prompts"] == prompt_catalog()
     assert "providers" in data
     assert any(p["id"] == "gemini" for p in data["providers"])
     assert any(p["id"] == "hybrid-flux-gemini" for p in data["providers"])

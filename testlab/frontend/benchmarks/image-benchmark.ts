@@ -20,9 +20,25 @@ export interface ImagePromptSpec {
   readonly reference_count?: number;
 }
 
+const PROMPT_DIFFICULTIES = {
+  easy: { label: 'Easy', rank: 0 },
+  medium: { label: 'Medium', rank: 1 },
+  hard: { label: 'Hard', rank: 2 },
+} as const;
+
+interface CatalogImagePromptSpec extends ImagePromptSpec {
+  readonly difficulty: keyof typeof PROMPT_DIFFICULTIES;
+}
+
+interface PromptChoice {
+  readonly prompt: CatalogImagePromptSpec;
+  readonly card: HTMLLabelElement;
+  readonly input: HTMLInputElement;
+}
+
 export interface ImageCatalogResponse {
   readonly providers: readonly ImageProviderSpec[];
-  readonly prompts: readonly ImagePromptSpec[];
+  readonly prompts: readonly CatalogImagePromptSpec[];
 }
 
 export interface ImageCustomPromptInput {
@@ -155,6 +171,10 @@ function makeOptionSelect(
 export function initImageBenchmark(): ImageBenchmarkController | null {
   const providersEl = document.getElementById('providers');
   const promptsEl = document.getElementById('prompts');
+  const promptDifficultySelect = document.getElementById('promptDifficulty');
+  const promptSortSelect = document.getElementById('promptSort');
+  const promptSelectionStatusEl = document.getElementById('promptSelectionStatus');
+  const noMatchingPromptsEl = document.getElementById('noMatchingPrompts');
   const selectAllBtn = document.getElementById('selectAll');
   const deselectAllBtn = document.getElementById('deselectAll');
   const repetitionsInput = document.getElementById('repetitions');
@@ -179,6 +199,10 @@ export function initImageBenchmark(): ImageBenchmarkController | null {
   if (
     !(providersEl instanceof HTMLElement) ||
     !(promptsEl instanceof HTMLElement) ||
+    !(promptDifficultySelect instanceof HTMLSelectElement) ||
+    !(promptSortSelect instanceof HTMLSelectElement) ||
+    !(promptSelectionStatusEl instanceof HTMLElement) ||
+    !(noMatchingPromptsEl instanceof HTMLElement) ||
     !(selectAllBtn instanceof HTMLButtonElement) ||
     !(deselectAllBtn instanceof HTMLButtonElement) ||
     !(repetitionsInput instanceof HTMLInputElement) ||
@@ -204,6 +228,7 @@ export function initImageBenchmark(): ImageBenchmarkController | null {
   }
 
   let catalog: ImageCatalogResponse | null = null;
+  let promptChoices: PromptChoice[] = [];
   let currentRun: ImageRunPayload | null = null;
   let pollTimer: number | null = null;
   let galleryPage = 0;
@@ -244,14 +269,41 @@ export function initImageBenchmark(): ImageBenchmarkController | null {
     lightboxImageEl.removeAttribute('src');
   };
 
+  const updatePromptSelectionStatus = (): void => {
+    const selected = promptChoices.filter(({ input }) => input.checked);
+    const hiddenCount = selected.filter(({ card }) => card.hidden).length;
+    promptSelectionStatusEl.textContent = hiddenCount
+      ? `${selected.length} selected (${hiddenCount} hidden by filter)`
+      : `${selected.length} selected`;
+  };
+
+  const renderPromptPicker = (): void => {
+    const difficulty = promptDifficultySelect.value;
+    const direction = promptSortSelect.value === 'descending' ? -1 : 1;
+    const sorted = [...promptChoices].sort((a, b) => direction * (
+      PROMPT_DIFFICULTIES[a.prompt.difficulty].rank - PROMPT_DIFFICULTIES[b.prompt.difficulty].rank
+    ));
+    for (const { prompt, card } of sorted) {
+      card.hidden = difficulty !== 'all' && prompt.difficulty !== difficulty;
+    }
+    promptsEl.replaceChildren(...sorted.map(({ card }) => card));
+    promptsEl.scrollTop = 0;
+
+    const visible = sorted.filter(({ card }) => !card.hidden);
+    const refCount = visible.filter(({ prompt }) => Boolean(prompt.reference_count)).length;
+    selectAllBtn.textContent = difficulty === 'all'
+      ? `Select all ${visible.length}`
+      : `Select all shown (${visible.length})`;
+    selectAllBtn.disabled = visible.length === 0;
+    noMatchingPromptsEl.hidden = visible.length > 0;
+    refCountStatusEl.textContent = refCount
+      ? `${refCount} reference-aware prompt${refCount === 1 ? '' : 's'} shown`
+      : '';
+    updatePromptSelectionStatus();
+  };
+
   const renderCatalog = (loadedCatalog: ImageCatalogResponse): void => {
     providersEl.innerHTML = '';
-    promptsEl.innerHTML = '';
-    selectAllBtn.textContent = `Select all ${loadedCatalog.prompts.length}`;
-    const refCount = loadedCatalog.prompts.filter(
-      (prompt: ImagePromptSpec): boolean => Boolean(prompt.reference_count),
-    ).length;
-    refCountStatusEl.textContent = `Includes ${refCount} reference-aware prompts.`;
 
     for (const provider of loadedCatalog.providers) {
       const input = el('input', {
@@ -301,7 +353,7 @@ export function initImageBenchmark(): ImageBenchmarkController | null {
       providersEl.append(el('label', { className: 'choice' }, children));
     }
 
-    loadedCatalog.prompts.forEach((prompt: ImagePromptSpec, index: number): void => {
+    promptChoices = loadedCatalog.prompts.map((prompt, index): PromptChoice => {
       const input = el('input', {
         type: 'checkbox',
         value: prompt.id,
@@ -312,17 +364,18 @@ export function initImageBenchmark(): ImageBenchmarkController | null {
             className: 'pill',
             textContent: `${prompt.reference_count} reference${prompt.reference_count > 1 ? 's' : ''}`,
           })
-        : document.createTextNode('');
-      promptsEl.append(
-        el('label', { className: 'choice' }, [
-          input,
-          el('strong', { textContent: `${index + 1}. ${prompt.title}` }),
-          el('small', { textContent: prompt.dimension }),
-          el('small', { textContent: prompt.prompt }),
-          refBadge,
-        ]),
-      );
+        : null;
+      const card = el('label', { className: 'choice' }, [
+        input,
+        el('strong', { textContent: `${index + 1}. ${prompt.title}` }),
+        el('small', { textContent: prompt.dimension }),
+        el('small', { textContent: prompt.prompt }),
+        el('span', { className: 'pill', textContent: PROMPT_DIFFICULTIES[prompt.difficulty].label }),
+        refBadge,
+      ]);
+      return { prompt, card, input };
     });
+    renderPromptPicker();
   };
 
   const selectedIds = (containerId: string): string[] => {
@@ -723,15 +776,19 @@ export function initImageBenchmark(): ImageBenchmarkController | null {
   };
 
   const onSelectAll = (): void => {
-    promptsEl.querySelectorAll<HTMLInputElement>('input').forEach((node: HTMLInputElement): void => {
-      node.checked = true;
-    });
+    for (const { card, input } of promptChoices) {
+      if (!card.hidden) {
+        input.checked = true;
+      }
+    }
+    updatePromptSelectionStatus();
   };
 
   const onDeselectAll = (): void => {
-    promptsEl.querySelectorAll<HTMLInputElement>('input').forEach((node: HTMLInputElement): void => {
-      node.checked = false;
-    });
+    for (const { input } of promptChoices) {
+      input.checked = false;
+    }
+    updatePromptSelectionStatus();
   };
 
   const onCustomPromptInput = (): void => {
@@ -803,6 +860,9 @@ export function initImageBenchmark(): ImageBenchmarkController | null {
   galleryProviderSelect.addEventListener('change', onGalleryProviderChange);
   previousPageBtn.addEventListener('click', onPreviousPage);
   nextPageBtn.addEventListener('click', onNextPage);
+  promptDifficultySelect.addEventListener('change', renderPromptPicker);
+  promptSortSelect.addEventListener('change', renderPromptPicker);
+  promptsEl.addEventListener('change', updatePromptSelectionStatus);
   selectAllBtn.addEventListener('click', onSelectAll);
   deselectAllBtn.addEventListener('click', onDeselectAll);
   customPromptInput.addEventListener('input', onCustomPromptInput);
@@ -841,6 +901,9 @@ export function initImageBenchmark(): ImageBenchmarkController | null {
       galleryProviderSelect.removeEventListener('change', onGalleryProviderChange);
       previousPageBtn.removeEventListener('click', onPreviousPage);
       nextPageBtn.removeEventListener('click', onNextPage);
+      promptDifficultySelect.removeEventListener('change', renderPromptPicker);
+      promptSortSelect.removeEventListener('change', renderPromptPicker);
+      promptsEl.removeEventListener('change', updatePromptSelectionStatus);
       selectAllBtn.removeEventListener('click', onSelectAll);
       deselectAllBtn.removeEventListener('click', onDeselectAll);
       customPromptInput.removeEventListener('input', onCustomPromptInput);
