@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from playwright.sync_api import Request, Response, Route, sync_playwright
 import pytest
 
-from testlab.server import PROJECT_ROOT, app
+from testlab.server import app
 
 _BASE_URL = "http://testlab.test"
 
@@ -113,6 +113,21 @@ def test_startup_builds_canvas_assets() -> None:
             build.assert_called_once_with(include_testlab=True)
             response = client.get("/static/generated/game/game-renderer.js")
             assert response.status_code == 200
+
+
+def test_image_benchmark_catalog_offers_muse_with_fal_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FAL_API_KEY", raising=False)
+    monkeypatch.delenv("FAL_KEY", raising=False)
+    client = TestClient(app)
+    providers = client.get("/api/image-benchmark/catalog").json()["providers"]
+    muse = next(provider for provider in providers if provider["id"] == "fal-muse")
+    assert muse["status"] == "unconfigured"
+    assert muse["reference_limit"] == 10
+
+    monkeypatch.setenv("FAL_KEY", "test-key")
+    providers = client.get("/api/image-benchmark/catalog").json()["providers"]
+    muse = next(provider for provider in providers if provider["id"] == "fal-muse")
+    assert muse["status"] == "available"
 
 
 def test_avatar_lab_serves_and_triggers_narratron_actions() -> None:

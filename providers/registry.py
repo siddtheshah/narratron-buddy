@@ -11,6 +11,7 @@ from providers.fal_qwen_layered_provider import FalQwenLayeredProvider
 
 from providers.gemini_image_provider import GeminiImageProvider
 from providers.fal_flux_klein_provider import FalFluxKleinProvider
+from providers.fal_muse_image_provider import FalMuseImageProvider
 from providers.hybrid_image_provider import HybridImageProvider
 from providers.image_provider import ImageProvider, ImageProviderError
 from providers.openai_image_provider import OpenAIImageProvider
@@ -105,6 +106,15 @@ _IMAGE_SPECS = (
         "reference_limit": 10,
         "status": "unconfigured",
         "notes": "FAL FLUX.3 Klein. Estimated $0.009 per 1K image; its edit endpoint accepts up to ten reference images."
+    },
+    {
+        "id": FalMuseImageProvider.id,
+        "name": FalMuseImageProvider.display_name,
+        "model": FalMuseImageProvider.model,
+        "estimated_cost_usd_1mp": None,
+        "reference_limit": FalMuseImageProvider.reference_limit,
+        "status": "unconfigured",
+        "notes": "Meta Muse Image via FAL. Supports text-to-image and editing with up to ten reference images.",
     },
     {
         "id": "hybrid-flux-gemini",
@@ -243,6 +253,8 @@ def list_image_provider_specs() -> list[dict[str, Any]]:
             spec["status"] = "available" if os.getenv("GEMINI_API_KEY") else "unconfigured"
         if spec["id"] == "flux-klein":
             spec["status"] = "available" if (os.getenv("FAL_API_KEY") or os.getenv("FAL_API_KEY")) else "unconfigured"
+        if spec["id"] == FalMuseImageProvider.id:
+            spec["status"] = "available" if (os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")) else "unconfigured"
         if spec["id"] == "hybrid-flux-gemini":
             spec["status"] = "available" if (os.getenv("FAL_API_KEY") or os.getenv("FAL_API_KEY")) and os.getenv("GEMINI_API_KEY") else "unconfigured"
     return specs
@@ -273,6 +285,11 @@ def get_image_provider(provider_id: str, options: dict[str, Any] | None = None) 
         )
     if provider_id == "flux-klein":
         return FalFluxKleinProvider()
+    if provider_id == FalMuseImageProvider.id:
+        api_key = os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")
+        if not api_key:
+            raise ImageProviderError("Set FAL_API_KEY or FAL_KEY to use Muse Image.")
+        return FalMuseImageProvider(api_key)
     if provider_id == "hybrid-flux-gemini":
         return HybridImageProvider(
             primary=FalFluxKleinProvider(),
