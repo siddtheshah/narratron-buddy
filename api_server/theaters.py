@@ -33,7 +33,7 @@ from api_server.shared import (
 from google.genai import types
 from google.cloud import storage
 from api_server.canvas import broadcast_baton_update, _broadcast_doodle
-from services.theater_image_generation import generate_theater_image
+from services.theater_image_generation import generate_stamp, generate_theater_image
 from services.theater_media_generation import generate_theater_media
 from services.theater_checkout import checkout_locks, save_theater_checkout
 from providers.image_provider import ImageReference
@@ -339,10 +339,13 @@ async def _generate_canvas_asset(
             elif kind == "music":
                 files = await asyncio.to_thread(generate_theater_media, root, kind=kind, prompt=prompt, identifier=identifier)
             else:
-                image = await asyncio.to_thread(
-                    generate_theater_image, root, kind="reference" if kind == "scene" else kind,
-                    prompt=prompt, references=image_references, preset_instructions=preset_instructions,
-                )
+                if kind == "stamp":
+                    image = await asyncio.to_thread(generate_stamp, root, prompt=prompt, references=image_references)
+                else:
+                    image = await asyncio.to_thread(
+                        generate_theater_image, root, kind="reference" if kind == "scene" else kind,
+                        prompt=prompt, references=image_references, preset_instructions=preset_instructions,
+                    )
                 if not image.image_bytes or image.mime_type != "image/webp":
                     raise ValueError(f"{kind.title()} generation must return a WebP image.")
 

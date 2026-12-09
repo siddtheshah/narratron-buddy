@@ -30,7 +30,7 @@ from providers.music_provider import MusicGenerationRequest
 from providers.registry import get_music_provider
 from services.theater_assets import extract_and_resolve_references
 from services.theater_authoring import authoring_kit
-from services.theater_image_generation import generate_theater_image
+from services.theater_image_generation import generate_stamp, generate_theater_image
 from services.theater_media_generation import generate_theater_media
 from services.theater_checkout import checkout_locks as _draft_locks, refresh_checkout_metadata, save_theater_checkout
 from services.generation_billing import (
@@ -620,7 +620,11 @@ def generate_asset(info: DraftInfo, body: GenerationRequest) -> tuple[str, bytes
     name = re.sub(r"[^a-zA-Z0-9_-]", "_", body.name).strip("_") or "asset"
     identifier = uuid.uuid4().hex[:12]
     if body.kind in ("reference", "stamp", "character", "scene"):
-        result = generate_theater_image(root, kind=body.kind, prompt=body.prompt, references=resolve_editor_references(root, body))
+        references = resolve_editor_references(root, body)
+        if body.kind == "stamp":
+            result = generate_stamp(root, prompt=body.prompt, references=references)
+        else:
+            result = generate_theater_image(root, kind=body.kind, prompt=body.prompt, references=references)
         extension = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}.get(result.mime_type)
         if not result.image_bytes or extension is None:
             raise ValueError("Image provider returned no supported image.")

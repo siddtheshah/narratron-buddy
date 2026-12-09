@@ -18,7 +18,7 @@ from services.account_lifecycle import AccountLifecycleService
 from services.content_filter import DEFAULT_REJECTION_MESSAGE, default_content_filter
 from services.generation_billing import billing_locks, MAX_CONCURRENT_GENERATION_JOBS, GENERATION_SLOT_TTL_SECONDS
 from services.theater_checkout import checkout_locks
-from services.theater_image_generation import generate_theater_image
+from services.theater_image_generation import generate_stamp
 from storage.stamp_storage import process_stamp_image
 from storage.storage_limits import MAX_FILE_UPLOAD_BYTES
 from utils.auth_cache import auth_session_cache
@@ -56,7 +56,7 @@ async def generate_profile_stamp(request: Request, body: GenerateProfileStampReq
             if not account or account["credits"] < cost:
                 raise HTTPException(status_code=402, detail=f"Generation requires {cost:g} credits. Top up on /deploy.")
         try:
-            image = await asyncio.to_thread(generate_theater_image, None, kind="stamp", prompt=prompt, references=[])
+            image = await asyncio.to_thread(generate_stamp, None, prompt=prompt, references=[])
             processed_bytes, content_type = await asyncio.to_thread(process_stamp_image, image.image_bytes)
         except Exception as error:
             logger.exception("Profile stamp generation failed")

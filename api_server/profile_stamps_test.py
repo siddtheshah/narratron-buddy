@@ -49,7 +49,7 @@ def personal_stamps(tmp_path: Path) -> Iterator[ProfileStampHarness]:
         patch.object(profiles, "billing_locks", {}),
         patch.object(object_registry, "pricing_controller", PricingController(image_credit_rate=4)),
         patch.object(profiles, "get_current_user_async", AsyncMock(return_value={"id": 7})),
-        patch("services.theater_image_generation.get_image_provider", return_value=provider),
+        patch("providers.registry.get_image_provider", return_value=provider),
         patch.object(profiles.auth_session_cache, "invalidate_user"),
         TestClient(profiles.app) as client,
     ):

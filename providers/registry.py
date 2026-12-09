@@ -16,6 +16,7 @@ from providers.hybrid_image_provider import HybridImageProvider
 from providers.image_provider import ImageProvider, ImageProviderError
 from providers.openai_image_provider import OpenAIImageProvider
 from providers.openai_flare_image_provider import OpenAIFlareImageProvider
+from providers.stamp_provider import StampProvider, TransparentImageStampProvider
 from providers.lyria_music_provider import LyriaMusicProvider
 from providers.fal_stable_audio_adapter import FalStableAudioAdapter
 from providers.adapted_music_provider import AdaptedMusicProvider
@@ -300,6 +301,10 @@ def get_image_provider(provider_id: str, options: dict[str, Any] | None = None) 
     if spec:
         raise ImageProviderError(f"{spec['name']} is listed for comparison but its adapter is not configured yet.")
     raise ImageProviderError(f"Unknown image provider: {provider_id}")
+
+
+def get_stamp_provider(provider_id: str, options: dict[str, JsonValue]) -> StampProvider:
+    return TransparentImageStampProvider(get_image_provider(provider_id, options))
 
 
 def list_music_provider_specs() -> list[dict[str, Any]]:

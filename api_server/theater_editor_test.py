@@ -578,7 +578,8 @@ def test_generated_assets_use_asset_providers_and_shared_rates(builder: BuilderH
     image.generate.return_value = ImageGenerationResult(image_bytes=b"image", mime_type="image/png", provider="mock", model="mock")
     music = MagicMock()
     music.generate.return_value = MusicGenerationResult(audio_bytes=b"audio", mime_type="audio/mpeg", provider="mock", model="mock")
-    with patch("services.theater_image_generation.get_image_provider", return_value=image), patch("api_server.theater_editor.get_music_provider", return_value=music):
+    factory = "get_stamp_provider" if kind == "stamp" else "get_image_provider"
+    with patch(f"services.theater_image_generation.{factory}", return_value=image), patch("api_server.theater_editor.get_music_provider", return_value=music):
         result = builder.client.post(f"{base}/generate", json={"revision": data["draft"]["revision"], "kind": kind, "name": "harbor", "prompt": "Misty harbor", "playlist": "ambient"})
     assert result.status_code == 200, result.text
     assert result.json()["credits_charged"] == cost
@@ -615,7 +616,7 @@ def test_assistant_proposes_and_generates_stamps(builder: BuilderHarness) -> Non
 
     image = MagicMock()
     image.generate.return_value = ImageGenerationResult(image_bytes=b"goblin-stamp", mime_type="image/png", provider="mock", model="mock")
-    with patch("services.theater_image_generation.get_image_provider", return_value=image):
+    with patch("services.theater_image_generation.get_stamp_provider", return_value=image):
         gen_res = builder.client.post(f"{base}/generate", json={
             "revision": result.json()["revision"],
             "kind": gen["kind"],
@@ -641,7 +642,7 @@ def test_generated_stamp_preserves_png_alpha_in_draft_and_published_theater(buil
     provider.generate.return_value = ImageGenerationResult(
         image_bytes=buffer.getvalue(), mime_type="image/png", provider="mock", model="mock",
     )
-    with patch("services.theater_image_generation.get_image_provider", return_value=provider) as resolve:
+    with patch("providers.registry.get_image_provider", return_value=provider) as resolve:
         result = builder.client.post(f"{base}/generate", json={
             "revision": draft["draft"]["revision"], "kind": "stamp", "name": "Goblin", "prompt": "Goblin scout",
         })
@@ -1635,7 +1636,8 @@ def test_editor_resolves_tagged_references_for_image_generations(builder: Builde
     (scene_dir / "1.webp").write_bytes(b"pier-scene")
 
     mock_image = ImageGenerationResult(image_bytes=png_bytes(), mime_type="image/png", provider="mock", model="mock")
-    with patch("api_server.theater_editor.generate_theater_image", return_value=mock_image) as generate:
+    generator = "generate_stamp" if kind == "stamp" else "generate_theater_image"
+    with patch(f"api_server.theater_editor.{generator}", return_value=mock_image) as generate:
         result = builder.client.post(f"/api/theater-editor/{identifier}/generate", json={
             "revision": data["draft"]["revision"],
             "kind": kind,

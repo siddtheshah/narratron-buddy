@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from providers.image_provider import ImageReference
-from services.theater_image_generation import generate_theater_image
+from services.theater_image_generation import generate_stamp, generate_theater_image
 
 
 @pytest.fixture(autouse=True)
@@ -28,8 +28,8 @@ def test_stamp_uses_sunburst_transparency_and_cutout_instructions(tmp_path: Path
         "  reference_model: gemini\n  reference_model_options:\n    quality: high\n", encoding="utf-8",
     )
     provider = MagicMock()
-    with patch("services.theater_image_generation.get_image_provider", return_value=provider) as resolve:
-        generate_theater_image(tmp_path, kind="stamp", prompt="Goblin scout", references=[])
+    with patch("providers.registry.get_image_provider", return_value=provider) as resolve:
+        generate_stamp(tmp_path, prompt="Goblin scout", references=[])
     resolve.assert_called_once_with("openai-gpt-image-flare", {"model": "gpt-image-2.6-sunburst", "quality": "medium"})
     request = provider.generate.call_args.args[0]
     assert request.background == "transparent"
@@ -45,10 +45,10 @@ def test_personal_stamp_ignores_configured_styles(reference_config: MagicMock) -
     reference_config.return_value["visuals"]["style"] = "Configured watercolor style"
     provider = MagicMock()
     with (
-        patch("services.theater_image_generation.get_image_provider", return_value=provider) as resolve,
+        patch("providers.registry.get_image_provider", return_value=provider) as resolve,
         patch("utils.config_loader.get_theater_default_config") as theater_defaults,
     ):
-        generate_theater_image(None, kind="stamp", prompt="Goblin scout", references=[])
+        generate_stamp(None, prompt="Goblin scout", references=[])
     theater_defaults.assert_not_called()
     resolve.assert_called_once_with("openai-gpt-image-flare", {"model": "gpt-image-2.6-sunburst", "quality": "medium"})
     request = provider.generate.call_args.args[0]
