@@ -547,6 +547,7 @@ class TestCreateAgent(unittest.TestCase):
         provider = MagicMock(spec=ImageProvider)
         mock_image_provider.return_value = provider
         for reference_settings, expected_provider, expected_options in (
+            ({"reference_model": "fal-muse", "stamp_model": "openai-gpt-image-flare"}, "fal-muse", {}),
             ({"reference_model": "openai-gpt-image-flare",
               "reference_model_options": {"model": "gpt-image-2.5-sunburst", "quality": "high"}},
              "openai-gpt-image-flare", {"model": "gpt-image-2.5-sunburst", "quality": "high"}),

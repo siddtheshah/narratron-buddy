@@ -60,8 +60,12 @@ def generate_theater_image(
         )
     else:
         request = ImageGenerationRequest(prompt=prompt, references=references, background="opaque")
+    stamp_model = str(visuals.get("stamp_model") or "").strip() if kind == "stamp" else ""
     reference_model = str(visuals.get("reference_model") or "").strip()
-    if reference_model:
+    if stamp_model:
+        provider_id = stamp_model
+        options = visuals.get("stamp_model_options") or {}
+    elif reference_model:
         provider_id = reference_model
         options = visuals.get("reference_model_options") or {}
     else:
