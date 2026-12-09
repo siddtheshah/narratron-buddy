@@ -14,6 +14,7 @@ import object_registry
 from api_server import profiles
 from pricing.pricing_controller import PricingController
 from providers.image_provider import ImageGenerationResult
+from providers.stamp_provider import TransparentImageStampProvider
 from storage.stamp_storage import StampStorage
 
 
@@ -49,7 +50,9 @@ def personal_stamps(tmp_path: Path) -> Iterator[ProfileStampHarness]:
         patch.object(profiles, "billing_locks", {}),
         patch.object(object_registry, "pricing_controller", PricingController(image_credit_rate=4)),
         patch.object(profiles, "get_current_user_async", AsyncMock(return_value={"id": 7})),
-        patch("providers.registry.get_image_provider", return_value=provider),
+        patch(
+            "services.theater_image_generation.get_stamp_provider", return_value=TransparentImageStampProvider(provider),
+        ),
         patch.object(profiles.auth_session_cache, "invalidate_user"),
         TestClient(profiles.app) as client,
     ):

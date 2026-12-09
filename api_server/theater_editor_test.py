@@ -28,6 +28,7 @@ from components.theater_package import IneligibleAssetError, safe_asset_path
 from components.theater_manager import TheaterManager
 from pricing.pricing_controller import PricingController
 from testing.reference_images import png_bytes
+from providers.fal_muse_image_provider import FalMuseImageProvider
 from providers.image_provider import ImageGenerationResult
 from providers.music_provider import MusicGenerationResult
 from services.avatar_service import AvatarService
@@ -630,36 +631,39 @@ def test_assistant_proposes_and_generates_stamps(builder: BuilderHarness) -> Non
     assert builder.client.get(f"{base}/file", params={"path": stamp_path}).content == b"goblin-stamp"
 
 
-def test_generated_stamp_preserves_png_alpha_in_draft_and_published_theater(builder: BuilderHarness) -> None:
+def test_generated_muse_stamp_preserves_alpha_in_draft_and_published_theater(
+    builder: BuilderHarness, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FAL_API_KEY", "test-key")
     draft = builder.create()
     identifier = draft["draft"]["theater_id"]
     base = f"/api/theater-editor/{identifier}"
     buffer = BytesIO()
-    image = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
-    image.putpixel((16, 16), (0, 255, 0, 255))
+    image = Image.new("RGB", (128, 128), "magenta")
+    image.paste("lime", (32, 32, 96, 96))
     image.save(buffer, format="PNG")
-    provider = MagicMock()
-    provider.generate.return_value = ImageGenerationResult(
-        image_bytes=buffer.getvalue(), mime_type="image/png", provider="mock", model="mock",
+    output = ImageGenerationResult(
+        image_bytes=buffer.getvalue(), mime_type="image/png", provider="fal-muse", model=FalMuseImageProvider.model,
     )
-    with patch("providers.registry.get_image_provider", return_value=provider) as resolve:
+    with patch.object(FalMuseImageProvider, "generate_source", autospec=True, return_value=output) as generate:
         result = builder.client.post(f"{base}/generate", json={
             "revision": draft["draft"]["revision"], "kind": "stamp", "name": "Goblin", "prompt": "Goblin scout",
         })
     assert result.status_code == 200, result.text
-    resolve.assert_called_once_with("openai-gpt-image-flare", {"model": "gpt-image-2.6-sunburst", "quality": "medium"})
-    request = provider.generate.call_args.args[0]
-    assert request.background == "transparent"
+    request = generate.call_args.args[1]
+    assert request.background == "opaque"
     assert request.aspect_ratio == "1:1"
     path = result.json()["path"]
+    assert path.endswith(".webp")
     content = builder.client.get(f"{base}/file", params={"path": path}).content
     with Image.open(BytesIO(content)) as saved:
         assert saved.mode == "RGBA"
-        assert saved.getpixel((0, 0)) == (0, 0, 0, 0)
-        assert saved.getpixel((16, 16)) == (0, 255, 0, 255)
+        alpha = saved.getchannel("A")
+        assert alpha.getpixel((0, 0)) == 0
+        assert alpha.getpixel((512, 512)) == 255
     published = builder.client.post(f"{base}/deploy", json={"revision": result.json()["state"]["draft"]["revision"]})
     assert published.status_code == 200, published.text
-    assert (builder.repository.theater_path(identifier) / path).read_bytes() == buffer.getvalue()
+    assert (builder.repository.theater_path(identifier) / path).read_bytes() == content
 
 
 def test_assistant_proposes_and_generates_characters(builder: BuilderHarness) -> None:

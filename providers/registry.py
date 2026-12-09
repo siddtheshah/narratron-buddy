@@ -12,6 +12,7 @@ from providers.fal_qwen_layered_provider import FalQwenLayeredProvider
 from providers.gemini_image_provider import GeminiImageProvider
 from providers.fal_flux_klein_provider import FalFluxKleinProvider
 from providers.fal_muse_image_provider import FalMuseImageProvider
+from providers.fal_muse_stamp_provider import FalMuseStampProvider
 from providers.hybrid_image_provider import HybridImageProvider
 from providers.image_provider import ImageProvider, ImageProviderError
 from providers.openai_image_provider import OpenAIImageProvider
@@ -287,10 +288,7 @@ def get_image_provider(provider_id: str, options: dict[str, Any] | None = None) 
     if provider_id == "flux-klein":
         return FalFluxKleinProvider()
     if provider_id == FalMuseImageProvider.id:
-        api_key = os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")
-        if not api_key:
-            raise ImageProviderError("Set FAL_API_KEY or FAL_KEY to use Muse Image.")
-        return FalMuseImageProvider(api_key)
+        return _get_muse_image_provider()
     if provider_id == "hybrid-flux-gemini":
         return HybridImageProvider(
             primary=FalFluxKleinProvider(),
@@ -304,7 +302,16 @@ def get_image_provider(provider_id: str, options: dict[str, Any] | None = None) 
 
 
 def get_stamp_provider(provider_id: str, options: dict[str, JsonValue]) -> StampProvider:
+    if provider_id == FalMuseImageProvider.id:
+        return FalMuseStampProvider(_get_muse_image_provider())
     return TransparentImageStampProvider(get_image_provider(provider_id, options))
+
+
+def _get_muse_image_provider() -> FalMuseImageProvider:
+    api_key = os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY")
+    if not api_key:
+        raise ImageProviderError("Set FAL_API_KEY or FAL_KEY to use Muse Image.")
+    return FalMuseImageProvider(api_key)
 
 
 def list_music_provider_specs() -> list[dict[str, Any]]:

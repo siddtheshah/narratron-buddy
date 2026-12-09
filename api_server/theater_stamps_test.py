@@ -20,6 +20,7 @@ from components.theater_manager import TheaterManager
 from pricing.pricing_controller import PricingController
 from providers.image_provider import ImageGenerationRequest, ImageGenerationResult
 from providers.music_provider import MusicGenerationResult
+from providers.stamp_provider import TransparentImageStampProvider
 from providers.video_provider import VideoGenerationResult
 from services.theater_assets import ReferenceIntentDecision
 from storage.local_theater_repository import LocalTheaterRepository
@@ -68,7 +69,7 @@ def stamps(tmp_path: Path) -> Iterator[StampHarness]:
          patch.object(theaters, "get_current_user_async", AsyncMock(side_effect=authenticate)), \
          patch.object(theaters, "_broadcast_doodle", broadcast), \
          patch.object(object_registry, "canvas_states", MagicMock()), \
-         patch("providers.registry.get_image_provider", return_value=provider), \
+         patch("services.theater_image_generation.get_stamp_provider", return_value=TransparentImageStampProvider(provider)), \
          patch("services.theater_image_generation.get_image_provider", return_value=provider), \
          patch.object(theaters.auth_session_cache, "invalidate_user"), \
          TestClient(theaters.app, headers={"x-test-user": "7"}) as client:
@@ -90,9 +91,11 @@ def test_only_owner_can_generate_not_orator_or_contributor(
 
 
 def test_owner_without_baton_generates_persistent_transparent_stamp(stamps: StampHarness) -> None:
-    with patch("providers.registry.get_image_provider", return_value=stamps.provider) as resolve:
+    with patch(
+        "services.theater_image_generation.get_stamp_provider", return_value=TransparentImageStampProvider(stamps.provider),
+    ) as resolve:
         result = stamps.client.post("/api/theaters/stage/stamps/generate", json={"name": "../Goblin", "prompt": "Goblin scout"})
-    resolve.assert_called_once_with("openai-gpt-image-flare", {"model": "gpt-image-2.6-sunburst", "quality": "medium"})
+    resolve.assert_called_once_with("fal-muse", {})
     assert result.status_code == 200, result.text
     payload = result.json()
     stamp = payload["stamps"][0]

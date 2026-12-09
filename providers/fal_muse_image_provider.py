@@ -35,6 +35,10 @@ class FalMuseImageProvider(ImageProvider):
         self._api_key = api_key
 
     def _generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
+        return self.generate_source(request)
+
+    def generate_source(self, request: ImageGenerationRequest) -> ImageGenerationResult:
+        """Fetch the original PNG for callers that need lossless pixel processing."""
         if request.background == "transparent":
             raise ImageProviderError("Muse Image does not generate transparent images.")
         if len(request.references) > self.reference_limit:
