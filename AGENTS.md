@@ -188,7 +188,7 @@ Project-specific agent skills and procedural runbooks are located in the [`skill
 
 Repository-level autonomous workflows (`code-review`, `auto-refactor`, `task-execution`) are mounted as a git submodule at [`.code-skills/`](.code-skills/).
 
-- **Entrypoint**: Follow [`.code-skills/ENTRYPOINT.md`](.code-skills/ENTRYPOINT.md) and read [`.code-skills/config.yaml`](.code-skills/config.yaml) when executing any registered workflow in [`.code-skills/workflows/REGISTRY.md`](.code-skills/workflows/REGISTRY.md).
+- **Default for Non-Trivial Tasks**: Use the `.code-skills/` workflows by default for any non-trivial implementation, refactor, or review task (including any work tracked in or claimed from `TASKLIST.md`). Read [`.code-skills/ENTRYPOINT.md`](.code-skills/ENTRYPOINT.md), [`.code-skills/config.yaml`](.code-skills/config.yaml), and the full matching workflow spec in [`.code-skills/workflows/REGISTRY.md`](.code-skills/workflows/REGISTRY.md) before starting, and carry the workflow through its required phases (including independent review and PR delivery when configured) unless the user explicitly asks to skip them.
 - **Repository Overrides** (applied on top of `.code-skills/config.yaml` without modifying the submodule):
   - `context.doc_paths`: `ABOUT.md`, `README.md`, `AUDIT.md`, `site_docs/`
   - `auto_refactor.exclude_path_patterns`: also exclude `.code-skills/*`, `theaters/*`, `adventures/*`, `games/*`, `evaluation_results/*`, `scratch/*`
