@@ -122,7 +122,7 @@ Build a standalone Sound Effects generation, reusable catalog, and `testlab`
 benchmarking foundation. Keep this work self-contained — do not integrate sound
 effects into the rest of the application yet.
 
-- [ ] [Claimed: Antigravity | Deadline: 2026-12-12T18:28:38Z] Create a `SoundEffectsProvider` abstraction and provider registry wiring.
+- [x] [Completed: Antigravity] Create a `SoundEffectsProvider` abstraction and provider registry wiring.
   - Define a provider-neutral contract in `providers/` (mirroring `providers/music_provider.py`) with request/result dataclasses, normalized provider error type, abstract provider base class, and registry lookup in `providers/registry.py`.
   - Include unit tests covering request validation, error handling, and registry wiring.
 - [ ] Create a reusable `SoundEffectsCatalog` service modeled on `MusicCatalog`.

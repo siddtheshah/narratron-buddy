@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Callable
 
 from pydantic import JsonValue
 from providers.animation_provider import AnimationProvider
@@ -22,6 +22,10 @@ from providers.lyria_music_provider import LyriaMusicProvider
 from providers.fal_stable_audio_adapter import FalStableAudioAdapter
 from providers.adapted_music_provider import AdaptedMusicProvider
 from providers.music_provider import MusicAdapter, MusicProvider, MusicProviderError
+from providers.sound_effects_provider import (
+    SoundEffectsProvider,
+    SoundEffectsProviderError,
+)
 from providers.gemini_text_response_provider import GeminiTextResponseProvider
 from providers.text_response_provider import TextResponseProvider, TextResponseProviderError
 from providers.speech_provider import SpeechProvider, SpeechProviderError
@@ -601,6 +605,35 @@ def get_decision_provider(
             f"{spec['name']} is listed for comparison but its adapter is not configured yet."
         )
     raise DecisionProviderError(f"Unknown decision provider: {provider_id}")
+
+
+_SOUND_EFFECTS_SPECS: tuple[dict[str, JsonValue], ...] = ()
+_SOUND_EFFECTS_PROVIDER_FACTORIES: dict[
+    str, Callable[[dict[str, JsonValue]], SoundEffectsProvider]
+] = {}
+
+
+def list_sound_effects_provider_specs() -> list[dict[str, JsonValue]]:
+    return [dict(spec) for spec in _SOUND_EFFECTS_SPECS]
+
+
+def get_sound_effects_provider(
+    provider_id: str,
+    options: dict[str, JsonValue] | None = None,
+) -> SoundEffectsProvider:
+    normalized_id = provider_id.strip()
+    if not normalized_id:
+        raise SoundEffectsProviderError("Sound effects provider ID cannot be empty.")
+    resolved_options: dict[str, JsonValue] = dict(options) if options is not None else {}
+    factory = _SOUND_EFFECTS_PROVIDER_FACTORIES.get(normalized_id)
+    if factory is not None:
+        return factory(resolved_options)
+    spec = next((item for item in _SOUND_EFFECTS_SPECS if item["id"] == normalized_id), None)
+    if spec is not None:
+        raise SoundEffectsProviderError(
+            f"{spec['name']} is listed for comparison but its adapter is not configured yet."
+        )
+    raise SoundEffectsProviderError(f"Unknown sound effects provider: {normalized_id}")
 
 
 

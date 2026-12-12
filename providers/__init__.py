@@ -31,6 +31,12 @@ from providers.music_provider import (
     MusicProvider,
     MusicProviderError,
 )
+from providers.sound_effects_provider import (
+    SoundEffectsGenerationRequest,
+    SoundEffectsGenerationResult,
+    SoundEffectsProvider,
+    SoundEffectsProviderError,
+)
 from providers.lyria_music_provider import LyriaMusicProvider
 from providers.fal_stable_audio_adapter import FalStableAudioAdapter
 from providers.adapted_music_provider import AdaptedMusicProvider
@@ -91,11 +97,13 @@ from providers.registry import (
     get_image_provider,
     get_music_provider,
     get_music_adapter,
+    get_sound_effects_provider,
     get_text_response_provider,
     get_video_provider,
     list_image_provider_specs,
     list_music_provider_specs,
     list_music_adapter_specs,
+    list_sound_effects_provider_specs,
     list_text_response_provider_specs,
     list_video_provider_specs,
     get_speech_provider,
@@ -137,6 +145,10 @@ __all__ = [
     "MusicProvider",
     "MusicProviderError",
     "MusicAdapter",
+    "SoundEffectsGenerationRequest",
+    "SoundEffectsGenerationResult",
+    "SoundEffectsProvider",
+    "SoundEffectsProviderError",
     "LyriaMusicProvider",
     "FalStableAudioAdapter",
     "AdaptedMusicProvider",
@@ -191,6 +203,8 @@ __all__ = [
     "list_music_provider_specs",
     "get_music_adapter",
     "list_music_adapter_specs",
+    "get_sound_effects_provider",
+    "list_sound_effects_provider_specs",
     "list_text_response_provider_specs",
     "list_video_provider_specs",
     "get_speech_provider",
