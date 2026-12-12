@@ -116,6 +116,25 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
 - [ ] Run the reviewer walkthrough against production on a physical iPhone and iPad using the signed TestFlight build.
   - Verify live voice and microphone permission recovery, a 15-minute background and lock-screen session, call interruption, Wi-Fi-to-cellular handoff, AirPods mute, Action Button, widget controls, AirPlay/HDMI mirroring, and Picture-in-Picture. Select the verified build and submit after the open review requirements are addressed.
 
+## Sound Effects
+
+Build a standalone Sound Effects generation, reusable catalog, and `testlab`
+benchmarking foundation. Keep this work self-contained — do not integrate sound
+effects into the rest of the application yet.
+
+- [ ] Create a `SoundEffectsProvider` abstraction and provider registry wiring.
+  - Define a provider-neutral contract in `providers/` (mirroring `providers/music_provider.py`) with request/result dataclasses, normalized provider error type, abstract provider base class, and registry lookup in `providers/registry.py`.
+  - Include unit tests covering request validation, error handling, and registry wiring.
+- [ ] Create a reusable `SoundEffectsCatalog` service modeled on `MusicCatalog`.
+  - Implement `SoundEffectsCatalog` in `services/` with the same reusability semantics as `services/music_catalog.py`: persistent catalog storage, TF-IDF candidate nomination, LLM/decision-provider match approval, and config-driven initialization.
+  - Include unit tests covering catalog storage, reuse matching, threshold/approval behavior, and misses.
+- [ ] Set up a Sound Effects benchmark in `testlab`.
+  - Add a sound effects benchmark module under `testlab/benchmarks/` (mirroring `testlab/benchmarks/music_benchmark.py`) and wire it into `testlab` (`testlab/server.py` and `testlab/frontend/`) for prompt evaluation, latency measurement, and audio playback without integrating into the main app.
+  - Include unit tests for the benchmark runner and `testlab` endpoints.
+- [ ] Wire up a FAL sound effects model as a `SoundEffectsProvider` and connect it to the `testlab` benchmark.
+  - Implement a FAL-backed `SoundEffectsProvider` in `providers/` (using `FAL_API_KEY` and following existing `providers/fal_*` conventions), register it in `providers/registry.py`, and expose it in the `testlab` sound effects benchmark so it can be tried out.
+  - Include unit tests with mocked HTTP responses covering request payloads, audio download/decoding, and error handling.
+
 ## Quality Testing
 - [ ] Test Deepseek V4.1-flash as an alternative to gemini.
    - Can use LiteLLM as a wrapper to get compatibility with ADK agents in story modules.
