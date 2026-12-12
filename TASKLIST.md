@@ -125,7 +125,7 @@ effects into the rest of the application yet.
 - [x] [Completed: Antigravity] Create a `SoundEffectsProvider` abstraction and provider registry wiring.
   - Define a provider-neutral contract in `providers/` (mirroring `providers/music_provider.py`) with request/result dataclasses, normalized provider error type, abstract provider base class, and registry lookup in `providers/registry.py`.
   - Include unit tests covering request validation, error handling, and registry wiring.
-- [ ] [Claimed: Antigravity | Deadline: 2026-12-12T18:36:00Z] Create a reusable `SoundEffectsCatalog` service modeled on `MusicCatalog`.
+- [x] [Completed: Antigravity] Create a reusable `SoundEffectsCatalog` service modeled on `MusicCatalog`.
   - Implement `SoundEffectsCatalog` in `services/` with the same reusability semantics as `services/music_catalog.py`: persistent catalog storage, TF-IDF candidate nomination, LLM/decision-provider match approval, and config-driven initialization.
   - Include unit tests covering catalog storage, reuse matching, threshold/approval behavior, and misses.
 - [ ] Set up a Sound Effects benchmark in `testlab`.

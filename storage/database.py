@@ -9,6 +9,7 @@ import secrets
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from queue import Empty, Queue
 from typing import Any, Dict, Iterable, List, Optional, TypedDict, Union
 import logging
@@ -432,6 +433,107 @@ class _DatabaseManagerBase:
             )
             SELECT tracks.id, tracks.artifact_filename AS filename, tracks.prompt, scores.bm25_score
             FROM scores JOIN music_catalog_tracks AS tracks ON tracks.id = scores.track_id
+            ORDER BY scores.bm25_score DESC
+            LIMIT ?
+        """
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(sql, tuple(params))
+            return cursor.fetchall()
+
+    def add_sound_effects_catalog_clip(
+        self,
+        clip_id: str,
+        artifact_filename: str,
+        prompt: str,
+        provider: str,
+        model: str,
+        term_frequencies: Mapping[str, int],
+    ) -> None:
+        """Persist one private sound effects catalog document and its corpus statistics.
+
+        This index deliberately lives only in Cloud SQL PostgreSQL. Local
+        development can generate sound effects normally without attempting a
+        database connection or maintaining a divergent search index.
+        """
+        if not self.is_live:
+            return
+        token_count = sum(term_frequencies.values())
+        if not token_count:
+            return
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO sound_effects_catalog_clips "
+                "(id, artifact_filename, prompt, provider, model, token_count, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (clip_id, artifact_filename, prompt, provider, model, token_count, now),
+            )
+            for term, frequency in term_frequencies.items():
+                cursor.execute(
+                    "INSERT INTO sound_effects_catalog_terms (clip_id, term, term_frequency) "
+                    "VALUES (?, ?, ?)",
+                    (clip_id, term, frequency),
+                )
+                cursor.execute(
+                    "INSERT INTO sound_effects_catalog_term_stats (term, document_frequency) "
+                    "VALUES (?, 1) "
+                    "ON CONFLICT (term) DO UPDATE SET document_frequency = "
+                    "sound_effects_catalog_term_stats.document_frequency + 1",
+                    (term,),
+                )
+            cursor.execute(
+                "UPDATE sound_effects_catalog_stats SET document_count = document_count + 1, "
+                "total_token_count = total_token_count + ? WHERE id = TRUE",
+                (token_count,),
+            )
+
+    def find_sound_effects_catalog_candidates(
+        self,
+        term_frequencies: Mapping[str, int],
+        limit: int = 5,
+    ) -> list[dict[str, JsonValue]]:
+        """Return BM25-ranked private sound effects catalog candidates from PostgreSQL."""
+        if not self.is_live or not term_frequencies:
+            return []
+        values_sql = ", ".join("(?, ?)" for _ in term_frequencies)
+        params: list[str | int] = []
+        for term, frequency in term_frequencies.items():
+            params.append(term)
+            params.append(frequency)
+        params.append(max(1, int(limit)))
+        sql = f"""
+            WITH raw_query_terms(term, query_tf) AS (VALUES {values_sql}),
+            query_terms AS (
+                -- pg8000 may bind VALUES parameters as text.  Cast here so
+                -- BM25 arithmetic never depends on driver type inference.
+                SELECT term::TEXT, query_tf::DOUBLE PRECISION
+                FROM raw_query_terms
+            ),
+            corpus AS (
+                SELECT document_count, total_token_count,
+                       total_token_count::DOUBLE PRECISION / NULLIF(document_count, 0) AS average_length
+                FROM sound_effects_catalog_stats WHERE id = TRUE
+            ), scores AS (
+                SELECT terms.clip_id,
+                    SUM(
+                        LN(1 + (corpus.document_count - stats.document_frequency + 0.5)
+                           / (stats.document_frequency + 0.5))
+                        * ((terms.term_frequency * 2.2)
+                           / (terms.term_frequency + 1.2 * (1 - 0.75
+                              + 0.75 * clips.token_count / NULLIF(corpus.average_length, 0))))
+                        * query_terms.query_tf
+                    ) AS bm25_score
+                FROM query_terms
+                JOIN sound_effects_catalog_terms AS terms ON terms.term = query_terms.term
+                JOIN sound_effects_catalog_term_stats AS stats ON stats.term = terms.term
+                JOIN sound_effects_catalog_clips AS clips ON clips.id = terms.clip_id
+                CROSS JOIN corpus
+                GROUP BY terms.clip_id
+            )
+            SELECT clips.id, clips.artifact_filename AS filename, clips.prompt, scores.bm25_score
+            FROM scores JOIN sound_effects_catalog_clips AS clips ON clips.id = scores.clip_id
             ORDER BY scores.bm25_score DESC
             LIMIT ?
         """
