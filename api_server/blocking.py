@@ -128,6 +128,7 @@ async def block_user_endpoint(
         "blocked_user": {
             "user_id": record["user_id"],
             "username": record["username"],
+            "display_name": record["display_name"],
             "blocked_at": record["blocked_at"],
         },
     }

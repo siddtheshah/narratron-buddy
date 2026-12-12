@@ -206,7 +206,7 @@ struct WatchTabView: View {
                                 .font(.caption2.bold())
                                 .foregroundStyle(NarratronTheme.collabAccent)
                         } else {
-                            if msg.author != store.currentUser?.username {
+                            if msg.author != store.currentUser?.effectiveDisplayName {
                                 Button("👍 +1") {
                                     Task { await store.upvoteSuggestion(author: msg.author) }
                                 }

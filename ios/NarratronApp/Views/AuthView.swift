@@ -88,6 +88,11 @@ struct AuthView: View {
                 .textFieldStyle(.roundedBorder)
 
             if isRegisterMode {
+                Text("Usernames cannot be changed later, but display names can be.")
+                    .font(.caption)
+                    .foregroundStyle(NarratronTheme.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
                 TextField("Email", text: $email)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)

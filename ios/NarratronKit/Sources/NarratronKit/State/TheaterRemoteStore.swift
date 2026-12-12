@@ -777,7 +777,7 @@ public final class TheaterRemoteStore {
             guard requireAIDataSharingConsent(for: .chatSuggestion) else { return false }
         }
         let body = asSuggestion ? "/suggest \(trimmed)" : trimmed
-        let author = currentUser?.username ?? "Mobile Guest"
+        let author = currentUser?.effectiveDisplayName ?? "Mobile Guest"
         do {
             try await apiClient.postChat(
                 theaterID: theaterID,
@@ -794,7 +794,7 @@ public final class TheaterRemoteStore {
     }
 
     public func upvoteSuggestion(author: String) async {
-        guard let voter = currentUser?.username else { return }
+        guard let voter = currentUser?.effectiveDisplayName else { return }
         do {
             try await apiClient.upvoteSuggestion(theaterID: theaterID, suggestionAuthor: author, voter: voter, joinKey: joinKey)
             await refreshChat()
@@ -804,7 +804,7 @@ public final class TheaterRemoteStore {
     }
 
     public func withdrawMySuggestion() async {
-        guard let author = currentUser?.username else { return }
+        guard let author = currentUser?.effectiveDisplayName else { return }
         do {
             try await apiClient.withdrawSuggestion(theaterID: theaterID, author: author, joinKey: joinKey)
             await refreshChat()

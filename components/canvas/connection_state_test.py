@@ -83,8 +83,8 @@ def test_get_active_viewers_deduplicates_by_id_and_filters_unauthenticated() -> 
 
     viewers = state.get_active_viewers()
     assert len(viewers) == 2
-    assert {"id": "user_1", "username": "Alice"} in viewers
-    assert {"id": "user_2", "username": "Bob"} in viewers
+    assert {"id": "user_1", "username": "Alice", "display_name": "Alice"} in viewers
+    assert {"id": "user_2", "username": "Bob", "display_name": "Bob"} in viewers
 
 
 def test_unregister_state_websocket() -> None:

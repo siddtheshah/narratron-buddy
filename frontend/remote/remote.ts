@@ -90,7 +90,18 @@ type VisualAssetCategory = typeof visualAssetCategories[number];
 export interface BatonUser {
     readonly id: number;
     readonly username?: string | null;
+    readonly display_name?: string | null;
     readonly name?: string | null;
+}
+
+function formatRemoteUserLabel(user: BatonUser | null | undefined, fallback: string): string {
+    const displayName = (user?.display_name ?? '').trim();
+    const username = (user?.username ?? '').trim();
+    if (displayName && displayName !== username) {
+        return displayName;
+    }
+    const handle = username || (user?.name ?? '').trim();
+    return handle ? `@${handle}` : `@${fallback}`;
 }
 
 export interface BatonRequest {
@@ -120,6 +131,7 @@ interface AuthMeResponse {
 interface BlockedUserRecord {
     readonly user_id: number;
     readonly username: string;
+    readonly display_name?: string;
     readonly blocked_at: string;
 }
 
@@ -1451,7 +1463,10 @@ export function initializeRemote(): RemoteController {
             row.className = 'collab-user-row';
             const name = document.createElement('span');
             name.className = 'collab-user-name';
-            name.textContent = `🚫 @${blocked.username}`;
+            const blockedDisplayName = (blocked.display_name ?? '').trim();
+            name.textContent = blockedDisplayName && blockedDisplayName !== blocked.username
+                ? `🚫 ${blockedDisplayName} (@${blocked.username})`
+                : `🚫 @${blocked.username}`;
             row.append(name);
 
             const actions = document.createElement('div');
@@ -1643,15 +1658,15 @@ export function initializeRemote(): RemoteController {
 
         if (batonHolderDisplay) {
             const holder = batonState.active_orator || batonState.owner;
-            const holderName = (holder && (holder.username || holder.name)) || 'Unknown';
-            batonHolderDisplay.textContent = `👑 Orator: @${holderName}`;
+            const holderLabel = formatRemoteUserLabel(holder, 'Unknown');
+            batonHolderDisplay.textContent = `👑 Orator: ${holderLabel}`;
             if (batonHolderBlockBtn) {
                 if (currentUser && holder && holder.id !== currentUser.id) {
                     const blocked = isUserBlocked(holder);
                     batonHolderBlockBtn.style.display = 'inline-flex';
                     batonHolderBlockBtn.className = `collab-action-btn ${blocked ? 'unblock-btn' : 'block-btn'}`;
                     batonHolderBlockBtn.textContent = blocked ? 'Unblock' : 'Block';
-                    batonHolderBlockBtn.setAttribute('aria-label', `${blocked ? 'Unblock' : 'Block'} @${holderName}`);
+                    batonHolderBlockBtn.setAttribute('aria-label', `${blocked ? 'Unblock' : 'Block'} ${holderLabel}`);
                     batonHolderBlockBtn.onclick = () => {
                         batonHolderBlockBtn.disabled = true;
                         const op = blocked && holder.username
@@ -1684,7 +1699,7 @@ export function initializeRemote(): RemoteController {
                     row.className = 'collab-user-row';
                     const name = document.createElement('span');
                     name.className = 'collab-user-name';
-                    name.textContent = `👤 @${v.username || v.id}`;
+                    name.textContent = `👤 ${formatRemoteUserLabel(v, String(v.id))}`;
                     row.append(name);
 
                     const actions = document.createElement('div');
@@ -1729,7 +1744,7 @@ export function initializeRemote(): RemoteController {
                     row.className = 'collab-user-row';
                     const name = document.createElement('span');
                     name.className = 'collab-user-name';
-                    name.textContent = `🎙️ @${u.username || u.id}`;
+                    name.textContent = `🎙️ ${formatRemoteUserLabel(u, String(u.id))}`;
                     row.append(name);
 
                     const actions = document.createElement('div');

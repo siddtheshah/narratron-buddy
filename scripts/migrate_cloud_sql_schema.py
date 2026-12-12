@@ -47,6 +47,7 @@ MIGRATIONS = (
         watermark TEXT NOT NULL,
         updated_at TEXT NOT NULL
     )""",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT ''",
 )
 
 SHARED_EMAIL_MIGRATIONS = (

@@ -53,14 +53,14 @@ def test_claim_creates_or_accepts_friendship(
     assert database.get_user_by_id(sender)["credits"] == 15.0
     assert database.get_user_by_id(recipient)["credits"] == 5.0
     assert database.get_credit_gift(gift["token"])["status"] == "claimed"
-    assert database.get_friendships(sender) == [{"username": recipient_name, "status": "accepted"}]
-    assert database.get_friendships(recipient) == [{"username": sender_name, "status": "accepted"}]
+    assert database.get_friendships(sender) == [{"username": recipient_name, "display_name": recipient_name, "status": "accepted"}]
+    assert database.get_friendships(recipient) == [{"username": sender_name, "display_name": sender_name, "status": "accepted"}]
     assert database.get_friend_theaters(recipient)[0]["theater_id"] == "sender-theater"
 
     # Further gifts preserve the single accepted relationship.
     another_gift = database.create_credit_gift(sender, 1.0)
     database.claim_credit_gift(another_gift["token"], recipient)
-    assert database.get_friendships(sender) == [{"username": recipient_name, "status": "accepted"}]
+    assert database.get_friendships(sender) == [{"username": recipient_name, "display_name": recipient_name, "status": "accepted"}]
 
 
 @pytest.mark.parametrize(

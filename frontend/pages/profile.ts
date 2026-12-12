@@ -14,6 +14,7 @@ export interface ProfileStamp {
 }
 
 export interface UserProfile extends ProfileSummary {
+  readonly display_name?: string;
   readonly bio?: string;
   readonly profile_color?: string;
   readonly stats_visible?: boolean;
@@ -160,9 +161,12 @@ export function initializeProfilePage(): ProfilePageController | null {
     }
 
     const profile = (await response.json()) as UserProfile;
+    const displayName = (profile.display_name ?? '').trim() || profile.username;
+    const hasCustomDisplayName = displayName !== profile.username;
     const rawColor = profile.profile_color ?? '';
     const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#818cf8';
-    const initial = esc(profile.username).slice(0, 1).toUpperCase();
+    const initial = esc(displayName).slice(0, 1).toUpperCase();
+    document.title = `${displayName} — Narratron`;
     const bio = profile.bio
       ? esc(profile.bio)
       : '<span class="empty">This user has not written a bio yet.</span>';
@@ -220,7 +224,7 @@ export function initializeProfilePage(): ProfilePageController | null {
           'settings',
           'Profile settings',
           'Customize how your profile appears to other storytellers.',
-          `<label style="margin-top:0;">Name color <span id="color-picker"></span></label><label><input id="visible" type="checkbox" ${profile.stats_visible ? 'checked' : ''}> Show my stats publicly</label><div class="action-row"><button id="save" type="button">Save changes</button><span id="status" aria-live="polite"></span></div>`,
+          `<label for="display-name-input" style="margin-top:0;">Display name</label><input id="display-name-input" type="text" maxlength="50" value="${esc(hasCustomDisplayName ? displayName : '')}" placeholder="${esc(profile.username)}" autocomplete="off"><p class="empty" style="margin:.35rem 0 1rem;font-size:.82rem;">Shown across Narratron instead of your username (<b>@${esc(profile.username)}</b>, which cannot be changed). Leave blank to use your username.</p><label style="margin-top:0;">Name color <span id="color-picker"></span></label><label><input id="visible" type="checkbox" ${profile.stats_visible ? 'checked' : ''}> Show my stats publicly</label><div class="action-row"><button id="save" type="button">Save changes</button><span id="status" aria-live="polite"></span></div>`,
         )
       : '';
     const gifts = profile.is_owner
@@ -246,7 +250,12 @@ export function initializeProfilePage(): ProfilePageController | null {
         ? `<div class="tab-divider"></div>${tabMarkup('settings', '⚙', 'Settings')}${tabMarkup('gifts', '↗', 'Gift credits')}${tabMarkup('danger', '!', 'Danger zone', '', true)}`
         : '');
 
-    el.innerHTML = `<div class="profile-shell" style="--accent:${color}"><aside class="profile-sidebar"><div class="identity"><div class="avatar">${initial}</div><div><h1 style="color:${color}">${esc(profile.username)}</h1><p>${profile.is_owner ? 'Your profile' : 'Storyteller profile'}</p></div></div><nav class="tab-list" role="tablist" aria-label="Profile sections">${tabs}</nav></aside><div class="panel">${overview}${stampsPanel}${settings}${gifts}${danger}</div></div>`;
+    const identitySubtitle = hasCustomDisplayName
+      ? `@${esc(profile.username)} · ${profile.is_owner ? 'Your profile' : 'Storyteller profile'}`
+      : profile.is_owner
+        ? 'Your profile'
+        : 'Storyteller profile';
+    el.innerHTML = `<div class="profile-shell" style="--accent:${color}"><aside class="profile-sidebar"><div class="identity"><div class="avatar">${initial}</div><div><h1 style="color:${color}">${esc(displayName)}</h1><p>${identitySubtitle}</p></div></div><nav class="tab-list" role="tablist" aria-label="Profile sections">${tabs}</nav></aside><div class="panel">${overview}${stampsPanel}${settings}${gifts}${danger}</div></div>`;
 
     document.querySelectorAll<HTMLButtonElement>('.tab-button').forEach((button) => {
       button.addEventListener('click', () => activateTab(button.dataset.tab ?? 'overview'));
@@ -292,6 +301,7 @@ export function initializeProfilePage(): ProfilePageController | null {
     const save = document.getElementById('save');
     if (save instanceof HTMLButtonElement) {
       save.onclick = async (): Promise<void> => {
+        const displayNameInput = document.getElementById('display-name-input');
         const visibleCheckbox = document.getElementById('visible');
         const status = document.getElementById('status');
         const result = await fetch('/api/users/me/profile', {
@@ -302,13 +312,32 @@ export function initializeProfilePage(): ProfilePageController | null {
             stats_visible:
               visibleCheckbox instanceof HTMLInputElement ? visibleCheckbox.checked : false,
             profile_color: selectedProfileColor,
+            display_name:
+              displayNameInput instanceof HTMLInputElement ? displayNameInput.value : undefined,
           }),
         });
-        if (status) {
-          status.textContent = result.ok ? 'Saved' : 'Could not save';
-        }
         if (result.ok) {
-          await load();
+          if (status) {
+            status.textContent = 'Saved';
+          }
+          window.invalidateAuthState?.();
+          await window.checkAuthStatus?.();
+          await load('settings');
+          const refreshedStatus = document.getElementById('status');
+          if (refreshedStatus) {
+            refreshedStatus.textContent = 'Saved';
+          }
+        } else if (status) {
+          let detail = 'Could not save';
+          try {
+            const errBody = (await result.json()) as DetailResponse;
+            if (typeof errBody.detail === 'string' && errBody.detail.trim()) {
+              detail = errBody.detail;
+            }
+          } catch {
+            // Ignore non-JSON error responses.
+          }
+          status.textContent = detail;
         }
       };
     }

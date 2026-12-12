@@ -30,6 +30,7 @@ interface PopoutAuthMeResponse {
   readonly authenticated?: boolean;
   readonly user?: {
     readonly username?: string;
+    readonly display_name?: string | null;
   };
 }
 
@@ -422,7 +423,7 @@ export function initPopoutChat(): PopoutChatController {
       if (res.ok) {
         const data = (await res.json()) as PopoutAuthMeResponse;
         if (data.authenticated && data.user?.username) {
-          currentChatUsername = data.user.username;
+          currentChatUsername = (data.user.display_name ?? '').trim() || data.user.username;
           isAuthenticatedUser = true;
           const badge = document.getElementById('chat-name-badge');
           if (badge) {

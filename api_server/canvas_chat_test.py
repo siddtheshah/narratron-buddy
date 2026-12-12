@@ -297,3 +297,37 @@ class TestChatPrefixes(CanvasTestCase):
             },
         )
         self.assertEqual(oversized_html_res.status_code, 422)
+
+    def test_authenticated_chat_and_suggestion_prefer_display_name_and_block_by_username(self) -> None:
+        speaker = {
+            "id": 42,
+            "username": "alice_handle",
+            "display_name": "Lady Alice",
+            "profile_color": "#f472b6",
+        }
+        with patch("api_server.canvas.get_current_user", return_value=speaker):
+            chat_res = self.client.post(
+                f"/api/chat?theater_id={self.theater_id}",
+                json={"author": "ignored", "text": "Hello tavern!"},
+            )
+            self.assertEqual(chat_res.status_code, 200)
+            suggest_res = self.client.post(
+                f"/api/chat?theater_id={self.theater_id}",
+                json={"author": "ignored", "text": "/suggest Open the secret door"},
+            )
+            self.assertEqual(suggest_res.status_code, 200)
+
+        messages = self.client.get(f"/api/chat?theater_id={self.theater_id}").json()
+        self.assertEqual(messages[0]["author"], "Lady Alice")
+        self.assertEqual(messages[0]["profile_username"], "alice_handle")
+        suggestions = self.client.get(f"/api/suggestions?theater_id={self.theater_id}").json()
+        self.assertEqual(len(suggestions), 1)
+        self.assertEqual(suggestions[0]["author"], "Lady Alice")
+        self.assertEqual(suggestions[0]["profile_username"], "alice_handle")
+
+        # Blocking by account username still hides both chat messages and suggestions.
+        with patch("api_server.canvas._blocked_usernames_for_request", return_value=frozenset({"alice_handle"})):
+            filtered_messages = self.client.get(f"/api/chat?theater_id={self.theater_id}").json()
+            filtered_suggestions = self.client.get(f"/api/suggestions?theater_id={self.theater_id}").json()
+        self.assertEqual(filtered_messages, [])
+        self.assertEqual(filtered_suggestions, [])

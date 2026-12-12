@@ -149,7 +149,7 @@ test('signup requires age attestation for both click and Enter submission', asyn
   });
   await expect(checkbox).not.toBeChecked();
 
-  await page.getByRole('button', { name: 'Sign Up', exact: true }).click();
+  await page.locator('#formRegister').getByRole('button', { name: 'Sign Up', exact: true }).click();
   await expect(page.locator('#modalError')).toHaveText(
     'Please confirm that you are at least 13 years old.',
   );
@@ -159,7 +159,7 @@ test('signup requires age attestation for both click and Enter submission', asyn
   expect(registrationRequests).toEqual([]);
 
   await checkbox.check();
-  await page.getByRole('button', { name: 'Sign Up', exact: true }).click();
+  await page.locator('#formRegister').getByRole('button', { name: 'Sign Up', exact: true }).click();
 
   await expect(page.locator('#authModal')).not.toHaveClass(/active/);
   expect(registrationRequests).toEqual([
@@ -211,7 +211,7 @@ test('signup enforces username and password size limits', async ({ canvas, page 
   await page.locator('#regEmail').fill('test@example.com');
   await page.locator('#regPassword').fill('validpassword');
   await page.locator('#regAgeAttested').check();
-  await page.getByRole('button', { name: 'Sign Up', exact: true }).click();
+  await page.locator('#formRegister').getByRole('button', { name: 'Sign Up', exact: true }).click();
   await expect(page.locator('#modalError')).toHaveText(
     'Username must be between 3 and 50 characters.',
   );
@@ -220,7 +220,7 @@ test('signup enforces username and password size limits', async ({ canvas, page 
   // Password too short (< 6 chars)
   await page.locator('#regUsername').fill('validuser');
   await page.locator('#regPassword').fill('12345');
-  await page.getByRole('button', { name: 'Sign Up', exact: true }).click();
+  await page.locator('#formRegister').getByRole('button', { name: 'Sign Up', exact: true }).click();
   await expect(page.locator('#modalError')).toHaveText(
     'Password must be between 6 and 128 characters.',
   );
@@ -228,7 +228,7 @@ test('signup enforces username and password size limits', async ({ canvas, page 
 
   // Valid registration submits successfully
   await page.locator('#regPassword').fill('validpass');
-  await page.getByRole('button', { name: 'Sign Up', exact: true }).click();
+  await page.locator('#formRegister').getByRole('button', { name: 'Sign Up', exact: true }).click();
   await expect(page.locator('#authModal')).not.toHaveClass(/active/);
   expect(registrationRequests).toEqual([
     {
@@ -376,4 +376,72 @@ test('remote-login opens login modal for unauthenticated visitor', async ({
 
   await expect(page.locator('#authModal')).toHaveClass(/active/);
   await expect(page.locator('#formLogin')).toBeVisible();
+});
+
+test('signup shows immutable username warning, submits optional display_name, and topbar prefers display_name', async ({
+  canvas,
+  page,
+}) => {
+  const registrationRequests: Array<Record<string, unknown>> = [];
+  let signedInUser: { username: string; display_name: string; credits: number } | null = null;
+
+  await canvas.serveRoute(
+    (url: URL) =>
+      url.origin === CANVAS_ORIGIN &&
+      (url.pathname === '/api/auth/me' || url.pathname === '/api/auth/register'),
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/api/auth/register') {
+        const payload = JSON.parse(route.request().postData() ?? '{}') as Record<string, unknown>;
+        registrationRequests.push(payload);
+        signedInUser = {
+          username: String(payload.username),
+          display_name: String(payload.display_name || payload.username),
+          credits: 0,
+        };
+        await route.fulfill({ json: { status: 'ok', user: signedInUser } });
+        return;
+      }
+      await route.fulfill({
+        json: signedInUser
+          ? { authenticated: true, user: signedInUser }
+          : { authenticated: false },
+      });
+    },
+  );
+
+  await canvas.mount({
+    html: '<div id="userAccountBar"></div>',
+    stylesheets: ['/static/css/auth-flow.css'],
+    moduleScripts: [`import ${JSON.stringify(AUTH_FLOW_MODULE_URL)};`],
+  });
+
+  await page.evaluate(() => {
+    window.openAuthModal?.('register');
+  });
+
+  await expect(page.locator('#regUsernameHint')).toContainText(
+    'Usernames cannot be changed later, but display names can be.',
+  );
+
+  await page.locator('#regUsername').fill('ada_handle');
+  await page.locator('#regDisplayName').fill('Lady Ada');
+  await page.locator('#regEmail').fill('ada@example.test');
+  await page.locator('#regPassword').fill('secret123');
+  await page.locator('#regAgeAttested').check();
+  await page.locator('#formRegister').getByRole('button', { name: 'Sign Up', exact: true }).click();
+
+  expect(registrationRequests).toEqual([
+    {
+      username: 'ada_handle',
+      display_name: 'Lady Ada',
+      email: 'ada@example.test',
+      password: 'secret123',
+      age_attested: true,
+    },
+  ]);
+
+  const userPill = page.locator('#userAccountBar .user-pill');
+  await expect(userPill).toHaveText('👤 Lady Ada');
+  await expect(userPill).toHaveAttribute('href', '/users/ada_handle');
 });

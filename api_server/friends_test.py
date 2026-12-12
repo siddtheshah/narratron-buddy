@@ -48,8 +48,8 @@ def test_lifecycle_and_theater_discovery(database: LocalDatabaseManager) -> None
     assert database.get_friend_theaters(alice) == []
     database.friend_action(alice, "bobby", "request")
     database.friend_action(alice, "Bobby", "request")
-    assert database.get_friendships(alice) == [{"username": "Bobby", "status": "outgoing"}]
-    assert database.get_friendships(bob) == [{"username": "Alice", "status": "incoming"}]
+    assert database.get_friendships(alice) == [{"username": "Bobby", "display_name": "Bobby", "status": "outgoing"}]
+    assert database.get_friendships(bob) == [{"username": "Alice", "display_name": "Alice", "status": "incoming"}]
     assert database.get_friend_theaters(alice) == []
     with pytest.raises(ValueError, match="incoming"):
         database.friend_action(alice, "Bobby", "accept")
@@ -98,7 +98,7 @@ def test_api_admission_rechecks_friendship_and_hides_keys(database: LocalDatabas
         database.friend_action(bob, "Alice", "accept")
         response = client.get('/api/friend-theaters')
         assert response.headers['cache-control'] == 'no-store'
-        assert response.json() == [{"theater_id": "bob-theater", "name": "Bob's story", "username": "Bobby", "online": False, "active_viewers": []}]
+        assert response.json() == [{"theater_id": "bob-theater", "name": "Bob's story", "username": "Bobby", "display_name": "Bobby", "online": False, "active_viewers": []}]
         manager.get_theater.return_value = TheaterMetadata(
             theater_id="bob-theater", name="Bob's story",
             last_connected_at=datetime.now(timezone.utc).isoformat(),

@@ -88,7 +88,7 @@ class ConnectionState:
         users_by_id = {}
         for u in self.active_user_connections.values():
             if u and "id" in u:
-                users_by_id[u["id"]] = {"id": u["id"], "username": u.get("username", "")}
+                users_by_id[u["id"]] = {"id": u["id"], "username": u.get("username", ""), "display_name": u.get("display_name") or u.get("username", "")}
         return list(users_by_id.values())
 
 

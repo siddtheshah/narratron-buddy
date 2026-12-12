@@ -7,6 +7,10 @@
 - [ ] Require authenticated theater ownership (or the active baton holder where appropriate) for agent start, stop, and status endpoints.
   - The current lifecycle endpoints accept a theater ID without checking the caller's identity or authorization.
 - [ ] Cloudflare
+- [x] [Completed: Antigravity] Allow users to set a display name separate from their account username, preferring display name over username across the app.
+  - Added optional `display_name` column (`storage/schema/postgres.sql`, `scripts/migrate_cloud_sql_schema.py`) with validation/content filtering and fallback to `username` (`storage/database.py`).
+  - Exposed `display_name` alongside `username` in auth/profile, friends/friend-theaters, presence/active viewers, baton, chat/suggestions (keeping `profile_username` for blocking and profile links), and blocked-user payloads.
+  - Updated web frontend (auth modal with immutable-username registration notice + optional display name, topbar, profile identity & settings editor, friends, canvas baton, chat/popout, mobile remote) and iOS models/views (`AuthModels`, `TheaterModels`, `RemoteModels`, `ModerationModels`, `AuthView`, `TheaterLobbyView`, `PartyTab`, `WatchTab`, `TheaterRemoteStore`), verified with backend pytest, Playwright UI tests, TypeScript check, and Ruff.
 
 ## Walkable 3D Adventure Prototype
 

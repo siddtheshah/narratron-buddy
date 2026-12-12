@@ -1200,7 +1200,7 @@ def post_chat(msg: ChatMessage, request: Request, theater_id: str) -> dict[str, 
     _require_canvas_access(request, theater_id)
 
     user = get_current_user(request, record_activity=False)
-    author = user["username"] if user else msg.author.strip()
+    author = (user.get("display_name") or user["username"]) if user else msg.author.strip()
     profile_username = user["username"] if user else None
     profile_color = user.get("profile_color") if user else None
     command_parts = msg.text.strip().split(maxsplit=1)

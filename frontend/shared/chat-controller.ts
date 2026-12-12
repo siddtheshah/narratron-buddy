@@ -9,6 +9,7 @@ import { initializeChatEmotes } from './chat-emotes.js';
 export interface ChatAuthUser {
   readonly id?: number;
   readonly username?: string;
+  readonly display_name?: string | null;
   readonly profile_color?: string | null;
 }
 
@@ -322,6 +323,7 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
   } = options;
 
   let currentChatUsername = '';
+  let currentAuthUsername = '';
   let isAuthenticatedUser = false;
   let lastChatFingerprint = '';
   const privateHelpMessages: ChatMessage[] = [];
@@ -400,7 +402,8 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
     try {
       const data = await getAuthState();
       if (data && data.authenticated && data.user && data.user.username) {
-        currentChatUsername = data.user.username;
+        currentAuthUsername = data.user.username;
+        currentChatUsername = (data.user.display_name ?? '').trim() || data.user.username;
         isAuthenticatedUser = true;
         const rawColor = data.user.profile_color;
         profileColor =
@@ -531,6 +534,7 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
       if (
         lowered === 'narratron' ||
         lowered === 'agent' ||
+        lowered === currentAuthUsername.trim().toLowerCase() ||
         lowered === currentChatUsername.trim().toLowerCase()
       ) {
         return null;

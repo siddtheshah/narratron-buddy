@@ -100,6 +100,7 @@ class ProfileUpdate(BaseModel):
     bio: str = ""
     stats_visible: bool = False
     profile_color: str = "#818cf8"
+    display_name: str | None = None
 
 
 class CreditGiftRequest(BaseModel):
@@ -148,8 +149,21 @@ def update_my_profile(payload: ProfileUpdate, request: Request):
     moderation = default_content_filter.check_text(payload.bio)
     if not moderation.allowed:
         raise HTTPException(status_code=400, detail=moderation.reason or DEFAULT_REJECTION_MESSAGE)
+    if payload.display_name is not None and payload.display_name.strip():
+        name_moderation = default_content_filter.check_text(payload.display_name)
+        if not name_moderation.allowed:
+            raise HTTPException(
+                status_code=400,
+                detail=name_moderation.reason or DEFAULT_REJECTION_MESSAGE,
+            )
     try:
-        object_registry.db.update_user_profile(user["id"], payload.bio, payload.stats_visible, payload.profile_color)
+        object_registry.db.update_user_profile(
+            user["id"],
+            payload.bio,
+            payload.stats_visible,
+            payload.profile_color,
+            display_name=payload.display_name,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     auth_session_cache.invalidate_user(user["id"])

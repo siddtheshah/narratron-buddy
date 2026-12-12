@@ -63,6 +63,8 @@ class ChatManager:
             "upvotes": {author.strip()},
             "created_at": time.time(),
         }
+        if profile_username:
+            suggestion["profile_username"] = profile_username
         author = author.strip()
         self._remove_suggestion_message(author)
         self.suggestions[author] = suggestion
@@ -119,7 +121,7 @@ class ChatManager:
         return [
             self._serialize_suggestion(s)
             for s in items
-            if str(s["author"]).strip().lower() not in blocked_authors
+            if not self._is_message_from_blocked_author(s, blocked_authors)
         ]
 
     def consume_top_suggestion(self) -> Optional[dict]:
@@ -159,10 +161,14 @@ class ChatManager:
                 }
             except (TypeError, ValueError):
                 created_at, upvoters = time.time(), set()
-            self.suggestions[author.strip()] = {
+            entry = {
                 "author": author.strip(), "text": text.strip(),
                 "upvotes": upvoters, "created_at": created_at,
             }
+            profile_username = item.get("profile_username")
+            if type(profile_username) is str and profile_username.strip():
+                entry["profile_username"] = profile_username.strip()
+            self.suggestions[author.strip()] = entry
 
     def _remove_suggestion_message(self, author: str) -> None:
         self.messages = [
@@ -174,13 +180,17 @@ class ChatManager:
     @staticmethod
     def _serialize_suggestion(suggestion: dict) -> dict:
         """Convert internal suggestion (with set) to a JSON-safe dict."""
-        return {
+        serialized = {
             "author": suggestion["author"],
             "text": suggestion["text"],
             "upvote_count": len(suggestion["upvotes"]),
             "upvoters": sorted(suggestion["upvotes"]),
             "created_at": suggestion["created_at"],
         }
+        profile_username = suggestion.get("profile_username")
+        if type(profile_username) is str and profile_username:
+            serialized["profile_username"] = profile_username
+        return serialized
 
     # ------------------------------------------------------------------
     # Chat export

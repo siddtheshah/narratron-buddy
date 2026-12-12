@@ -7,6 +7,7 @@ export type FriendAction = 'request' | 'accept' | 'remove';
 
 export interface ProfileSummary {
   readonly username: string;
+  readonly display_name?: string;
   readonly is_owner?: boolean;
 }
 
@@ -14,16 +15,19 @@ export interface FriendAuthState {
   readonly authenticated: boolean;
   readonly user?: {
     readonly username: string;
+    readonly display_name?: string | null;
   } | null;
 }
 
 export interface FriendshipRecord {
   readonly username: string;
+  readonly display_name?: string;
   readonly status: FriendStatus;
 }
 
 export interface FriendTheater {
   readonly username: string;
+  readonly display_name?: string;
   readonly theater_id: string;
   readonly name?: string;
   readonly online?: boolean;
@@ -154,8 +158,10 @@ export async function setupProfileFriends(profile: ProfileSummary): Promise<void
             const rows = entries.length
               ? entries
                   .map(
-                    (friend) =>
-                      `<div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.8rem 0"><a style="color:#c7d2fe" href="${profileLink(friend.username)}">${escapeHtml(friend.username)}</a>${state === 'incoming' ? actionButtonMarkup('Accept', 'accept', friend.username) : ''}${actionButtonMarkup(FRIEND_REMOVE_LABELS[state], 'remove', friend.username)}</div>`,
+                    (friend) => {
+                      const label = (friend.display_name ?? '').trim() || friend.username;
+                      return `<div style="display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.8rem 0"><a style="color:#c7d2fe" href="${profileLink(friend.username)}">${escapeHtml(label)}</a>${state === 'incoming' ? actionButtonMarkup('Accept', 'accept', friend.username) : ''}${actionButtonMarkup(FRIEND_REMOVE_LABELS[state], 'remove', friend.username)}</div>`;
+                    },
                   )
                   .join('')
               : '<p class="empty">None yet.</p>';
@@ -368,12 +374,19 @@ export async function startFriendTheaters(): Promise<FriendTheatersController | 
 
       const usernamesNav = list.querySelector('.friend-usernames');
       if (usernamesNav) {
-        for (const username of [...friends.keys()].sort((a, b) => a.localeCompare(b))) {
+        const sortedEntries = [...friends.entries()].sort(([userA, theatersA], [userB, theatersB]) => {
+          const labelA = (theatersA[0]?.display_name ?? '').trim() || userA;
+          const labelB = (theatersB[0]?.display_name ?? '').trim() || userB;
+          return labelA.localeCompare(labelB);
+        });
+        for (const [username, friendTheaters] of sortedEntries) {
+          const friendLabel = (friendTheaters[0]?.display_name ?? '').trim() || username;
           const friend = document.createElement('button');
           friend.type = 'button';
           friend.className = 'friend-username';
           friend.dataset.username = username;
-          friend.textContent = username;
+          friend.textContent = friendLabel;
+          friend.title = friendLabel !== username ? `@${username}` : username;
           friend.setAttribute('aria-controls', 'friend-active-theaters');
           friend.onclick = () => {
             if (selectedUsername !== username) selectedTheaterId = null;

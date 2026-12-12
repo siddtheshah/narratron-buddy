@@ -3,19 +3,27 @@ import Foundation
 public struct BlockedUser: Codable, Equatable, Identifiable, Sendable {
     public let userID: Int
     public let username: String
+    public let displayName: String?
     public let blockedAt: String
 
     public var id: Int { userID }
 
+    public var effectiveDisplayName: String {
+        let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? username : trimmed
+    }
+
     enum CodingKeys: String, CodingKey {
         case userID = "user_id"
         case username
+        case displayName = "display_name"
         case blockedAt = "blocked_at"
     }
 
-    public init(userID: Int, username: String, blockedAt: String) {
+    public init(userID: Int, username: String, displayName: String? = nil, blockedAt: String) {
         self.userID = userID
         self.username = username
+        self.displayName = displayName
         self.blockedAt = blockedAt
     }
 }

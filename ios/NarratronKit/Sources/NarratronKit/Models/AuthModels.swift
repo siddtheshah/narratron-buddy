@@ -3,14 +3,21 @@ import Foundation
 public struct AuthUser: Codable, Equatable, Identifiable, Sendable {
     public let id: Int
     public let username: String
+    public let displayName: String?
     public let email: String?
     public let credits: Double?
     public let profileColor: String?
     public let micSensitivity: Double?
 
+    public var effectiveDisplayName: String {
+        let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? username : trimmed
+    }
+
     enum CodingKeys: String, CodingKey {
         case id
         case username
+        case displayName = "display_name"
         case email
         case credits
         case profileColor = "profile_color"
@@ -20,6 +27,7 @@ public struct AuthUser: Codable, Equatable, Identifiable, Sendable {
     public init(
         id: Int,
         username: String,
+        displayName: String? = nil,
         email: String? = nil,
         credits: Double? = nil,
         profileColor: String? = nil,
@@ -27,6 +35,7 @@ public struct AuthUser: Codable, Equatable, Identifiable, Sendable {
     ) {
         self.id = id
         self.username = username
+        self.displayName = displayName
         self.email = email
         self.credits = credits
         self.profileColor = profileColor

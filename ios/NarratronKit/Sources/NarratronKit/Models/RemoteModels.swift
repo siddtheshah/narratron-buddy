@@ -293,15 +293,37 @@ public struct RemotePlaylistGroup: Codable, Equatable, Identifiable, Sendable {
 public struct BatonUser: Codable, Equatable, Identifiable, Sendable {
     public let id: Int
     public let username: String?
+    public let displayNameField: String?
     public let name: String?
 
-    public var displayName: String {
-        username ?? name ?? "\(id)"
+    enum CodingKeys: String, CodingKey {
+        case id
+        case username
+        case displayNameField = "display_name"
+        case name
     }
 
-    public init(id: Int, username: String? = nil, name: String? = nil) {
+    public var displayName: String {
+        let trimmed = displayNameField?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        return username ?? name ?? "\(id)"
+    }
+
+    public var formattedLabel: String {
+        let trimmed = displayNameField?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let handle = username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty && trimmed != handle {
+            return trimmed
+        }
+        return "@\(handle.isEmpty ? (name ?? "\(id)") : handle)"
+    }
+
+    public init(id: Int, username: String? = nil, displayName: String? = nil, name: String? = nil) {
         self.id = id
         self.username = username
+        self.displayNameField = displayName
         self.name = name
     }
 }

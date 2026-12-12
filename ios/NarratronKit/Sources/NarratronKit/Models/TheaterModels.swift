@@ -58,15 +58,25 @@ public struct FriendTheater: Codable, Equatable, Identifiable, Sendable {
     public let theaterID: String
     public let name: String
     public let ownerUsername: String?
+    public let ownerDisplayName: String?
     public let joinKey: String?
     public let online: Bool?
 
     public var id: String { theaterID }
 
+    public var effectiveOwnerDisplayName: String? {
+        let trimmed = ownerDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        return ownerUsername
+    }
+
     enum CodingKeys: String, CodingKey {
         case theaterID = "theater_id"
         case name
         case ownerUsername = "username"
+        case ownerDisplayName = "display_name"
         case joinKey = "join_key"
         case online
     }

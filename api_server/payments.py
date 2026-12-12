@@ -253,7 +253,7 @@ def buy_credits(req: BuyCreditsRequest, request: Request) -> dict:
                 "exp_year": exp_year,
                 "cvc": (req.card_cvc or "").strip(),
             },
-            billing_details={"name": req.card_name or user.get("username", "Customer")},
+            billing_details={"name": req.card_name or user.get("display_name") or user.get("username", "Customer")},
         )
         intent = stripe.PaymentIntent.create(
             amount=amount_cents,

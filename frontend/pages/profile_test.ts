@@ -276,6 +276,7 @@ test('profile settings, bio editing, gift links, stamp upload/delete, account de
     bio: 'Updated bio',
     stats_visible: false,
     profile_color: '#22c55e',
+    display_name: '',
   });
 
   // Gift credits validation + creation
@@ -325,4 +326,55 @@ test('profile settings, bio editing, gift links, stamp upload/delete, account de
   profileFound = false;
   await page.goto(`${CANVAS_ORIGIN}/users/Alice`);
   await expect(page.getByRole('heading', { name: 'Profile not found' })).toBeVisible();
+});
+
+test('profile prefers display_name over username and lets owner edit display name', async ({
+  canvas,
+  page,
+}) => {
+  let profile = {
+    username: 'alice_handle',
+    display_name: 'Lady Alice',
+    is_owner: true,
+    bio: 'Storyteller',
+    profile_color: '#818cf8',
+    stats_visible: false,
+    stats: null,
+    stamps: [],
+  };
+
+  await canvas.serveRoute(
+    (url: URL) => url.origin === CANVAS_ORIGIN && !url.pathname.startsWith('/static/'),
+    async (route: Route) => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/users/alice_handle') {
+        await route.fulfill({ contentType: 'text/html', body: prepareProfileTemplate() });
+      } else if (pathname === '/api/users/alice_handle/profile') {
+        await route.fulfill({ json: profile });
+      } else if (pathname === '/api/users/me/profile') {
+        const body = JSON.parse(route.request().postData() ?? '{}') as { display_name?: string };
+        const nextName = (body.display_name ?? '').trim();
+        profile = { ...profile, display_name: nextName || profile.username };
+        await route.fulfill({ json: profile });
+      } else if (pathname === '/api/friends') {
+        await route.fulfill({ json: [] });
+      } else if (pathname === '/api/pricing') {
+        await route.fulfill({ json: { image_credit_rate: 4 } });
+      } else {
+        await route.abort('failed');
+      }
+    },
+  );
+
+  await page.goto(`${CANVAS_ORIGIN}/users/alice_handle`);
+  await expect(page.locator('.identity h1')).toHaveText('Lady Alice');
+  await expect(page.locator('.identity .avatar')).toHaveText('L');
+  await expect(page.locator('.identity p')).toContainText('@alice_handle');
+
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await expect(page.locator('#display-name-input')).toHaveValue('Lady Alice');
+  await page.locator('#display-name-input').fill('Queen Alice');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.locator('.identity h1')).toHaveText('Queen Alice');
+  await expect(page.locator('.identity .avatar')).toHaveText('Q');
 });

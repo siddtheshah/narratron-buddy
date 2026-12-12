@@ -1,7 +1,18 @@
 export interface BatonUser {
   readonly id: string | number;
   readonly username?: string | null;
+  readonly display_name?: string | null;
   readonly name?: string | null;
+}
+
+function formatBatonUserLabel(user: BatonUser | null | undefined, fallback: string): string {
+  const displayName = (user?.display_name ?? '').trim();
+  const username = (user?.username ?? '').trim();
+  if (displayName && displayName !== username) {
+    return displayName;
+  }
+  const handle = username || (user?.name ?? '').trim();
+  return handle ? `@${handle}` : `@${fallback}`;
 }
 
 export interface BatonRequest {
@@ -157,11 +168,11 @@ export function createBatonManager(
         activeViewersContainer.innerHTML = viewers
           .map((v) => {
             const isAllowed = allowedIds.includes(String(v.id));
-            const safeName = escapeHtml(String(v.username || v.name || 'Viewer'));
+            const safeName = escapeHtml(formatBatonUserLabel(v, 'Viewer'));
             const safeId = escapeHtml(String(v.id));
             return `
               <div style="display:flex; align-items:center; justify-content:space-between; padding:6px 10px; background:rgba(255,255,255,0.05); border-radius:6px;">
-                <span style="font-size:0.9rem; color:#fff;">👤 @${safeName}</span>
+                <span style="font-size:0.9rem; color:#fff;">👤 ${safeName}</span>
                 ${
                   isAllowed
                     ? '<span style="font-size:0.75rem; color:#4ade80; font-weight:600;">Allowed</span>'
@@ -185,11 +196,11 @@ export function createBatonManager(
             const isTargeting =
               Boolean(currentBatonState?.baton_request) &&
               String(currentBatonState?.baton_request?.target_user_id) === String(u.id);
-            const safeName = escapeHtml(String(u.username || u.name || 'Contributor'));
+            const safeName = escapeHtml(formatBatonUserLabel(u, 'Contributor'));
             const safeId = escapeHtml(String(u.id));
             return `
               <div style="display:flex; align-items:center; justify-content:space-between; padding:6px 10px; background:rgba(255,255,255,0.05); border-radius:6px;">
-                <span style="font-size:0.9rem; color:#fff;">🎙️ @${safeName}</span>
+                <span style="font-size:0.9rem; color:#fff;">🎙️ ${safeName}</span>
                 <div style="display:flex; gap:6px;">
                   ${
                     isTargeting
@@ -237,11 +248,11 @@ export function createBatonManager(
 
     if (batonStatusBadge) {
       const holder = batonState.active_orator || batonState.owner;
-      const holderName = (holder && (holder.username || holder.name)) || 'Unknown';
-      batonStatusBadge.textContent = `👑 @${holderName}`;
+      const holderLabel = formatBatonUserLabel(holder, 'Unknown');
+      batonStatusBadge.textContent = `👑 ${holderLabel}`;
       batonStatusBadge.disabled = !isOwner;
       batonStatusBadge.style.cursor = isOwner ? 'pointer' : 'default';
-      batonStatusBadge.title = isOwner ? 'Open baton menu' : `Baton is held by @${holderName}`;
+      batonStatusBadge.title = isOwner ? 'Open baton menu' : `Baton is held by ${holderLabel}`;
       batonStatusBadge.style.background = isOwner ? '#ec4899' : 'rgba(236, 72, 153, 0.15)';
       batonStatusBadge.style.color = isOwner ? '#fff' : '#f9a8d4';
       batonStatusBadge.style.borderColor = isOwner ? '#fbcfe8' : 'rgba(236, 72, 153, 0.3)';

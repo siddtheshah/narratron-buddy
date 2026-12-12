@@ -46,9 +46,9 @@ def list_friend_theaters(request: Request, response: Response) -> list[dict[str,
         theater.pop("join_key")
         canvas = object_registry.canvas_states.states.get(str(theater["theater_id"]))
         theater["active_viewers"] = [
-            str(viewer["username"])
+            str(viewer.get("display_name") or viewer["username"])
             for viewer in canvas.connections.get_active_viewers()
-            if viewer["username"]
+            if viewer.get("display_name") or viewer.get("username")
         ] if canvas is not None else []
         metadata = object_registry.theater_manager.get_theater(str(theater["theater_id"]))
         theater["online"] = False

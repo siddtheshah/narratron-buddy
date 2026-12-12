@@ -41,7 +41,7 @@ def test_update_profile_requires_login_and_updates_owner_settings():
     with patch.object(object_registry, "db", registry_db), patch.object(profiles, "get_current_user", return_value={"id": 8, "username": "Ada"}):
         result = profiles.update_my_profile(profiles.ProfileUpdate(bio="Hi", stats_visible=True), request())
     assert result["username"] == "Ada"
-    registry_db.update_user_profile.assert_called_once_with(8, "Hi", True, "#818cf8")
+    registry_db.update_user_profile.assert_called_once_with(8, "Hi", True, "#818cf8", display_name=None)
 
 
 def test_delete_my_account_requires_login():
@@ -346,3 +346,83 @@ def test_get_stamp_endpoint_not_found() -> None:
          pytest.raises(HTTPException) as err:
         profiles.get_stamp_endpoint(999)
     assert err.value.status_code == 404
+
+
+def test_display_name_lifecycle_and_fallback(tmp_path) -> None:
+    from pricing.pricing_controller import PricingController
+    from storage.database import LocalDatabaseManager
+
+    db = LocalDatabaseManager(str(tmp_path / "display_name.db"), pricing_controller=PricingController())
+    try:
+        alice = db.register_user("alice_handle", "alice@example.com", "secret123", display_name="Lady Alice")
+        bob = db.register_user("bob_handle", "bob@example.com", "secret123")
+        assert alice["username"] == "alice_handle"
+        assert alice["display_name"] == "Lady Alice"
+        assert bob["username"] == "bob_handle"
+        assert bob["display_name"] == "bob_handle"
+
+        # Login and session validation both return display_name.
+        authed = db.authenticate_user("alice_handle", "secret123")
+        assert authed is not None and authed["display_name"] == "Lady Alice"
+        token = db.create_auth_session(int(alice["id"]))
+        session_user = db.validate_session_token(token, record_activity=False)
+        assert session_user is not None and session_user["display_name"] == "Lady Alice"
+
+        # Profile, friendships, friend theaters, baton state, and blocks expose display_name.
+        profile = db.get_user_profile("alice_handle", int(alice["id"]))
+        assert profile is not None and profile["display_name"] == "Lady Alice"
+
+        db.friend_action(int(bob["id"]), "alice_handle", "request")
+        db.friend_action(int(alice["id"]), "bob_handle", "accept")
+        assert db.get_friendships(int(bob["id"])) == [
+            {"username": "alice_handle", "display_name": "Lady Alice", "status": "accepted"}
+        ]
+        db.record_deployment("th-alice", int(alice["id"]), "JOINKEY", name="Alice Stage")
+        friend_theaters = db.get_friend_theaters(int(bob["id"]))
+        assert len(friend_theaters) == 1
+        assert friend_theaters[0]["username"] == "alice_handle"
+        assert friend_theaters[0]["display_name"] == "Lady Alice"
+
+        db.add_contributor("th-alice", int(alice["id"]), int(bob["id"]))
+        baton = db.get_theater_baton_state("th-alice")
+        assert baton is not None
+        assert baton["owner"]["display_name"] == "Lady Alice"
+        assert baton["active_orator"]["display_name"] == "Lady Alice"
+        assert baton["contributors"][0]["display_name"] == "bob_handle"
+
+        blocked = db.block_user(int(bob["id"]), "alice_handle")
+        assert blocked["username"] == "alice_handle"
+        assert blocked["display_name"] == "Lady Alice"
+        assert db.list_blocked_users(int(bob["id"]))[0]["display_name"] == "Lady Alice"
+
+        # Updating and clearing display_name via PUT /api/users/me/profile.
+        with patch.object(object_registry, "db", db), \
+             patch.object(profiles, "get_current_user", return_value=session_user), \
+             patch.object(profiles.auth_session_cache, "invalidate_user"):
+            updated = profiles.update_my_profile(
+                profiles.ProfileUpdate(bio="Hi", stats_visible=False, profile_color="#818cf8", display_name="Queen Alice"),
+                request(),
+            )
+            assert updated["display_name"] == "Queen Alice"
+
+            cleared = profiles.update_my_profile(
+                profiles.ProfileUpdate(bio="Hi", stats_visible=False, profile_color="#818cf8", display_name="   "),
+                request(),
+            )
+            assert cleared["display_name"] == "alice_handle"
+
+            with pytest.raises(HTTPException) as too_long:
+                profiles.update_my_profile(
+                    profiles.ProfileUpdate(display_name="a" * 51),
+                    request(),
+                )
+            assert too_long.value.status_code == 400
+
+            with pytest.raises(HTTPException) as newline_err:
+                profiles.update_my_profile(
+                    profiles.ProfileUpdate(display_name="Alice\nBob"),
+                    request(),
+                )
+            assert newline_err.value.status_code == 400
+    finally:
+        db.close()

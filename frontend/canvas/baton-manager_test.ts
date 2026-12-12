@@ -294,3 +294,51 @@ for (const action of ['add-contributor', 'remove-contributor', 'pass-baton']) {
     await expect.poll(() => failures.filter(msg => msg.includes('Denied')).length).toBe(2);
   });
 }
+
+test('baton UI prefers custom display_name over username across badge, viewers, and contributors', async ({
+  canvas,
+  page,
+}) => {
+  const serverState: BatonState = {
+    owner: { id: 1, username: 'owner_alice', display_name: 'Lady Alice' },
+    active_orator: { id: 1, username: 'owner_alice', display_name: 'Lady Alice' },
+    contributors: [{ id: 2, username: 'bob_handle', display_name: 'Bard Bob' }],
+    active_viewers: [
+      { id: 1, username: 'owner_alice', display_name: 'Lady Alice' },
+      { id: 2, username: 'bob_handle', display_name: 'Bard Bob' },
+    ],
+  };
+
+  await canvas.serveRoute('/api/theaters/th-display/baton**', async (route) => {
+    await route.fulfill({ json: serverState });
+  });
+
+  await canvas.mount({ html: BATON_HTML });
+
+  await page.evaluate(async (moduleUrl: string) => {
+    const { createBatonManager } = await window.__importModule<BatonManagerModule>(moduleUrl);
+    const win = window as unknown as BatonHarnessWindow;
+    win.roleChanges = [];
+    win.updates = [];
+    win.currentTestUser = { id: 1, username: 'owner_alice', display_name: 'Lady Alice' };
+    win.batonManager = createBatonManager({
+      theaterId: 'th-display',
+      getCurrentUser: () => win.currentTestUser,
+      batonStatusBadge: document.getElementById('baton-status-badge') as HTMLButtonElement | null,
+      menuTakeBackBatonBtn: document.getElementById('menu-take-back-baton-btn'),
+      oratorsModal: document.getElementById('orators-modal'),
+      oratorsCloseBtn: document.getElementById('orators-close-btn'),
+      acceptBatonBtn: document.getElementById('accept-baton-btn'),
+      declineBatonBtn: document.getElementById('decline-baton-btn'),
+      onRoleChange: (isNowOrator) => win.roleChanges.push(isNowOrator),
+      onBatonStateUpdated: (ctx) => win.updates.push(ctx),
+    });
+    await win.batonManager.checkBatonState();
+  }, BATON_MODULE_URL);
+
+  const badge = page.locator('#baton-status-badge');
+  await expect(badge).toHaveText('👑 Lady Alice');
+  await badge.click();
+  await expect(page.locator('#active-viewers-list')).toContainText('👤 Bard Bob');
+  await expect(page.locator('#contributors-list')).toContainText('🎙️ Bard Bob');
+});

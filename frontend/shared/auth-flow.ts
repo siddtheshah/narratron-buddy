@@ -10,6 +10,7 @@ export type AuthTab = 'login' | 'register' | 'forgot' | 'reset';
 export interface AuthUser {
   readonly id?: number;
   readonly username: string;
+  readonly display_name?: string | null;
   readonly email?: string;
   credits?: number;
   readonly profile_color?: string | null;
@@ -174,7 +175,12 @@ export function ensureAuthModalDOM(): void {
       <div id="formRegister" style="display: none;">
         <div class="modal-form-group">
           <label for="regUsername">Username</label>
-          <input type="text" id="regUsername" class="modal-input" placeholder="e.g. narrator1" minlength="3" maxlength="50">
+          <input type="text" id="regUsername" class="modal-input" placeholder="e.g. narrator1" minlength="3" maxlength="50" aria-describedby="regUsernameHint">
+          <p id="regUsernameHint" class="modal-field-hint">Usernames cannot be changed later, but display names can be.</p>
+        </div>
+        <div class="modal-form-group">
+          <label for="regDisplayName">Display Name <span style="font-weight: 400; color: var(--text-muted, #94a3b8);">(optional)</span></label>
+          <input type="text" id="regDisplayName" class="modal-input" placeholder="Shown across Narratron (defaults to username)" maxlength="50">
         </div>
         <div class="modal-form-group">
           <label for="regEmail">Email</label>
@@ -308,10 +314,11 @@ export async function checkAuthStatus({
         const userMenu = document.createElement('div');
         userMenu.className = 'user-menu';
 
+        const displayName = (data.user.display_name ?? '').trim() || data.user.username;
         const userPill = document.createElement('a');
         userPill.className = 'user-pill';
         userPill.href = `/users/${encodeURIComponent(data.user.username)}`;
-        userPill.textContent = `👤 ${data.user.username}`;
+        userPill.textContent = `👤 ${displayName}`;
 
         const dropdown = document.createElement('div');
         dropdown.className = 'user-menu-dropdown';
@@ -437,12 +444,14 @@ export async function submitLogin(): Promise<void> {
 
 export async function submitRegister(): Promise<void> {
   const userEl = getInputValue('regUsername');
+  const displayNameEl = getInputValue('regDisplayName');
   const emailEl = getInputValue('regEmail');
   const passEl = getInputValue('regPassword');
   const ageEl = getInputValue('regAgeAttested');
   if (!userEl || !emailEl || !passEl || !ageEl) return;
 
   const username = userEl.value.trim();
+  const displayName = displayNameEl ? displayNameEl.value.trim() : '';
   const email = emailEl.value.trim();
   const password = passEl.value;
   hideModalAlerts();
@@ -455,6 +464,12 @@ export async function submitRegister(): Promise<void> {
   if (username.length < 3 || username.length > 50) {
     showModalError('Username must be between 3 and 50 characters.');
     userEl.focus();
+    return;
+  }
+
+  if (displayName.length > 50) {
+    showModalError('Display name must be 50 characters or fewer.');
+    displayNameEl?.focus();
     return;
   }
 
@@ -471,14 +486,24 @@ export async function submitRegister(): Promise<void> {
   }
 
   try {
+    const bodyPayload: Record<string, string | boolean> = {
+      username,
+      email,
+      password,
+      age_attested: ageEl.checked,
+    };
+    if (displayName) {
+      bodyPayload.display_name = displayName;
+    }
     const res = await fetch('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, email, password, age_attested: ageEl.checked }),
+      body: JSON.stringify(bodyPayload),
     });
     const data = (await res.json()) as AuthApiResponse;
     if (res.ok) {
       ageEl.checked = false;
+      if (displayNameEl) displayNameEl.value = '';
       closeAuthModal();
       invalidateAuthState();
       await checkAuthStatus();

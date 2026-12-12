@@ -113,7 +113,7 @@ struct PartyTabView: View {
     private var batonHolderCard: some View {
         let holder = store.batonState?.activeOrator ?? store.batonState?.owner
         return HStack {
-            Label("Orator: @\(holder?.displayName ?? "Unknown")", systemImage: "crown.fill")
+            Label("Orator: \(holder?.formattedLabel ?? "@Unknown")", systemImage: "crown.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(NarratronTheme.goldAccent)
             Spacer()
@@ -136,13 +136,13 @@ struct PartyTabView: View {
         let isBlocked = store.isUserBlocked(username: user.username, userID: user.id)
         if isBlocked {
             Button("Unblock") {
-                Task { _ = await store.unblockUser(username: user.displayName) }
+                Task { _ = await store.unblockUser(username: user.username ?? user.displayName) }
             }
             .font(.caption2.bold())
             .buttonStyle(.bordered)
         } else {
             Button(role: .destructive) {
-                pendingBlock = BlockCandidate(userID: user.id, username: user.displayName)
+                pendingBlock = BlockCandidate(userID: user.id, username: user.username ?? user.displayName)
             } label: {
                 Label("Block", systemImage: "hand.raised.slash")
                     .font(.caption2.bold())
@@ -169,7 +169,7 @@ struct PartyTabView: View {
             } else {
                 ForEach(viewers) { viewer in
                     HStack {
-                        Label("@\(viewer.displayName)", systemImage: "person.fill")
+                        Label(viewer.formattedLabel, systemImage: "person.fill")
                             .font(.subheadline)
                         Spacer()
                         if contributorIDs.contains(viewer.id) {
@@ -215,7 +215,7 @@ struct PartyTabView: View {
             } else {
                 ForEach(contributors) { user in
                     HStack {
-                        Label("@\(user.displayName)", systemImage: "mic")
+                        Label(user.formattedLabel, systemImage: "mic")
                             .font(.subheadline)
                         Spacer()
                         if user.id == activeOratorID {

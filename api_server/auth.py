@@ -15,12 +15,14 @@ from api_server.shared import (
     _is_https_request,
     _public_base_url,
 )
+from services.content_filter import DEFAULT_REJECTION_MESSAGE, default_content_filter
 from storage.database import (
     DatabaseConnectionTimeout,
     MIN_PASSWORD_LENGTH,
     MIN_USERNAME_LENGTH,
     MAX_PASSWORD_LENGTH,
     MAX_USERNAME_LENGTH,
+    normalize_display_name,
 )
 from utils.config_loader import get_app_config
 from utils.email_service import send_password_reset_email
@@ -38,6 +40,7 @@ class RegisterRequest(BaseModel):
     email: str
     password: str
     age_attested: StrictBool = False
+    display_name: str = ""
 
 class LoginRequest(BaseModel):
     username_or_email: str
@@ -96,10 +99,27 @@ def register_user(req: RegisterRequest, response: Response, request: Request) ->
             status_code=400,
             detail=f"Password must be between {MIN_PASSWORD_LENGTH} and {MAX_PASSWORD_LENGTH} characters.",
         )
+    try:
+        display_name_clean = normalize_display_name(req.display_name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    if display_name_clean:
+        moderation = default_content_filter.check_text(display_name_clean)
+        if not moderation.allowed:
+            raise HTTPException(
+                status_code=400,
+                detail=moderation.reason or DEFAULT_REJECTION_MESSAGE,
+            )
     started_at = time.monotonic()
     logger.info("Registration request started (username_length=%d).", len(username_clean))
     try:
-        user = object_registry.db.register_user(req.username, req.email, req.password, age_attested=True)
+        user = object_registry.db.register_user(
+            req.username,
+            req.email,
+            req.password,
+            age_attested=True,
+            display_name=display_name_clean,
+        )
         token = object_registry.db.create_auth_session(user["id"])
         logger.info("Registration request completed in %.2fs.", time.monotonic() - started_at)
         return _auth_session_payload(request, response, user, token)

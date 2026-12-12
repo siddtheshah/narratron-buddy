@@ -23,8 +23,25 @@ logger = logging.getLogger(__name__)
 
 MIN_USERNAME_LENGTH: int = 3
 MAX_USERNAME_LENGTH: int = 50
+MAX_DISPLAY_NAME_LENGTH: int = 50
 MIN_PASSWORD_LENGTH: int = 6
 MAX_PASSWORD_LENGTH: int = 128
+
+
+def normalize_display_name(display_name: str) -> str:
+    """Validate and normalize an optional user display name (empty string clears it)."""
+    cleaned = display_name.strip()
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("Display name must be a single line without control characters.")
+    if len(cleaned) > MAX_DISPLAY_NAME_LENGTH:
+        raise ValueError(f"Display name must be {MAX_DISPLAY_NAME_LENGTH} characters or fewer.")
+    return cleaned
+
+
+def resolve_display_name(username: str, display_name: str | None) -> str:
+    """Return the user's display name if set, otherwise fall back to their account username."""
+    cleaned = (display_name or "").strip()
+    return cleaned if cleaned else username
 
 # A username always identifies one account. An email can identify an account
 # only when exactly one user has that email.
@@ -78,6 +95,7 @@ class TheaterOwnershipRecord(TypedDict):
 class BlockedUserRecord(TypedDict):
     user_id: int
     username: str
+    display_name: str
     blocked_at: str
 
 
@@ -572,10 +590,17 @@ class _DatabaseManagerBase:
         return translated
 
     def register_user(
-        self, username: str, email: str, password: str, *, age_attested: bool = False
+        self,
+        username: str,
+        email: str,
+        password: str,
+        *,
+        age_attested: bool = False,
+        display_name: str = "",
     ) -> dict[str, str | int | float | None]:
         """Register a new user account."""
         username_clean = username.strip()
+        display_name_clean = normalize_display_name(display_name)
         email_clean = email.strip().lower()
         if not username_clean or not email_clean or not password:
             raise ValueError("Username, email, and password are required.")
@@ -598,9 +623,9 @@ class _DatabaseManagerBase:
             cursor = conn.cursor()
             try:
                 cursor.execute(
-                    "INSERT INTO users (username, email, password_hash, salt, created_at, credits, age_attested_at, age_attestation_version) "
-                    "VALUES (?, ?, ?, ?, ?, 0.0, ?, ?) ON CONFLICT (LOWER(username)) DO NOTHING RETURNING id",
-                    (username_clean, email_clean, password_hash, salt, created_at, age_attested_at, age_attestation_version)
+                    "INSERT INTO users (username, display_name, email, password_hash, salt, created_at, credits, age_attested_at, age_attestation_version) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 0.0, ?, ?) ON CONFLICT (LOWER(username)) DO NOTHING RETURNING id",
+                    (username_clean, display_name_clean, email_clean, password_hash, salt, created_at, age_attested_at, age_attestation_version)
                 )
             except Exception as exc:
                 # Older databases retain the unique email index until migration.
@@ -613,6 +638,7 @@ class _DatabaseManagerBase:
             return {
                 "id": row["id"],
                 "username": username_clean,
+                "display_name": resolve_display_name(username_clean, display_name_clean),
                 "email": email_clean,
                 "credits": 0.0,
                 "total_voice_minutes": 0.0,
@@ -635,7 +661,7 @@ class _DatabaseManagerBase:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, email, password_hash, salt, credits, total_voice_minutes, "
+                "SELECT id, username, display_name, email, password_hash, salt, credits, total_voice_minutes, "
                 "total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, "
                 "total_character_voiced_turns, total_interactive_canvas_used, mic_sensitivity, created_at "
                 f"FROM users WHERE banned_at IS NULL AND id = {_AUTH_ACCOUNT_ID}",
@@ -651,6 +677,7 @@ class _DatabaseManagerBase:
                 return {
                     "id": user_dict["id"],
                     "username": user_dict["username"],
+                    "display_name": resolve_display_name(user_dict["username"], user_dict.get("display_name")),
                     "email": user_dict["email"],
                     "credits": user_dict.get("credits", 0.0),
                     "total_voice_minutes": user_dict.get("total_voice_minutes", 0.0),
@@ -668,9 +695,13 @@ class _DatabaseManagerBase:
     def get_user_by_id(self, user_id: int) -> Optional[Dict]:
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT id, username, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, mic_sensitivity, created_at FROM users WHERE id = ?", (user_id,))
+            cursor.execute("SELECT id, username, display_name, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, mic_sensitivity, created_at FROM users WHERE id = ?", (user_id,))
             row = cursor.fetchone()
-            return dict(row) if row else None
+            if not row:
+                return None
+            user_dict = dict(row)
+            user_dict["display_name"] = resolve_display_name(user_dict["username"], user_dict.get("display_name"))
+            return user_dict
 
     def delete_user(self, user_id: int) -> bool:
         """Permanently delete a user account, tombstoning owned theaters and cascading dependent records."""
@@ -726,10 +757,15 @@ class _DatabaseManagerBase:
                 batch = ids[start:start + 900]
                 placeholders = ", ".join("?" for _ in batch)
                 cursor.execute(
-                    f"SELECT id, username FROM users WHERE id IN ({placeholders})",
+                    f"SELECT id, username, display_name FROM users WHERE id IN ({placeholders})",
                     tuple(batch),
                 )
-                users.update({row["id"]: dict(row) for row in cursor.fetchall()})
+                for row in cursor.fetchall():
+                    user_dict = dict(row)
+                    user_dict["display_name"] = resolve_display_name(
+                        user_dict["username"], user_dict.get("display_name")
+                    )
+                    users[user_dict["id"]] = user_dict
         return users
 
     def get_user_profile(self, username: str, viewer_user_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
@@ -737,13 +773,16 @@ class _DatabaseManagerBase:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, bio, stats_visible, lifetime_credits_used, profile_color FROM users WHERE LOWER(username) = LOWER(?)",
+                "SELECT id, username, display_name, bio, stats_visible, lifetime_credits_used, profile_color FROM users WHERE LOWER(username) = LOWER(?)",
                 (username.strip(),),
             )
             user = cursor.fetchone()
             if not user:
                 return None
             profile = dict(user)
+            profile["display_name"] = resolve_display_name(
+                profile["username"], profile.get("display_name")
+            )
             profile_user_id = profile.pop("id")
             is_owner = profile_user_id == viewer_user_id
             stats_visible = bool(profile.pop("stats_visible", False))
@@ -815,7 +854,7 @@ class _DatabaseManagerBase:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username FROM users WHERE LOWER(username) = LOWER(?)",
+                "SELECT id, username, display_name FROM users WHERE LOWER(username) = LOWER(?)",
                 (clean_username,),
             )
             target = cursor.fetchone()
@@ -823,6 +862,7 @@ class _DatabaseManagerBase:
                 raise LookupError("User not found.")
             target_id = int(target["id"])
             target_username = str(target["username"])
+            target_display_name = resolve_display_name(target_username, target.get("display_name"))
             if blocker_user_id == target_id:
                 raise ValueError("You cannot block yourself.")
             now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -846,6 +886,7 @@ class _DatabaseManagerBase:
             return {
                 "user_id": target_id,
                 "username": target_username,
+                "display_name": target_display_name,
                 "blocked_at": blocked_at,
             }
 
@@ -855,12 +896,13 @@ class _DatabaseManagerBase:
             raise ValueError("You cannot block yourself.")
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT id, username FROM users WHERE id = ?", (blocked_user_id,))
+            cursor.execute("SELECT id, username, display_name FROM users WHERE id = ?", (blocked_user_id,))
             target = cursor.fetchone()
             if target is None:
                 raise LookupError("User not found.")
             target_id = int(target["id"])
             target_username = str(target["username"])
+            target_display_name = resolve_display_name(target_username, target.get("display_name"))
             now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
             cursor.execute(
                 "INSERT INTO user_blocks (blocker_user_id, blocked_user_id, created_at) "
@@ -882,6 +924,7 @@ class _DatabaseManagerBase:
             return {
                 "user_id": target_id,
                 "username": target_username,
+                "display_name": target_display_name,
                 "blocked_at": blocked_at,
             }
 
@@ -917,7 +960,7 @@ class _DatabaseManagerBase:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                """SELECT u.id AS user_id, u.username, b.created_at AS blocked_at
+                """SELECT u.id AS user_id, u.username, u.display_name, b.created_at AS blocked_at
                 FROM user_blocks b
                 JOIN users u ON u.id = b.blocked_user_id
                 WHERE b.blocker_user_id = ?
@@ -928,6 +971,7 @@ class _DatabaseManagerBase:
                 {
                     "user_id": int(row["user_id"]),
                     "username": str(row["username"]),
+                    "display_name": resolve_display_name(str(row["username"]), row.get("display_name")),
                     "blocked_at": str(row["blocked_at"]),
                 }
                 for row in cursor.fetchall()
@@ -961,21 +1005,29 @@ class _DatabaseManagerBase:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                """SELECT u.username, f.status, f.requester_id
+                """SELECT u.username, u.display_name, f.status, f.requester_id
                 FROM friendships f JOIN users u
                   ON u.id = CASE WHEN f.user_low = ? THEN f.user_high ELSE f.user_low END
                 WHERE f.user_low = ? OR f.user_high = ? ORDER BY LOWER(u.username)""",
                 (user_id, user_id, user_id),
             )
-            return [{"username": row["username"], "status": row["status"] if row["status"] == "accepted" else
-                     ("outgoing" if row["requester_id"] == user_id else "incoming")} for row in cursor.fetchall()]
+            return [
+                {
+                    "username": row["username"],
+                    "display_name": resolve_display_name(row["username"], row.get("display_name")),
+                    "status": row["status"] if row["status"] == "accepted" else (
+                        "outgoing" if row["requester_id"] == user_id else "incoming"
+                    ),
+                }
+                for row in cursor.fetchall()
+            ]
 
     def get_friend_theaters(self, user_id: int) -> list[dict[str, JsonValue]]:
         """Only accepted friends grant discovery of their joinable theaters."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                """SELECT t.theater_id, t.name, t.join_key, u.username
+                """SELECT t.theater_id, t.name, t.join_key, u.username, u.display_name
                 FROM friendships f JOIN users u
                   ON u.id = CASE WHEN f.user_low = ? THEN f.user_high ELSE f.user_low END
                 JOIN theaters t ON t.user_id = u.id
@@ -989,20 +1041,41 @@ class _DatabaseManagerBase:
                 ORDER BY LOWER(u.username), t.name, t.theater_id""",
                 (user_id, user_id, user_id, user_id, user_id),
             )
-            return [dict(row) for row in cursor.fetchall()]
+            results: list[dict[str, JsonValue]] = []
+            for row in cursor.fetchall():
+                entry = dict(row)
+                entry["display_name"] = resolve_display_name(str(entry["username"]), entry.get("display_name"))
+                results.append(entry)
+            return results
 
-    def update_user_profile(self, user_id: int, bio: str, stats_visible: bool, profile_color: str) -> bool:
+    def update_user_profile(
+        self,
+        user_id: int,
+        bio: str,
+        stats_visible: bool,
+        profile_color: str,
+        display_name: str | None = None,
+    ) -> bool:
         """Update the owner-controlled public fields of a profile."""
         if len(bio) > 1_000:
             raise ValueError("Bio must be 1,000 characters or fewer.")
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", profile_color):
             raise ValueError("Profile color must be a six-digit hex color.")
+        normalized_display_name = (
+            normalize_display_name(display_name) if display_name is not None else None
+        )
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                "UPDATE users SET bio = ?, stats_visible = ?, profile_color = ? WHERE id = ?",
-                (bio.strip(), int(stats_visible), profile_color.lower(), user_id),
-            )
+            if normalized_display_name is not None:
+                cursor.execute(
+                    "UPDATE users SET bio = ?, stats_visible = ?, profile_color = ?, display_name = ? WHERE id = ?",
+                    (bio.strip(), int(stats_visible), profile_color.lower(), normalized_display_name, user_id),
+                )
+            else:
+                cursor.execute(
+                    "UPDATE users SET bio = ?, stats_visible = ?, profile_color = ? WHERE id = ?",
+                    (bio.strip(), int(stats_visible), profile_color.lower(), user_id),
+                )
             return cursor.rowcount > 0
 
     def get_user_by_username(
@@ -1015,7 +1088,7 @@ class _DatabaseManagerBase:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, username, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, "
+                "SELECT id, username, display_name, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, "
                 "total_music_created, total_story_plans, total_character_voiced_turns, "
                 "total_interactive_canvas_used, mic_sensitivity, bio, stats_visible, "
                 "lifetime_credits_used, profile_color, created_at, last_active_at "
@@ -1023,7 +1096,13 @@ class _DatabaseManagerBase:
                 (clean_username,),
             )
             row = cursor.fetchone()
-            return dict(row) if row else None
+            if not row:
+                return None
+            user_dict = dict(row)
+            user_dict["display_name"] = resolve_display_name(
+                str(user_dict["username"]), user_dict.get("display_name")
+            )
+            return user_dict
 
     def get_user_stamps(self, user_id: int) -> List[Dict[str, Union[int, str]]]:
         """Return all stamps saved by the specified user, ordered by ID."""
@@ -1245,7 +1324,7 @@ class _DatabaseManagerBase:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT u.id, u.username, u.email, u.credits, u.total_voice_minutes, u.total_live_agent_tool_calls, u.total_images_created, u.total_music_created, u.total_story_plans, u.total_character_voiced_turns, u.total_interactive_canvas_used, u.mic_sensitivity, u.profile_color, u.created_at, s.expires_at
+                SELECT u.id, u.username, u.display_name, u.email, u.credits, u.total_voice_minutes, u.total_live_agent_tool_calls, u.total_images_created, u.total_music_created, u.total_story_plans, u.total_character_voiced_turns, u.total_interactive_canvas_used, u.mic_sensitivity, u.profile_color, u.created_at, s.expires_at
                 FROM auth_sessions s
                 JOIN users u ON s.user_id = u.id
                 WHERE s.token = ? AND u.banned_at IS NULL
@@ -1257,6 +1336,7 @@ class _DatabaseManagerBase:
                 return None
 
             res = dict(row)
+            res["display_name"] = resolve_display_name(res["username"], res.get("display_name"))
             expires_at = datetime.datetime.fromisoformat(res["expires_at"])
 
             if datetime.datetime.now(datetime.timezone.utc) > expires_at:
@@ -2448,15 +2528,23 @@ class _DatabaseManagerBase:
         owner_user = users_by_id.get(dep["user_id"])
         active_orator_user = users_by_id.get(active_orator_id)
         allowed_users = [
-            {"id": user["id"], "username": user["username"]}
+            {"id": user["id"], "username": user["username"], "display_name": user["display_name"]}
             for user_id in allowed_ids
             if (user := users_by_id.get(user_id))
         ]
 
         return {
             "theater_id": theater_id,
-            "owner": {"id": owner_user["id"], "username": owner_user["username"]} if owner_user else None,
-            "active_orator": {"id": active_orator_user["id"], "username": active_orator_user["username"]} if active_orator_user else None,
+            "owner": {
+                "id": owner_user["id"],
+                "username": owner_user["username"],
+                "display_name": owner_user["display_name"],
+            } if owner_user else None,
+            "active_orator": {
+                "id": active_orator_user["id"],
+                "username": active_orator_user["username"],
+                "display_name": active_orator_user["display_name"],
+            } if active_orator_user else None,
             "contributors": allowed_users,
             "baton_request": baton_req,
         }
@@ -2524,6 +2612,7 @@ class _DatabaseManagerBase:
         baton_req = {
             "target_user_id": target_user["id"],
             "target_username": target_user["username"],
+            "target_display_name": target_user["display_name"],
             "requested_by_id": owner_id,
             "created_at": now.isoformat(),
             "expires_at": expires.isoformat(),

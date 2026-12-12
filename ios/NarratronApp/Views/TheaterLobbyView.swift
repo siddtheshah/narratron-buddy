@@ -52,7 +52,7 @@ struct TheaterLobbyView: View {
                     await refreshLobby()
                 }
             }
-            .navigationTitle(sessionStore.currentUser?.username ?? "")
+            .navigationTitle(sessionStore.currentUser?.effectiveDisplayName ?? "")
             .navigationBarTitleDisplayMode(.large)
             .task(id: isLobbyActive) {
                 if isLobbyActive { await sessionStore.refreshCreditBalance() }
@@ -360,8 +360,11 @@ struct TheaterLobbyView: View {
                             Text(theater.name)
                                 .font(.headline)
                                 .foregroundStyle(NarratronTheme.textPrimary)
-                            if let owner = theater.ownerUsername {
-                                Text("Hosted by @\(owner)")
+                            if let owner = theater.effectiveOwnerDisplayName {
+                                let hostLabel = (theater.ownerDisplayName?.isEmpty == false && theater.ownerDisplayName != theater.ownerUsername)
+                                    ? "Hosted by \(owner)"
+                                    : "Hosted by @\(owner)"
+                                Text(hostLabel)
                                     .font(.caption)
                                     .foregroundStyle(NarratronTheme.textMuted)
                             }

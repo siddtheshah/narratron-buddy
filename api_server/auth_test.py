@@ -41,7 +41,7 @@ def test_register_creates_session_on_registry_database() -> None:
         result = auth.register_user(auth.RegisterRequest(username="ada", email="a@b.test", password="secret", age_attested=True), response, request())
 
     assert result == {"status": "ok", "user": {"id": 4, "username": "ada"}}
-    registry_db.register_user.assert_called_once_with("ada", "a@b.test", "secret", age_attested=True)
+    registry_db.register_user.assert_called_once_with("ada", "a@b.test", "secret", age_attested=True, display_name="")
     registry_db.create_auth_session.assert_called_once_with(4)
     assert "auth_token=session-token" in response.headers["set-cookie"]
     assert "samesite=lax" in response.headers["set-cookie"].lower()
