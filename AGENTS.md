@@ -184,3 +184,15 @@ Project-specific agent skills and procedural runbooks are located in the [`skill
 - [`skills/developing-games/SKILL.md`](skills/developing-games/SKILL.md): Read when creating, editing, or playtesting a Narratron game package, including games embedded in adventures.
 - [`skills/developing-avatars/SKILL.md`](skills/developing-avatars/SKILL.md): Read when creating, editing, or previewing a Narratron 3D avatar package.
 
+### Autonomous Code Workflows (`.code-skills/`)
+
+Repository-level autonomous workflows (`code-review`, `auto-refactor`, `task-execution`) are mounted as a git submodule at [`.code-skills/`](.code-skills/).
+
+- **Entrypoint**: Follow [`.code-skills/ENTRYPOINT.md`](.code-skills/ENTRYPOINT.md) and read [`.code-skills/config.yaml`](.code-skills/config.yaml) when executing any registered workflow in [`.code-skills/workflows/REGISTRY.md`](.code-skills/workflows/REGISTRY.md).
+- **Repository Overrides** (applied on top of `.code-skills/config.yaml` without modifying the submodule):
+  - `context.doc_paths`: `ABOUT.md`, `README.md`, `AUDIT.md`, `site_docs/`
+  - `auto_refactor.exclude_path_patterns`: also exclude `.code-skills/*`, `theaters/*`, `adventures/*`, `games/*`, `evaluation_results/*`, `scratch/*`
+  - `task_execution.tasklist_path`: `TASKLIST.md`
+  - Run Python helper scripts via `uv run python ...` per the `uv` rules above.
+
+

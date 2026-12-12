@@ -1,0 +1,3 @@
+[submodule ".code-skills"]
+	path = .code-skills
+	url = https://github.com/siddtheshah/code-skills.git
