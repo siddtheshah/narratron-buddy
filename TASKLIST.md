@@ -128,7 +128,7 @@ effects into the rest of the application yet.
 - [x] [Completed: Antigravity] Create a reusable `SoundEffectsCatalog` service modeled on `MusicCatalog`.
   - Implement `SoundEffectsCatalog` in `services/` with the same reusability semantics as `services/music_catalog.py`: persistent catalog storage, TF-IDF candidate nomination, LLM/decision-provider match approval, and config-driven initialization.
   - Include unit tests covering catalog storage, reuse matching, threshold/approval behavior, and misses.
-- [ ] Set up a Sound Effects benchmark in `testlab`.
+- [ ] [Claimed: Codex | Deadline: 2026-12-13T02:25:56Z] Set up a Sound Effects benchmark in `testlab`.
   - Add a sound effects benchmark module under `testlab/benchmarks/` (mirroring `testlab/benchmarks/music_benchmark.py`) and wire it into `testlab` (`testlab/server.py` and `testlab/frontend/`) for prompt evaluation, latency measurement, and audio playback without integrating into the main app.
   - Include unit tests for the benchmark runner and `testlab` endpoints.
 - [ ] Wire up a FAL sound effects model as a `SoundEffectsProvider` and connect it to the `testlab` benchmark.
