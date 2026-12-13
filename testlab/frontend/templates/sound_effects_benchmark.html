@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sound Effects Bench · Narratron Test Lab</title>
+<style>
+:root {color-scheme:dark; background:#0b1020; color:#f4f5fb; font:16px/1.5 system-ui,sans-serif; accent-color:#ac99ff}
+* {box-sizing:border-box}
+main {width:min(1000px,92%); margin:3rem auto}
+a, strong {color:#c7baff}
+h1 {font-size:clamp(2rem,5vw,3rem); margin:.6rem 0 0}
+p, small {color:#b6bfd6; margin:.25rem 0 1rem}
+fieldset, article {border:1px solid #303c60; border-radius:14px; background:#151b2e; padding:1rem; margin:1rem 0; min-width:0}
+legend {font-weight:bold}
+.grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:.75rem}
+.grid label {cursor:pointer; background:#10162a; border:1px solid #303c60; padding:.8rem; border-radius:10px}
+.grid label:has(:checked) {border-color:#ac99ff}
+small {display:block; margin:.4rem 0 0}
+textarea,input[type=number],button {font:inherit; border-radius:8px; padding:.55rem; border:1px solid #48577e; background:#0b1020}
+textarea,audio {width:100%}
+input[type=number] {width:5rem}
+.row {display:flex; align-items:center; flex-wrap:wrap; gap:1rem}
+button {background:#bdafff; color:#10162a; font-weight:bold; padding:.7rem 1.4rem; cursor:pointer}
+button:disabled {opacity:.55; cursor:default}
+article {overflow-wrap:anywhere; margin:0}
+</style>
+</head>
+<body><main>
+<a href="/">← Test Lab</a>
+<h1>Sound Effects Bench</h1>
+<p>Listen for timing, texture and seamless loops. Each clip runs separately.</p>
+<form>
+<fieldset><legend>Providers</legend><div id="providers" class="row"></div></fieldset>
+<fieldset><legend>Presets</legend><div id="prompts" class="grid"></div></fieldset>
+<fieldset><legend>Custom effect</legend>
+<textarea name="custom" aria-label="Custom prompt" placeholder="Optional. Describe a sound and how it changes over time."></textarea>
+<div class="row"><label>Seconds <input name="duration" type="number" value="3" step="any" min="0.01" required></label>
+<label><input name="loop" type="checkbox"> Loop</label></div>
+</fieldset>
+<div class="row"><label>Trials per pair <input type="number" name="trials" min="1" max="5" value="1" required></label>
+<button disabled>Run benchmark</button><span role="status">Loading…</span></div>
+</form>
+<h2>Results</h2>
+<section class="grid"></section>
+</main><script type="module" src="/testlab-static/generated/benchmarks/sound-effects-benchmark.js"></script>
+</body></html>

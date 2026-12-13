@@ -19,7 +19,7 @@ from game_engine.game_runtime import GameAction
 from game_engine.game_state import StaleGameAction
 
 from PIL import Image
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.types import Scope
@@ -38,12 +38,14 @@ from providers import (
     TextResponseRequest,
     TextResponseProviderError,
     get_image_provider,
+    get_sound_effects_provider,
     get_music_provider,
     get_text_response_provider,
     get_speech_provider,
     get_video_provider,
     list_image_provider_specs,
     list_music_provider_specs,
+    list_sound_effects_provider_specs,
     list_music_adapter_specs,
     list_text_response_provider_specs,
     list_speech_provider_specs,
@@ -52,6 +54,7 @@ from providers import (
 )
 from testlab.benchmarks.image_benchmark import ROOT as BENCHMARK_ROOT, BenchmarkPrompt, get_prompt, prompt_catalog
 from testlab.benchmarks.music_benchmark import BenchmarkMusicPrompt, get_music_prompt, music_prompt_catalog
+from testlab.benchmarks import sound_effects_benchmark as effects
 from testlab.benchmarks.text_response_benchmark import BenchmarkTextPrompt, get_text_prompt, text_prompt_catalog
 from testlab.benchmarks.speech_benchmark import BenchmarkSpeechPrompt, get_speech_prompt, speech_prompt_catalog
 from testlab.benchmarks.animation_benchmark import get_animation_prompt, animation_prompt_catalog
@@ -142,6 +145,10 @@ app.mount("/benchmark-images", StaticFiles(directory=BENCHMARK_OUTPUT), name="be
 
 BENCHMARK_MUSIC_OUTPUT = ROOT / "benchmark_music_output"
 BENCHMARK_MUSIC_OUTPUT.mkdir(exist_ok=True)
+EFFECT_OUTPUT = ROOT / "benchmark_sound_effects_output"
+EFFECT_OUTPUT.mkdir(exist_ok=True)
+app.mount("/benchmark-sound-effects", StaticFiles(directory=EFFECT_OUTPUT), name="benchmark-sound-effects")
+_effect_runs: dict[str, effects.EffectRun] = {}
 app.mount("/benchmark-audio", StaticFiles(directory=BENCHMARK_MUSIC_OUTPUT), name="benchmark-audio")
 
 BENCHMARK_SPEECH_OUTPUT = ROOT / "benchmark_speech_output"
@@ -346,6 +353,46 @@ def get_video_benchmark_run(run_id: str):
 @app.get("/image-benchmark", include_in_schema=False)
 def image_benchmark_lab():
     return FileResponse(TESTLAB_TEMPLATES / "image_benchmark.html", media_type="text/html")
+
+
+@app.get("/sound-effects-benchmark", include_in_schema=False)
+def sound_effects_benchmark_lab() -> FileResponse:
+    return FileResponse(TESTLAB_TEMPLATES / "sound_effects_benchmark.html", media_type="text/html")
+
+
+@app.get("/api/sound-effects-benchmark/catalog")
+def sound_effects_catalog() -> dict[str, tuple[effects.EffectPrompt, ...] | list[dict[str, JsonValue]]]:
+    return {"prompts": effects.PROMPTS, "providers": list_sound_effects_provider_specs()}
+
+
+@app.post("/api/sound-effects-benchmark/runs")
+def start_effect_run(body: effects.RunRequest, background: BackgroundTasks) -> dict[str, str]:
+    available = {
+        spec["id"] for spec in list_sound_effects_provider_specs()
+        if spec.get("status", "available") == "available"
+    }
+    if not available.issuperset(body.provider_ids):
+        raise HTTPException(400, "Select available sound effects providers.")
+    try:
+        prompts = body.prompts()
+    except KeyError as exc:
+        raise HTTPException(400, f"Unknown sound effect prompt {exc.args[0]}") from exc
+    if not prompts:
+        raise HTTPException(400, "Choose a preset or enter a custom prompt.")
+    run = effects.EffectRun(body.provider_ids, prompts, body.repetitions, get_sound_effects_provider)
+    with _runs_lock:
+        _effect_runs[run.id] = run
+    background.add_task(run.execute, EFFECT_OUTPUT)
+    return {"run_id": run.id}
+
+
+@app.get("/api/sound-effects-benchmark/runs/{run_id}")
+def effect_run(run_id: str) -> dict[str, str | int | list[effects.Clip]]:
+    with _runs_lock:
+        run = _effect_runs.get(run_id)
+    if run is None:
+        raise HTTPException(404, "Sound effects run not found.")
+    return run.snapshot()
 
 
 @app.get("/music-benchmark", include_in_schema=False)
