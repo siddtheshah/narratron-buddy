@@ -32,6 +32,7 @@ avatars/*
 !avatars/README.md
 demos/
 music_catalog/
+sound_effects_catalog/
 evaluation_results/
 testlab/benchmark_output/
 testlab/benchmark_music_output/
