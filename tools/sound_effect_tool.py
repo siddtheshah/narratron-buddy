@@ -19,6 +19,8 @@ from tools.tool_metadata import terminal
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_DURATION_SECONDS = 2.0
+
 
 class SoundEffectTools:
     def __init__(
@@ -28,8 +30,10 @@ class SoundEffectTools:
         provider: SoundEffectsProvider,
         decision_provider: DecisionProvider,
         sound_effects_catalog: SoundEffectsCatalog,
-        duration_seconds: float,
     ) -> None:
+        config = theater.config() or {}
+        sound_config = config.get("sound_effects") or {}
+        duration_seconds = float(sound_config.get("duration_seconds", DEFAULT_DURATION_SECONDS))
         if not math.isfinite(duration_seconds) or duration_seconds <= 0:
             raise ValueError("Sound effects duration must be positive and finite.")
         self.theater = theater

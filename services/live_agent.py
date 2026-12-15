@@ -436,7 +436,6 @@ def create_tool_bundle_for_session(
                     provider=sound_provider,
                     decision_provider=sound_decisions,
                     sound_effects_catalog=sound_effects_catalog,
-                    duration_seconds=float(sound_config.get("duration_seconds", 2)),
                 )
                 tools.extend([sound_tools.sound_effect_tool, sound_tools.stop_sound_effects])
 

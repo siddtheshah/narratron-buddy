@@ -5,6 +5,7 @@ from threading import Event
 from unittest.mock import Mock
 
 import pytest
+from pydantic import JsonValue
 
 from components.canvas.audio_state import AudioState
 from components.canvas.canvas_state_manager import CanvasStateManager
@@ -58,10 +59,14 @@ def make_tools(
     *,
     loop: bool = False,
     catalog: SoundEffectsCatalog | Mock | None = None,
+    config: dict[str, JsonValue] | None = None,
 ) -> tuple[SoundEffectTools, Mock, Mock, SoundEffectsCatalog | Mock]:
     theater = Mock(spec=Theater)
     theater.theater_id = "stage"
     theater.output_dir.return_value = tmp_path
+    theater.config.return_value = (
+        {"sound_effects": {"duration_seconds": 2}} if config is None else config
+    )
     canvas = Mock(spec=CanvasStateManager)
     canvas.audio = AudioState(Mock())
     provider = Mock(spec=SoundEffectsProvider)
@@ -71,7 +76,7 @@ def make_tools(
     if catalog is None:
         catalog = Mock(spec=SoundEffectsCatalog)
         catalog.find_match.return_value = None
-    return SoundEffectTools(theater, canvas, provider, decisions, catalog, 2), provider, decisions, catalog
+    return SoundEffectTools(theater, canvas, provider, decisions, catalog), provider, decisions, catalog
 
 
 @pytest.mark.asyncio
@@ -230,3 +235,17 @@ async def test_empty_prompt_never_calls_providers_or_catalog(tmp_path: Path) -> 
     provider.generate.assert_not_called()
     decisions.check_predicate.assert_not_called()
     catalog.find_match.assert_not_called()
+
+
+def test_duration_is_read_from_theater_config_with_default(tmp_path: Path) -> None:
+    custom_tools, _, _, _ = make_tools(tmp_path, config={"sound_effects": {"duration_seconds": 3.5}})
+    assert custom_tools.duration_seconds == 3.5
+
+    default_tools, _, _, _ = make_tools(tmp_path, config={})
+    assert default_tools.duration_seconds == 2.0
+
+
+@pytest.mark.parametrize("bad_duration", [0, -1, float("inf"), float("nan")])
+def test_invalid_configured_duration_raises(tmp_path: Path, bad_duration: float) -> None:
+    with pytest.raises(ValueError, match="positive and finite"):
+        make_tools(tmp_path, config={"sound_effects": {"duration_seconds": bad_duration}})
