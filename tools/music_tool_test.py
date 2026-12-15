@@ -16,7 +16,12 @@ from providers.decision_provider import (
     PredicateAnswer,
     ScoreAnswer,
 )
-from providers.music_provider import MusicGenerationRequest, MusicGenerationResult, MusicProviderError
+from providers.music_provider import (
+    MusicGenerationRequest,
+    MusicGenerationResult,
+    MusicProvider,
+    MusicProviderError,
+)
 from testing.base import BaseTestCase
 from services.live_agent import get_playlists_context
 from services.music_catalog import MusicCatalog
@@ -61,11 +66,12 @@ class TestMusicTools(BaseTestCase):
         tools = self.music_tools
         tools.play_music("ambient")
         tools.canvas_manager.audio.set_pinned(True)
-        provider = MagicMock()
+        provider = MagicMock(spec=MusicProvider)
+        provider.id = "lyria"
         provider.generate.return_value = MusicGenerationResult(
             audio_bytes=b"music", mime_type="audio/mpeg", provider="lyria", model="test"
         )
-        tools._music_provider = provider
+        tools.music_provider = provider
         tools.request_orator_bypass({"create_music", "play_music"})
         assert "started in background" in tools.create_music("fresh tune", handle="fresh")
         tools.join_generation(timeout=5.0)
@@ -85,7 +91,9 @@ class TestMusicTools(BaseTestCase):
 
     def test_orator_generation_bypasses_cooldown_once(self) -> None:
         tools = self.music_tools
-        tools._music_provider = MagicMock()
+        provider = MagicMock(spec=MusicProvider)
+        provider.id = "lyria"
+        tools.music_provider = provider
         tools.generation_cooldown = 60.0
         tools.record_tool_call("create_music")
         tools.request_orator_bypass({"create_music", "play_music"})
@@ -129,10 +137,13 @@ class TestMusicTools(BaseTestCase):
     def tearDown(self):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
-    def make_tools(self, config):
+    def make_tools(self, config, music_provider: MusicProvider | None = None):
         canvas_manager = CanvasStateService(self.theater_manager).get("test_theater")
         theater = self.theater_manager.theater("test_theater")
         theater.manager.get_theater_config = MagicMock(return_value=config)
+        if music_provider is None:
+            music_provider = MagicMock(spec=MusicProvider)
+            music_provider.id = "lyria"
         return MusicTools(
             theater,
             canvas_manager=canvas_manager,
@@ -140,6 +151,7 @@ class TestMusicTools(BaseTestCase):
                 directory=self.catalog_dir,
                 database_manager=FakeMusicCatalogDatabase(),
             ),
+            music_provider=music_provider,
         )
 
     def test_get_playlists_context(self):
@@ -211,9 +223,10 @@ class TestMusicTools(BaseTestCase):
                 model="lyria-3-pro-preview",
             )
 
-        mock_provider = MagicMock()
+        mock_provider = MagicMock(spec=MusicProvider)
+        mock_provider.id = "lyria"
         mock_provider.generate.side_effect = generate
-        self.music_tools._music_provider = mock_provider
+        self.music_tools.music_provider = mock_provider
         self.music_tools.cooldown_duration = 0.0
 
         res = self.music_tools.create_music("epic adventure theme", handle="hero_theme")
@@ -243,11 +256,12 @@ class TestMusicTools(BaseTestCase):
         tools = self.music_tools
         activity = MagicMock(wraps=tools.canvas_manager.tool_response.set_activity)
         tools.canvas_manager.tool_response.set_activity = activity
-        provider = MagicMock()
+        provider = MagicMock(spec=MusicProvider)
+        provider.id = "lyria"
         provider.generate.return_value = MusicGenerationResult(
             audio_bytes=b"", mime_type="audio/mpeg", provider="lyria", model="test"
         )
-        tools._music_provider = provider
+        tools.music_provider = provider
 
         for error in (None, MusicProviderError("provider failed"), RuntimeError("generation failed")):
             with self.subTest(error=error):
@@ -279,8 +293,9 @@ class TestMusicTools(BaseTestCase):
                 "reuse_recommended": PredicateAnswer(name="reuse_recommended", probability=0.95),
             },
         )
-        provider = MagicMock()
-        self.music_tools._music_provider = provider
+        provider = MagicMock(spec=MusicProvider)
+        provider.id = "lyria"
+        self.music_tools.music_provider = provider
 
         result = self.music_tools.create_music("calm forest ambience", handle="forest")
 
@@ -338,8 +353,9 @@ class TestMusicTools(BaseTestCase):
         self.assertIn("Error: Music generation is disabled", res)
 
     def test_create_music_cooldown(self):
-        mock_provider = MagicMock()
-        self.music_tools._music_provider = mock_provider
+        mock_provider = MagicMock(spec=MusicProvider)
+        mock_provider.id = "lyria"
+        self.music_tools.music_provider = mock_provider
         self.music_tools.cooldown_duration = 5.0
 
         res1 = self.music_tools.create_music("epic theme 1")
@@ -405,6 +421,18 @@ class TestMusicTools(BaseTestCase):
         self.assertEqual(len(output_files), 1)
         self.assertTrue(output_files[0].name.startswith("evil_"))
         self.assertFalse(list(temp_root.glob("evil_*.mp3")))
+
+    def test_init_requires_explicit_music_provider(self) -> None:
+        theater = self.theater_manager.theater("test_theater")
+        canvas_manager = CanvasStateService(self.theater_manager).get("test_theater")
+        catalog = MusicCatalog(
+            directory=self.catalog_dir,
+            database_manager=FakeMusicCatalogDatabase(),
+        )
+        with self.assertRaises(TypeError):
+            MusicTools(theater, canvas_manager=canvas_manager, music_catalog=catalog)  # type: ignore[call-arg]
+        with self.assertRaises(ValueError):
+            MusicTools(theater, canvas_manager=canvas_manager, music_catalog=catalog, music_provider=None)  # type: ignore[arg-type]
 
 if __name__ == "__main__":
     unittest.main()

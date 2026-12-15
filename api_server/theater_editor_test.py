@@ -36,6 +36,7 @@ from services.game_service import GameService
 from services.google_asset_importer import GoogleImportResult
 from services.theater_builder import BuilderProposal, ChatMessage, DraftInfo, GenerationRequest, TheaterBuilderStore
 from services.live_agent import get_playlists_context
+from providers.music_provider import MusicProvider
 from services.music_catalog import MusicCatalog
 from storage.local_theater_repository import LocalTheaterRepository
 from storage.theater_repository import TheaterRepository
@@ -1098,7 +1099,12 @@ def test_organized_assets_are_listed_served_and_resolved_on_canvas(builder: Buil
     assert VisualState._find_starting_reference(theater, "references/people/hero.png") == hero.resolve()
     visual = VisualState(theater)
     assert visual.resolve_image_path("references/people/hero.png") == str(hero)
-    tools = MusicTools(theater, CanvasStateService(builder.manager).get(identifier), MagicMock(spec=MusicCatalog))
+    tools = MusicTools(
+        theater,
+        CanvasStateService(builder.manager).get(identifier),
+        MagicMock(spec=MusicCatalog),
+        MagicMock(spec=MusicProvider),
+    )
     tracks = tools._resolve_music_tracks("Boss fight")
     assert tracks == [f"/theaters/{identifier}/playlists/Boss%20fight/chapter%201/theme%231.aac"]
     assert "chapter 1/theme#1.aac" in get_playlists_context(theater)

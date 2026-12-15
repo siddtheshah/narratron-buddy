@@ -39,6 +39,7 @@ from providers import (
     DecisionProviderError,
     get_decision_provider,
     get_video_provider,
+    get_music_provider,
     get_sound_effects_provider,
     SoundEffectsProviderError,
 )
@@ -369,10 +370,18 @@ def create_tool_bundle_for_session(
         )
         tools.append(user_help_tools.user_help_tool)
 
+    music_config = config.get("music", {})
+    music_config = music_config if type(music_config) is dict else {}
+    music_provider_options = music_config.get("provider_options") or {}
+    music_provider = get_music_provider(
+        str(music_config.get("provider") or "lyria").strip(),
+        dict(music_provider_options) if type(music_provider_options) is dict else {},
+    )
     music_tools = MusicTools(
         theater,
         canvas_manager,
         music_catalog=music_catalog,
+        music_provider=music_provider,
     )
     tools.extend([
         music_tools.play_music,

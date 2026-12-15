@@ -10,8 +10,8 @@ from urllib.parse import quote
 
 from providers import (
     MusicGenerationRequest,
+    MusicProvider,
     MusicProviderError,
-    get_music_provider,
 )
 from tools.base_tool import BaseTools, blocked_when_music_pinned, logged_tool_call, with_cycle_cooldown
 from tools.tool_metadata import terminal
@@ -32,7 +32,10 @@ class MusicTools(BaseTools):
         theater: Theater,
         canvas_manager: CanvasStateManager,
         music_catalog: MusicCatalog,
-    ):
+        music_provider: MusicProvider,
+    ) -> None:
+        if music_provider is None:
+            raise ValueError("music_provider is required.")
         super().__init__(
             theater=theater,
             canvas_manager=canvas_manager,
@@ -56,10 +59,7 @@ class MusicTools(BaseTools):
         self.style_default = str(subconfig.get("style", "")).strip()
         self._cooldown_duration = self.switch_cooldown
 
-        self.music_provider_id = str(subconfig.get("provider") or "lyria").strip()
-        provider_options = subconfig.get("provider_options") or {}
-        self.music_provider_options = dict(provider_options) if isinstance(provider_options, dict) else {}
-        self._music_provider = None
+        self.music_provider: MusicProvider = music_provider
         self.music_catalog = music_catalog
 
         # Callbacks
@@ -103,12 +103,6 @@ class MusicTools(BaseTools):
             elif tool_name == "play_music":
                 duration = self.switch_cooldown
         super().record_tool_call(tool_name, duration)
-
-    def _get_music_provider(self):
-        """Build the configured music provider once per session."""
-        if self._music_provider is None:
-            self._music_provider = get_music_provider(self.music_provider_id, self.music_provider_options)
-        return self._music_provider
 
     def _resolve_music_tracks(self, music_id: str) -> Optional[List[str]]:
         """Resolve a music_id (playlist folder name, created track handle, or filename) to track URLs."""
@@ -190,6 +184,7 @@ class MusicTools(BaseTools):
         logger.debug("[MusicTools] create_music requested for theater=%s handle=%s.", self.active_theater_id, handle)
         if not self.use_generated_music:
             return "Error: Music generation is disabled in theater configuration."
+        provider = self.music_provider
 
         match = self.music_catalog.find_match(effective_prompt)
         if match:
@@ -223,8 +218,7 @@ class MusicTools(BaseTools):
         def _worker() -> None:
             self.canvas_manager.tool_response.set_activity("music", active=True)
             try:
-                provider = self._get_music_provider()
-                logger.debug("[MusicTools] Generating with provider=%s.", self.music_provider_id)
+                logger.debug("[MusicTools] Generating with provider=%s.", provider.id)
                 result = provider.generate(MusicGenerationRequest(prompt=effective_prompt))
                 audio_bytes = result.audio_bytes
 

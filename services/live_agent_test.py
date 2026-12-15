@@ -117,6 +117,7 @@ class TestCreateAgent(unittest.TestCase):
         for target in (
             "services.live_agent.FalQwenLayeredProvider",
             "services.live_agent.get_video_provider",
+            "services.live_agent.get_music_provider",
         ):
             provider_patch = patch(target)
             provider_patch.start()
@@ -360,6 +361,7 @@ class TestCreateAgent(unittest.TestCase):
             expected_theater,
             expected_canvas,
             music_catalog=ANY,
+            music_provider=ANY,
         )
 
     @patch("services.live_agent.get_text_response_provider")
@@ -553,22 +555,30 @@ class TestCreateAgent(unittest.TestCase):
     @patch("services.live_agent.ChatTools")
     @patch("services.live_agent.StoryTool")
     @patch("services.live_agent.MusicTools")
+    @patch("services.live_agent.get_music_provider")
     def test_create_tool_bundle_conditional_create_music(
-        self, mock_music_cls, mock_story_planning_cls, mock_chat_cls, mock_image_cls, mock_get_text_provider
+        self, mock_get_music_provider, mock_music_cls, mock_story_planning_cls, mock_chat_cls, mock_image_cls, mock_get_text_provider
     ):
         from services.live_agent import create_tool_bundle_for_session
         music_inst = mock_music_cls.return_value
         music_inst.use_generated_music = False
+        music_inst.music_provider = None
         theater = make_test_theater("test_t", {"music": {"use_generated_music": False}})
         bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         tool_funcs = [getattr(t, "func", t) for t in bundle.tools]
         self.assertNotIn(music_inst.create_music, tool_funcs)
+        mock_get_music_provider.assert_called_once_with("lyria", {})
+        self.assertIs(mock_music_cls.call_args.kwargs["music_provider"], mock_get_music_provider.return_value)
+        mock_get_music_provider.reset_mock()
 
         music_inst.use_generated_music = True
-        theater_enabled = make_test_theater("test_t", {"music": {"use_generated_music": True}})
+        music_inst.music_provider = mock_get_music_provider.return_value
+        theater_enabled = make_test_theater("test_t", {"music": {"use_generated_music": True, "provider": "lyria", "provider_options": {"model": "lyria-3.5"}}})
         bundle_enabled = create_tool_bundle_for_session(theater_enabled, canvas_manager=CanvasStateManager(theater_enabled), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         tool_funcs_enabled = [getattr(t, "func", t) for t in bundle_enabled.tools]
         self.assertIn(music_inst.create_music, tool_funcs_enabled)
+        mock_get_music_provider.assert_called_once_with("lyria", {"model": "lyria-3.5"})
+        self.assertIs(mock_music_cls.call_args.kwargs["music_provider"], mock_get_music_provider.return_value)
 
     @patch("services.live_agent.get_image_provider")
     @patch("services.live_agent.get_text_response_provider")
