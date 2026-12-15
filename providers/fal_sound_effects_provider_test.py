@@ -10,6 +10,7 @@ from providers import registry
 from providers.fal_sound_effects_provider import (
     FalElevenLabsSoundEffectsProvider,
     FalMMAudioSoundEffectsProvider,
+    FalSoniloSoundEffectsProvider,
     FalSoundEffectsProvider,
     FalSoundResponse,
     FalSoundTransport,
@@ -19,6 +20,7 @@ from providers.sound_effects_provider import SoundEffectsGenerationRequest, Soun
 
 
 PROVIDERS = (
+    FalSoniloSoundEffectsProvider,
     FalElevenLabsSoundEffectsProvider,
     FalStableAudioSoundEffectsProvider,
     FalMMAudioSoundEffectsProvider,
@@ -85,6 +87,23 @@ def test_empty_download_is_provider_error() -> None:
     )
     with pytest.raises(SoundEffectsProviderError, match="empty"):
         provider.generate(SoundEffectsGenerationRequest(prompt="Bell"))
+
+
+@pytest.mark.parametrize("duration", [0.1, 180.1])
+def test_sonilo_rejects_unsupported_duration_before_request(duration: float) -> None:
+    post = Mock()
+    provider = FalSoniloSoundEffectsProvider(post, Mock())
+    with pytest.raises(SoundEffectsProviderError, match="0.5 and 180"):
+        provider.generate(SoundEffectsGenerationRequest(prompt="Bell", duration_seconds=duration))
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("duration", [0.5, 180.0])
+def test_sonilo_uses_documented_schema(duration: float) -> None:
+    provider = FalSoniloSoundEffectsProvider(Mock(), Mock())
+    assert provider.payload(SoundEffectsGenerationRequest(prompt="Bell", duration_seconds=duration)) == {
+        "prompt": "Bell", "duration": duration, "audio_format": "mp3",
+    }
 
 
 @pytest.mark.parametrize("key_name", ["FAL_API_KEY", "FAL_KEY"])

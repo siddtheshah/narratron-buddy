@@ -36,6 +36,7 @@ the provider's normal API charges.
 
 | Provider | FAL model | Loop generation |
 | --- | --- | --- |
+| Sonilo v1.1 (selected by default) | [`sonilo/v1.1/text-to-sound-effects`](https://fal.ai/models/sonilo/v1.1/text-to-sound-effects/api) | Prompt guidance; 0.5–180 second duration; MP3 output |
 | ElevenLabs Sound Effects v3 | [`elevenlabs/sound-effects/v3`](https://fal.ai/models/elevenlabs/sound-effects/v3/api) | Native seamless loop option; 0.5–30 second duration |
 | Stable Audio 3 Small SFX | [`fal-ai/stable-audio-3/small/sfx/text-to-audio`](https://fal.ai/models/fal-ai/stable-audio-3/small/sfx/text-to-audio/api) | Prompt guidance |
 | MMAudio v2 | [`fal-ai/mmaudio-v2/text-to-audio`](https://fal.ai/models/fal-ai/mmaudio-v2/text-to-audio/api) | Prompt guidance |

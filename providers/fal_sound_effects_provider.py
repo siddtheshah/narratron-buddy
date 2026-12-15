@@ -115,6 +115,22 @@ class FalSoundEffectsProvider(SoundEffectsProvider):
         return request.prompt
 
 
+class FalSoniloSoundEffectsProvider(FalSoundEffectsProvider):
+    id = "fal-sonilo-v1-1-sfx"
+    display_name = "Sonilo v1.1 (FAL)"
+    model = "sonilo/v1.1/text-to-sound-effects"
+
+    def payload(self, request: SoundEffectsGenerationRequest) -> dict[str, JsonValue]:
+        if request.duration_seconds is not None and not 0.5 <= request.duration_seconds <= 180:
+            raise SoundEffectsProviderError("Sonilo v1.1 duration must be between 0.5 and 180 seconds.")
+        payload: dict[str, JsonValue] = {
+            "prompt": self.loop_prompt(request), "audio_format": "mp3",
+        }
+        if request.duration_seconds is not None:
+            payload["duration"] = request.duration_seconds
+        return payload
+
+
 class FalElevenLabsSoundEffectsProvider(FalSoundEffectsProvider):
     id = "fal-elevenlabs-sfx-v3"
     display_name = "ElevenLabs Sound Effects v3 (FAL)"

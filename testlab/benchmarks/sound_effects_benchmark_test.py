@@ -65,7 +65,9 @@ def test_fal_catalog_and_comparison(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     )
     with TestClient(server.app) as fal_client:
         catalog = fal_client.get(API + "/catalog").json()
-        assert len(catalog["providers"]) == 3
+        assert len(catalog["providers"]) == 4
+        selected = [p for p in catalog["providers"] if p["default_selected"]]
+        assert [p["model"] for p in selected] == ["sonilo/v1.1/text-to-sound-effects"]
         assert all(p["status"] == "available" for p in catalog["providers"])
         response = fal_client.post(API + "/runs", json={
             "provider_ids": [p["id"] for p in catalog["providers"]], "prompt_ids": ["rain"],
@@ -75,7 +77,7 @@ def test_fal_catalog_and_comparison(monkeypatch: pytest.MonkeyPatch, tmp_path: P
         assert run["status"] == "completed"
         assert all(item["audio_url"] and item["error"] is None for item in run["items"])
         assert {p.suffix for p in tmp_path.iterdir()} == {".mp3", ".flac"}
-        assert post.call_count == 3
+        assert post.call_count == 4
 
 
 def test_catalog_and_validation(client: TestClient) -> None:

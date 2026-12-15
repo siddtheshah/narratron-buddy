@@ -118,7 +118,7 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
 
 ## Sound Effects
 
-- [ ] [Claimed: Codex | Deadline: 2026-12-15T05:47:08Z] Add Sonilo v1.1 to the sound effects bench and select it by default.
+- [x] [Completed: Codex] Add Sonilo v1.1 to the sound effects bench and select it by default.
 
 Build a standalone Sound Effects generation, reusable catalog, and `testlab`
 benchmarking foundation. Keep this work self-contained — do not integrate sound

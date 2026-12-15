@@ -7,7 +7,7 @@ interface Prompt {
 }
 interface Catalog {
   prompts: Prompt[];
-  providers: {id: string; name: string; status?: string; description?: string}[];
+  providers: {id: string; name: string; status?: string; description?: string; default_selected?: boolean}[];
 }
 interface Clip {
   provider_id: string;
@@ -55,6 +55,7 @@ async function load(): Promise<void> {
   for (const p of catalog.providers) {
     const enabled = (p.status ?? 'available') === 'available';
     const label = choice('providers', p.id, enabled ? p.name : p.name + ' (' + p.status + ')', enabled);
+    label.querySelector('input')!.checked = enabled && p.default_selected === true;
     if (p.description) {
       const detail = document.createElement('small');
       detail.textContent = p.description;

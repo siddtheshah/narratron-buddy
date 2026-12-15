@@ -30,6 +30,7 @@ from providers.sound_effects_provider import (
 from providers.fal_sound_effects_provider import (
     FalElevenLabsSoundEffectsProvider,
     FalMMAudioSoundEffectsProvider,
+    FalSoniloSoundEffectsProvider,
     FalSoundEffectsProvider,
     FalSoundTransport,
     FalStableAudioSoundEffectsProvider,
@@ -616,6 +617,7 @@ def get_decision_provider(
 
 
 _FAL_SOUND_EFFECTS_CLASSES: tuple[type[FalSoundEffectsProvider], ...] = (
+    FalSoniloSoundEffectsProvider,
     FalElevenLabsSoundEffectsProvider,
     FalStableAudioSoundEffectsProvider,
     FalMMAudioSoundEffectsProvider,
@@ -626,6 +628,7 @@ _SOUND_EFFECTS_SPECS: tuple[dict[str, JsonValue], ...] = tuple(
         "name": provider.display_name,
         "model": provider.model,
         "status": "unconfigured",
+        "default_selected": provider.id == FalSoniloSoundEffectsProvider.id,
         "description": "Native seamless looping; 0.5–30 seconds."
         if provider.native_loop else "Looping guided by prompt; seamlessness is not guaranteed.",
     }
