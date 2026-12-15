@@ -7,7 +7,7 @@ interface Prompt {
 }
 interface Catalog {
   prompts: Prompt[];
-  providers: {id: string; name: string; status?: string}[];
+  providers: {id: string; name: string; status?: string; description?: string}[];
 }
 interface Clip {
   provider_id: string;
@@ -54,10 +54,15 @@ async function load(): Promise<void> {
   }
   for (const p of catalog.providers) {
     const enabled = (p.status ?? 'available') === 'available';
-    choice('providers', p.id, enabled ? p.name : p.name + ' (' + p.status + ')', enabled);
+    const label = choice('providers', p.id, enabled ? p.name : p.name + ' (' + p.status + ')', enabled);
+    if (p.description) {
+      const detail = document.createElement('small');
+      detail.textContent = p.description;
+      label.append(detail);
+    }
   }
   if (!form.querySelector('[name=providers]:enabled')) {
-    document.getElementById('providers')!.append('No provider available. Register and configure a sound effects provider to run comparisons.');
+    document.getElementById('providers')!.append('No provider available. Set FAL_API_KEY or FAL_KEY on the server to run comparisons.');
   } else {
     button.disabled = false;
   }
