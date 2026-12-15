@@ -1240,6 +1240,108 @@ class TestPostgresSchemaAndTables(BaseTestCase):
             self.assertIsNotNone(row)
             self.assertEqual(row["count"], 1)
 
+            cursor.execute("SELECT COUNT(*) AS count FROM sound_effects_catalog_stats WHERE id = TRUE")
+            sfx_row = cursor.fetchone()
+            self.assertIsNotNone(sfx_row)
+            self.assertEqual(sfx_row["count"], 1)
+
+    def test_sound_effects_catalog_storage_and_bm25_query(self) -> None:
+        # Local non-live database ignores catalog writes/reads.
+        self.db.add_sound_effects_catalog_clip(
+            "ignored_clip",
+            "ignored.wav",
+            "thunder storm",
+            "fal-sfx",
+            "v1",
+            {"thunder": 1, "storm": 1},
+        )
+        self.assertEqual(
+            self.db.find_sound_effects_catalog_candidates({"thunder": 1}),
+            [],
+        )
+        with self.db._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) AS count FROM sound_effects_catalog_clips")
+            self.assertEqual(cursor.fetchone()["count"], 0)
+
+        # With live mode enabled, clip insertion populates all four catalog tables.
+        self.db.is_live = True
+        self.db.add_sound_effects_catalog_clip(
+            "clip_thunder_storm",
+            "thunder_storm.wav",
+            "loud thunder crack in heavy storm",
+            "fal-sfx",
+            "v1",
+            {"loud": 1, "thunder": 1, "crack": 1, "in": 1, "heavy": 1, "storm": 1},
+        )
+        self.db.add_sound_effects_catalog_clip(
+            "clip_distant_thunder",
+            "distant_thunder.wav",
+            "distant thunder rolling over hills",
+            "fal-sfx",
+            "v1",
+            {"distant": 1, "thunder": 1, "rolling": 1, "over": 1, "hills": 1},
+        )
+        # Empty term frequencies are skipped.
+        self.db.add_sound_effects_catalog_clip(
+            "clip_empty",
+            "empty.wav",
+            "!!!",
+            "fal-sfx",
+            "v1",
+            {},
+        )
+
+        with self.db._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) AS count FROM sound_effects_catalog_clips")
+            self.assertEqual(cursor.fetchone()["count"], 2)
+
+            cursor.execute(
+                "SELECT document_frequency FROM sound_effects_catalog_term_stats WHERE term = ?",
+                ("thunder",),
+            )
+            self.assertEqual(cursor.fetchone()["document_frequency"], 2)
+
+            cursor.execute(
+                "SELECT document_count, total_token_count FROM sound_effects_catalog_stats WHERE id = TRUE"
+            )
+            stats_row = cursor.fetchone()
+            self.assertEqual(stats_row["document_count"], 2)
+            self.assertEqual(stats_row["total_token_count"], 11)
+
+        # Empty query returns [] without querying PostgreSQL.
+        self.assertEqual(self.db.find_sound_effects_catalog_candidates({}), [])
+
+        # Verify BM25 SQL targets the sound_effects_catalog_* tables and passes bound params.
+        mock_cursor = MagicMock()
+        mock_cursor.fetchall.return_value = [
+            {
+                "id": "clip_thunder_storm",
+                "filename": "thunder_storm.wav",
+                "prompt": "loud thunder crack in heavy storm",
+                "bm25_score": 2.4,
+            }
+        ]
+        mock_conn = MagicMock()
+        mock_conn.__enter__.return_value = mock_conn
+        mock_conn.cursor.return_value = mock_cursor
+
+        with patch.object(self.db, "_get_connection", return_value=mock_conn):
+            candidates = self.db.find_sound_effects_catalog_candidates(
+                {"thunder": 1, "storm": 2},
+                limit=3,
+            )
+
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["id"], "clip_thunder_storm")
+        executed_sql, executed_params = mock_cursor.execute.call_args[0]
+        self.assertIn("sound_effects_catalog_stats", executed_sql)
+        self.assertIn("sound_effects_catalog_terms", executed_sql)
+        self.assertIn("sound_effects_catalog_term_stats", executed_sql)
+        self.assertIn("sound_effects_catalog_clips", executed_sql)
+        self.assertEqual(executed_params, ("thunder", 1, "storm", 2, 3))
+
     def test_localtest_seeded_on_init(self) -> None:
         user = self.db.authenticate_user("localtest", "narratron")
         self.assertIsNotNone(user)
