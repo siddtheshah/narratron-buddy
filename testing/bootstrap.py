@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 from absl import flags
 
+from providers.decision_provider import DecisionProvider
 from providers.text_response_provider import TextResponseProvider
 
 
@@ -47,6 +48,11 @@ def initialize_test_registry() -> None:
     os.environ["CLOUDSDK_CONFIG"] = str(root / "gcloud")
     provider = MagicMock(spec=TextResponseProvider)
     provider.model = "test-text-model"
+    decision_provider = MagicMock(spec=DecisionProvider)
+    decision_provider.model = "test-decision-model"
+    decision_provider.decide.side_effect = AssertionError(
+        "Configure a decision provider mock before making decisions in a test."
+    )
     provider.generate.side_effect = AssertionError(
         "Configure a text provider mock before generating text in a test."
     )
@@ -58,7 +64,7 @@ def initialize_test_registry() -> None:
         patch("services.game_service.get_games_root", return_value=root / "games"),
         patch("services.avatar_service.get_avatars_root", return_value=root / "avatars"),
         patch("services.music_catalog.get_music_catalog_root", return_value=root / "music_catalog"),
-        patch("services.music_catalog.get_text_response_provider", return_value=provider),
+        patch("services.music_catalog.get_decision_provider", return_value=decision_provider),
         patch("services.sound_effects_catalog.get_sound_effects_catalog_root", return_value=root / "sound_effects_catalog"),
         patch("services.sound_effects_catalog.get_text_response_provider", return_value=provider),
         patch("providers.registry.get_text_response_provider", return_value=provider),

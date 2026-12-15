@@ -9,6 +9,13 @@ from unittest.mock import MagicMock
 
 from components.theater_manager import TheaterManager
 from components.canvas.canvas_state_service import CanvasStateService
+from providers.decision_provider import (
+    ChoiceAnswer,
+    DecisionProvider,
+    DecisionResult,
+    PredicateAnswer,
+    ScoreAnswer,
+)
 from providers.music_provider import MusicGenerationRequest, MusicGenerationResult, MusicProviderError
 from testing.base import BaseTestCase
 from services.live_agent import get_playlists_context
@@ -253,18 +260,32 @@ class TestMusicTools(BaseTestCase):
 
     def test_create_music_reuses_private_catalog_without_provider_call(self):
         # The local TF-IDF pass nominates the candidate; a deterministic
-        # reranker avoids a network dependency while testing private copying.
-        self.music_tools.music_catalog.database_manager = FakeMusicCatalogDatabase()
+        # decision provider avoids a network dependency while testing private copying.
+        decision_provider = MagicMock(spec=DecisionProvider)
+        self.music_tools.music_catalog = MusicCatalog(
+            directory=self.catalog_dir,
+            database_manager=FakeMusicCatalogDatabase(),
+            decision_provider=decision_provider,
+        )
         catalog_source = Path(self.temp_dir) / "seed.mp3"
         catalog_source.write_bytes(b"catalog audio")
         entry = self.music_tools.music_catalog.add(catalog_source, "calm forest ambience", "lyria", "test")
-        self.music_tools.music_catalog._reranker = lambda _prompt, _candidates: (entry["id"], 0.97)
+        decision_provider.decide.return_value = DecisionResult(
+            provider="test-provider",
+            model="test-model",
+            answers={
+                "best_candidate": ChoiceAnswer(name="best_candidate", choice=entry["id"]),
+                "musical_fit": ScoreAnswer(name="musical_fit", score=3.88),
+                "reuse_recommended": PredicateAnswer(name="reuse_recommended", probability=0.95),
+            },
+        )
         provider = MagicMock()
         self.music_tools._music_provider = provider
 
         result = self.music_tools.create_music("calm forest ambience", handle="forest")
 
         self.assertIn("Reused a matching private catalog track", result)
+        decision_provider.decide.assert_called_once()
         provider.generate.assert_not_called()
         created = list(Path(self.music_tools.output_dir).glob("forest_*.mp3"))
         self.assertEqual(len(created), 1)
