@@ -9,6 +9,7 @@ class ToolActivityPayload(TypedDict):
     image_generating: bool
     animation_generating: bool
     music_generating: bool
+    sound_effect_generating: bool
     user_action_processing: bool
     reference_generating: bool
     live_ready: bool
@@ -25,6 +26,7 @@ class ToolResponseState:
         self.live_connection_active = False
         self.reference_generation_active = False
         self.music_generation_active = False
+        self.sound_effect_generation_active = False
         self.live_connection_until = 0.0
         self.dice_roll_until = 0.0
         self.dice_roll_result: dict[str, object] | None = None
@@ -44,6 +46,8 @@ class ToolResponseState:
             self.reference_generation_active = bool(active)
         elif tool == "music":
             self.music_generation_active = bool(active)
+        elif tool == "sound_effect":
+            self.sound_effect_generation_active = bool(active)
         elif tool == "live":
             self.live_connection_active = bool(active)
             self.live_connection_until = time.time() + max(0.0, recent_seconds) if active and recent_seconds > 0 else 0.0
@@ -58,6 +62,7 @@ class ToolResponseState:
                 "user_action_processing": self.user_action_processing_active,
                 "reference_generating": self.reference_generation_active,
                 "music_generating": self.music_generation_active,
+                "sound_effect_generating": self.sound_effect_generation_active,
                 "live_ready": self.live_connection_active or time.time() < self.live_connection_until,
                 "dice_rolling": dice_rolling, "dice_result": self.dice_roll_result if dice_rolling else None}
 

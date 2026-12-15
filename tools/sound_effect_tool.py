@@ -37,12 +37,16 @@ class SoundEffectTools:
         duration_seconds = float(sound_config.get("duration_seconds", DEFAULT_DURATION_SECONDS))
         if not math.isfinite(duration_seconds) or duration_seconds <= 0:
             raise ValueError("Sound effects duration must be positive and finite.")
+        loopable = sound_config.get("loopable", False)
+        if type(loopable) is not bool:
+            raise ValueError("Sound effects loopable setting must be a boolean.")
         self.theater = theater
         self.canvas_manager = canvas_manager
         self.provider = provider
         self.decision_provider = decision_provider
         self.sound_effects_catalog = sound_effects_catalog
         self.duration_seconds = duration_seconds
+        self.loopable = loopable
         self.on_sound_effect_used: Callable[[str], None] | None = None
         self._generating = False
         self._generation = 0
@@ -52,6 +56,8 @@ class SoundEffectTools:
             self.on_sound_effect_used(url)
 
     def _decide_loop(self, prompt: str) -> bool:
+        if not self.loopable:
+            return False
         return self.decision_provider.check_predicate(
             input_text=prompt,
             instructions=(
@@ -91,7 +97,8 @@ class SoundEffectTools:
 
         Args:
             prompt: Describe the audible event or ambience, including its context.
-                Looping is chosen internally. Use stop_sound_effects when ambience ends.
+                Looping is chosen internally when enabled in theater config.
+                Use stop_sound_effects when ambience ends or to cancel playback.
         """
         clean_prompt = prompt.strip()
         if not clean_prompt:
@@ -100,6 +107,7 @@ class SoundEffectTools:
             return "Error: A sound effect is already generating."
         self._generating = True
         generation = self._generation
+        self.canvas_manager.tool_response.set_activity("sound_effect", active=True)
         try:
             match, result, loop = await asyncio.to_thread(
                 self._resolve_or_generate,
@@ -165,10 +173,13 @@ class SoundEffectTools:
             return "Error: Could not generate the sound effect. Try again."
         finally:
             self._generating = False
+            self.canvas_manager.tool_response.set_activity("sound_effect", active=False)
 
     @terminal
     def stop_sound_effects(self) -> str:
         """Stop ongoing effects and cancel any sound effect still being generated."""
         self._generation += 1
+        if self._generating:
+            self.canvas_manager.tool_response.set_activity("sound_effect", active=False)
         self.canvas_manager.audio.stop_sound_effects()
         return "Sound effects stopped."

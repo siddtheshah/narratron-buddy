@@ -9,6 +9,7 @@ from pydantic import JsonValue
 
 from components.canvas.audio_state import AudioState
 from components.canvas.canvas_state_manager import CanvasStateManager
+from components.canvas.tool_response_state import ToolResponseState
 from components.theater_manager import Theater
 from providers.decision_provider import DecisionProvider, DecisionProviderError, PredicateAnswer
 from providers.sound_effects_provider import (
@@ -58,17 +59,22 @@ def make_tools(
     tmp_path: Path,
     *,
     loop: bool = False,
+    loopable: bool | None = None,
     catalog: SoundEffectsCatalog | Mock | None = None,
     config: dict[str, JsonValue] | None = None,
 ) -> tuple[SoundEffectTools, Mock, Mock, SoundEffectsCatalog | Mock]:
     theater = Mock(spec=Theater)
     theater.theater_id = "stage"
     theater.output_dir.return_value = tmp_path
+    default_sound_config: dict[str, JsonValue] = {"duration_seconds": 2}
+    if loopable is not None:
+        default_sound_config["loopable"] = loopable
     theater.config.return_value = (
-        {"sound_effects": {"duration_seconds": 2}} if config is None else config
+        {"sound_effects": default_sound_config} if config is None else config
     )
     canvas = Mock(spec=CanvasStateManager)
     canvas.audio = AudioState(Mock())
+    canvas.tool_response = ToolResponseState(Mock())
     provider = Mock(spec=SoundEffectsProvider)
     provider.generate.return_value = SoundEffectsGenerationResult(b"clip", "audio/mpeg", "sonilo", "model")
     decisions = Mock(spec=DecisionProvider)
@@ -80,9 +86,25 @@ def make_tools(
 
 
 @pytest.mark.asyncio
+async def test_looping_is_disabled_by_default_and_skips_loop_decision(tmp_path: Path) -> None:
+    tools, provider, decisions, catalog = make_tools(tmp_path, loop=True)
+    assert tools.loopable is False
+    assert "ready" in await tools.sound_effect_tool("Rain on the roof")
+    decisions.check_predicate.assert_not_called()
+    catalog.find_match.assert_called_once_with("Rain on the roof")
+    request = provider.generate.call_args.args[0]
+    assert request.loop is False
+    files = list((tmp_path / "sound_effects").iterdir())
+    assert len(files) == 1
+    state = tools.canvas_manager.audio.sound_effects_payload()
+    assert state["loop"] is None
+    assert state["events"][0]["url"] == f"/theaters/stage/output/sound_effects/{files[0].name}"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("loop", [False, True])
 async def test_effect_is_decided_generated_saved_indexed_and_published(tmp_path: Path, loop: bool) -> None:
-    tools, provider, decisions, catalog = make_tools(tmp_path, loop=loop)
+    tools, provider, decisions, catalog = make_tools(tmp_path, loop=loop, loopable=True)
     billed: list[str] = []
     tools.on_sound_effect_used = billed.append
     assert "ready" in await tools.sound_effect_tool("  Rain on the roof  ")
@@ -106,6 +128,7 @@ async def test_effect_is_decided_generated_saved_indexed_and_published(tmp_path:
         assert state["loop"] is None
     assert tools.theater.storage_changed.call_count == 1
     assert billed == [expected]
+    assert tools.canvas_manager.tool_response.activity_payload()["sound_effect_generating"] is False
 
 
 @pytest.mark.asyncio
@@ -121,7 +144,7 @@ async def test_catalog_hit_reuses_clip_without_generating(tmp_path: Path, loop: 
         "score": 0.94,
         "path": cached_clip,
     }
-    tools, provider, decisions, _ = make_tools(tmp_path, loop=loop, catalog=catalog)
+    tools, provider, decisions, _ = make_tools(tmp_path, loop=loop, loopable=True, catalog=catalog)
     billed: list[str] = []
     tools.on_sound_effect_used = billed.append
     response = await tools.sound_effect_tool("  distant thunder rumble  ")
@@ -144,6 +167,7 @@ async def test_catalog_hit_reuses_clip_without_generating(tmp_path: Path, loop: 
         assert state["loop"] is None
     assert tools.theater.storage_changed.call_count == 1
     assert billed == [expected]
+    assert tools.canvas_manager.tool_response.activity_payload()["sound_effect_generating"] is False
 
 
 @pytest.mark.asyncio
@@ -174,7 +198,7 @@ async def test_catalog_lookup_reuses_previously_generated_sound(tmp_path: Path) 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [DecisionProviderError("offline"), SoundEffectsProviderError("offline")])
 async def test_failures_do_not_publish(tmp_path: Path, failure: RuntimeError) -> None:
-    tools, provider, decisions, catalog = make_tools(tmp_path)
+    tools, provider, decisions, catalog = make_tools(tmp_path, loopable=True)
     billed: list[str] = []
     tools.on_sound_effect_used = billed.append
     decisions.check_predicate.side_effect = failure
@@ -182,11 +206,13 @@ async def test_failures_do_not_publish(tmp_path: Path, failure: RuntimeError) ->
     provider.generate.assert_not_called()
     catalog.add.assert_not_called()
     assert tools.canvas_manager.audio.sound_effects_payload()["events"] == []
+    assert tools.canvas_manager.tool_response.activity_payload()["sound_effect_generating"] is False
     decisions.check_predicate.side_effect = None
     provider.generate.side_effect = failure
     assert (await tools.sound_effect_tool("Bell")).startswith("Error:")
     catalog.add.assert_not_called()
     assert tools.canvas_manager.audio.sound_effects_payload()["events"] == []
+    assert tools.canvas_manager.tool_response.activity_payload()["sound_effect_generating"] is False
     assert billed == []
 
 
@@ -206,10 +232,13 @@ async def test_stop_cancels_pending_generation_and_duplicate_is_rejected(tmp_pat
     provider.generate.side_effect = generate
     task = asyncio.create_task(tools.sound_effect_tool("Bell"))
     assert await asyncio.to_thread(entered.wait, 5)
+    assert tools.canvas_manager.tool_response.activity_payload()["sound_effect_generating"] is True
     assert "already generating" in await tools.sound_effect_tool("Bell")
     tools.stop_sound_effects()
+    assert tools.canvas_manager.tool_response.activity_payload()["sound_effect_generating"] is False
     release.set()
     assert await task == "Sound effect cancelled."
+    assert tools.canvas_manager.tool_response.activity_payload()["sound_effect_generating"] is False
     stopped = tools.canvas_manager.audio.sound_effects_payload()
     assert stopped["revision"] == 1
     assert stopped["events"] == [] and stopped["loop"] is None
@@ -261,3 +290,9 @@ def test_duration_is_read_from_theater_config_with_default(tmp_path: Path) -> No
 def test_invalid_configured_duration_raises(tmp_path: Path, bad_duration: float) -> None:
     with pytest.raises(ValueError, match="positive and finite"):
         make_tools(tmp_path, config={"sound_effects": {"duration_seconds": bad_duration}})
+
+
+@pytest.mark.parametrize("bad_loopable", ["true", "false", 1, 0, None])
+def test_invalid_configured_loopable_raises(tmp_path: Path, bad_loopable: JsonValue) -> None:
+    with pytest.raises(ValueError, match="boolean"):
+        make_tools(tmp_path, config={"sound_effects": {"loopable": bad_loopable}})

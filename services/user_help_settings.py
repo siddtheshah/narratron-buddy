@@ -16,6 +16,8 @@ FEATURES: dict[str, str] = {
     "interactive_canvas.enabled": "interactive canvas",
     "game_tool.enabled": "game tool",
     "music.use_generated_music": "generated music",
+    "sound_effects.enabled": "sound effects",
+    "sound_effects.loopable": "loopable sound effects",
     "reference_generation_enabled": "reference image generation",
     "observability_tool.enabled": "observability tool",
     "live_agent.enable_regular_observability": "regular observability",

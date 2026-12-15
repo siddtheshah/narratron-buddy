@@ -16,6 +16,7 @@ def test_tool_response_state_initial_payloads() -> None:
         "image_generating": False,
         "animation_generating": False,
         "music_generating": False,
+        "sound_effect_generating": False,
         "user_action_processing": False,
         "reference_generating": False,
         "live_ready": False,
@@ -35,6 +36,20 @@ def test_set_activity_music_generation() -> None:
 
     state.set_activity("music", False)
     assert state.activity_payload()["music_generating"] is False
+    assert events == ["latest", "latest"]
+
+
+def test_set_activity_sound_effect_generation() -> None:
+    events: list[str] = []
+    state = ToolResponseState(events.append)
+
+    state.set_activity("sound_effect", True)
+    assert state.sound_effect_generation_active is True
+    assert state.activity_payload()["sound_effect_generating"] is True
+
+    state.set_activity("sound_effect", False)
+    assert state.sound_effect_generation_active is False
+    assert state.activity_payload()["sound_effect_generating"] is False
     assert events == ["latest", "latest"]
 
 

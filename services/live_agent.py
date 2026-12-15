@@ -149,7 +149,11 @@ Change music when both the scene and emotional tone materially change. Within on
 {% if use_generated_music %}
 Last resort: use `create_music` only when existing music cannot serve a new scene with a new tone; it plays automatically.
 {% endif %}
+{% if sound_effects_loopable is defined and sound_effects_loopable %}
 When available, use `sound_effect_tool` for a brief audible event or ongoing ambience that supports what the orator describes. Describe the sound; the tool decides whether it loops. Use `stop_sound_effects` when that ambience ends or the scene changes. Do not repeat a pending request; each viewer times the ready effect against their own music.
+{% else %}
+When available, use `sound_effect_tool` for a brief audible event that supports what the orator describes. Sound effects play once and do not loop. Use `stop_sound_effects` to stop or cancel sound effects. Do not repeat a pending request; each viewer times the ready effect against their own music.
+{% endif %}
 
 
 {% if audience_suggestions is defined and audience_suggestions %}
@@ -566,6 +570,7 @@ def create_agent(
         animation_generation_enabled=bool(config.get("animation", {}).get("generation_enabled", False)),
         image_generation_enabled=bool(config.get("image_generation", {}).get("enabled", True)),
         use_generated_music=bool(config.get("music", {}).get("use_generated_music", False)),
+        sound_effects_loopable=bool((config.get("sound_effects") or {}).get("loopable", False)),
         adventure_mode=adventure_mode,
         game_enabled=any(tool.name == "take_game_action" for tool in tool_bundle.tools),
         interactive_canvas_enabled=bool(config.get("interactive_canvas", {}).get("enabled", False)),

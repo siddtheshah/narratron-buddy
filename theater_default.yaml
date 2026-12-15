@@ -67,6 +67,9 @@ sound_effects:
     # Enables live narration sound effects (sound_effect_tool and stop_sound_effects)
     # outside Adventure Mode. Operational provider settings are configured in app.yaml.
     enabled: false
+    # Enables loopable ambient sound effects. When false, sound effects play once
+    # and do not loop.
+    loopable: false
 
 # Normal narration only: configuration for notepad_tool.
 # Adventure Mode defines its sticky contracts and visibility in planning.yaml.

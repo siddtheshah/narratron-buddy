@@ -15,6 +15,15 @@ def test_explicit_requests(question: str, enabled: bool) -> None:
     assert explicit_feature_request(question) == [FeatureChange(setting="story_planning.adventure_mode", enabled=enabled)]
 
 
+def test_explicit_loopable_sound_effects_request() -> None:
+    assert explicit_feature_request("Enable loopable sound effects") == [
+        FeatureChange(setting="sound_effects.loopable", enabled=True),
+    ]
+    assert explicit_feature_request("turn off loopable sound effects") == [
+        FeatureChange(setting="sound_effects.loopable", enabled=False),
+    ]
+
+
 @pytest.mark.parametrize("question", ["What is Adventure Mode?", "enable dice and disable voices", "enable unknown"])
 def test_ambiguous_requests_do_not_guess(question: str) -> None:
     assert explicit_feature_request(question) == []

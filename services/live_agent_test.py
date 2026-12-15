@@ -75,6 +75,27 @@ class TestCreateAgent(unittest.TestCase):
                 if enabled and not adventure:
                     sfx_tool = next(tool for tool in bundle.tools if tool.name == "sound_effect_tool")
                     assert sfx_tool.func.__self__.sound_effects_catalog is self.sound_effects_catalog
+                    assert sfx_tool.func.__self__.loopable is False
+
+    def test_sound_effects_loopable_instruction_reflects_config(self) -> None:
+        for loopable in (False, True):
+            with self.subTest(loopable=loopable), TemporaryDirectory() as directory:
+                config = {
+                    "sound_effects": {"enabled": True, "loopable": loopable},
+                    "visuals": {"model": "hybrid-flux-gemini"},
+                    "music": {"provider": "lyria"},
+                }
+                theater = make_test_theater("effects_loop", config, Path(directory))
+                bundle = MagicMock()
+                bundle.tools = []
+                bundle.reference_tools = None
+                with patch("services.live_agent.Agent") as agent:
+                    create_agent(theater, bundle)
+                instruction = agent.call_args.kwargs["instruction"]
+                if loopable:
+                    self.assertIn("the tool decides whether it loops", instruction)
+                else:
+                    self.assertIn("Sound effects play once and do not loop", instruction)
 
     @patch("services.live_agent.get_text_response_provider")
     @patch("services.live_agent.StoryTool")

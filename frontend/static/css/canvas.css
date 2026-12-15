@@ -1573,6 +1573,12 @@
             animation: agentActivityPulse 1s ease-in-out infinite;
         }
 
+        .agent-activity-icon.sound-effect {
+            color: #2dd4bf;
+            border-color: rgba(45, 212, 191, 0.7);
+            animation: agentActivityPulse 1s ease-in-out infinite;
+        }
+
         .agent-activity-icon.reference {
             color: #38bdf8;
             border-color: rgba(56, 189, 248, 0.7);

@@ -743,6 +743,7 @@ const agentActivity = createAgentActivityController({
   drawingIndicator: document.getElementById('agent-drawing-indicator'),
   writingIndicator: document.getElementById('agent-writing-indicator'),
   musicIndicator: document.getElementById('agent-music-indicator'),
+  soundEffectIndicator: document.getElementById('agent-sound-effect-indicator'),
   diceIndicator: document.getElementById('agent-dice-indicator'),
   referenceIndicator: document.getElementById('agent-reference-indicator'),
   disconnectedIndicator: document.getElementById('agent-disconnected-indicator'),
