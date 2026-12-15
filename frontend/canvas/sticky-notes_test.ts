@@ -18,6 +18,40 @@ interface StickyNotesWindow extends Window {
   ) => void;
 }
 
+test('revealing hidden notes keeps the canvas page and top bar stationary', async ({ canvas, page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await canvas.openCanvas({
+    isOrator: true,
+    apiRoutes: {
+      '/theaters/stage/sticky-notes': {
+        sticky_notes: [
+          { topic: 'Clue', info: 'Public note' },
+          ...Array.from({ length: 15 }, (_, index) => ({
+            topic: `Secret ${index}`, info: 'A long hidden clue. '.repeat(20), hidden: true,
+          })),
+        ],
+        hidden_stickies: [],
+      },
+    },
+  });
+  const header = page.locator('header');
+  const initialHeader = await header.boundingBox();
+  expect(initialHeader).not.toBeNull();
+  await page.locator('#sticky-notes-toggle-btn').hover();
+  await page.locator('#sticky-notes-hidden-toggle-btn').click();
+  await expect(page.locator('#sticky-notes-hidden-container')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await page.mouse.wheel(0, 800);
+  await page.evaluate(() => window.scrollTo(0, 800));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  const finalHeader = await header.boundingBox();
+  expect(finalHeader?.y).toBe(initialHeader!.y);
+  expect(finalHeader!.y).toBeGreaterThanOrEqual(0);
+  const panel = page.locator('#sticky-notes-toggle-btn');
+  await panel.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  expect(await panel.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+});
+
 test('sticky notes panel renders elements, z-index, counts, and falls back to /api/sticky-notes', async ({
   canvas,
   page,

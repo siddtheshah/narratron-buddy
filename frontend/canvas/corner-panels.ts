@@ -470,8 +470,14 @@ export function createCornerPanels(
         renderStickyNotes(cachedNotes, cachedHidden);
         if (nextRevealed) {
           const hiddenContainer = stickyNotesList.querySelector('#sticky-notes-hidden-container');
-          if (hiddenContainer) {
-            hiddenContainer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          if (hiddenContainer && stickyNotesButton) {
+            // Scroll only the notes panel; scrollIntoView also moves ancestor containers.
+            const panelTop = stickyNotesButton.getBoundingClientRect().top;
+            const hiddenTop = hiddenContainer.getBoundingClientRect().top;
+            stickyNotesButton.scrollTo({
+              top: stickyNotesButton.scrollTop + hiddenTop - panelTop - stickyNotesButton.clientTop,
+              behavior: 'smooth',
+            });
           }
         }
       });
