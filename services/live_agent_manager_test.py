@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call as mock_call, patch
 
@@ -18,6 +18,7 @@ from components.notepad import Notepad
 from components.canvas.canvas_state_manager import CanvasStateManager
 from components.canvas.canvas_state_service import CanvasStateService
 from services.music_catalog import MusicCatalog
+from services.sound_effects_catalog import SoundEffectsCatalog
 from components.reference_manager import ReferenceManager
 from game_engine.game_runtime import GameAction
 from game_engine.game_state import GameState
@@ -153,12 +154,14 @@ def test_usage_debits_only_owner_across_baton_handoff(
     session.record_story_plan_completed()
     session.record_interactive_canvas_used()
     session.record_layered_animation_created("animation")
+    session.record_sound_effect_used("/theaters/billing_stage/output/sound_effects/boom.mp3")
 
     owner_after = database.get_user_by_id(owner_id)
     tool_calls = 3 if bill_before_handoff else 2
     expected_cost = database.pricing_controller.calculate_usage_cost(
         live_agent_tool_calls=tool_calls, images_created=1, music_created=1, story_plans=1,
         character_voiced_turns=1, interactive_canvas_used=1, layered_animations_created=1,
+        sound_effects_used=1,
     )
     assert owner_after["credits"] == pytest.approx(50.0 - expected_cost)
     assert owner_after["total_live_agent_tool_calls"] == tool_calls
@@ -167,6 +170,7 @@ def test_usage_debits_only_owner_across_baton_handoff(
     assert owner_after["total_story_plans"] == 1
     assert owner_after["total_character_voiced_turns"] == 1
     assert owner_after["total_interactive_canvas_used"] == 1
+    assert owner_after["total_sound_effects_used"] == 1
     assert database.get_user_by_id(orator_id) == orator_before
     assert session.get_usage()["owner_user_id"] == owner_id
     assert session.active_controller_user_id == orator_id
@@ -678,7 +682,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
 
         mock_database_manager = MagicMock()
         manager = LiveAgentSessionManager(
-            music_catalog=MagicMock(spec=MusicCatalog),
+            music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
             canvas_state_service=MagicMock(spec=CanvasStateService),
             theater_manager=TheaterManager(), database_manager=mock_database_manager
         )
@@ -711,7 +715,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         canvas_service.get.return_value = canvas_mgr
 
         manager = LiveAgentSessionManager(
-            music_catalog=MagicMock(spec=MusicCatalog),
+            music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
             theater_manager=TheaterManager(),
             database_manager=MagicMock(),
             canvas_state_service=canvas_service,
@@ -721,8 +725,10 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         mock_create_bundle.assert_called_once()
         self.assertIs(mock_create_bundle.call_args.kwargs["canvas_manager"], canvas_mgr)
         self.assertIs(mock_create_bundle.call_args.kwargs["music_catalog"], manager.music_catalog)
+        self.assertIs(mock_create_bundle.call_args.kwargs["sound_effects_catalog"], manager.sound_effects_catalog)
         self.assertIs(session.canvas_state_manager, canvas_mgr)
         self.assertIs(session.music_catalog, manager.music_catalog)
+        self.assertIs(session.sound_effects_catalog, manager.sound_effects_catalog)
         canvas_service.get.assert_called_once_with("test_canvas_prop")
 
     @patch("services.live_agent_manager.create_tool_bundle_for_session")
@@ -760,7 +766,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
             ) as get_provider,
         ):
             manager = LiveAgentSessionManager(
-                music_catalog=MagicMock(spec=MusicCatalog),
+                music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
                 theater_manager=TheaterManager(),
                 database_manager=MagicMock(),
                 canvas_state_service=canvas_state_service,
@@ -815,7 +821,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
             ) as get_provider,
         ):
             manager = LiveAgentSessionManager(
-                music_catalog=MagicMock(spec=MusicCatalog),
+                music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
                 theater_manager=TheaterManager(),
                 database_manager=MagicMock(),
                 canvas_state_service=canvas_state_service,
@@ -881,7 +887,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
             ) as get_provider,
         ):
             manager = LiveAgentSessionManager(
-                music_catalog=MagicMock(spec=MusicCatalog),
+                music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
                 theater_manager=TheaterManager(),
                 database_manager=MagicMock(),
                 canvas_state_service=canvas_state_service,
@@ -908,13 +914,69 @@ class TestLiveAgentSessionManager(unittest.TestCase):
     @patch("services.live_agent_manager.create_tool_bundle_for_session")
     @patch("services.live_agent_manager.LiveAgentSession.start_background_tasks")
     @patch("services.live_agent_manager.create_agent")
+    def test_adventure_sound_effects_enables_scene_sound_effects_and_usage_hook(
+        self,
+        mock_create_agent,
+        mock_tasks,
+        mock_create_bundle,
+    ):
+        mock_agent = MagicMock()
+        mock_agent.tools = []
+        mock_create_agent.return_value = mock_agent
+        canvas_manager = MagicMock()
+        canvas_state_service = MagicMock(spec=CanvasStateService)
+        canvas_state_service.get.return_value = canvas_manager
+        sfx_provider = MagicMock()
+        decision_provider = MagicMock()
+        sfx_catalog = MagicMock(spec=SoundEffectsCatalog)
+
+        config = {
+            "story_planning": {
+                "adventure_mode": True,
+                "sound_effects": True,
+            },
+            "sound_effects": {
+                "provider": "fal-sonilo-v1-1-sfx",
+                "decision_provider": "openai-decisions",
+                "duration_seconds": 3.0,
+            },
+        }
+
+        with (
+            patch("services.live_agent_manager.get_theater_config", return_value=config),
+            patch("services.live_agent_manager.get_app_config", return_value={"sound_effects": config["sound_effects"]}),
+            patch("services.live_agent_manager.get_sound_effects_provider", return_value=sfx_provider) as get_sfx,
+            patch("services.live_agent_manager.get_decision_provider", return_value=decision_provider) as get_dec,
+        ):
+            manager = LiveAgentSessionManager(
+                music_catalog=MagicMock(spec=MusicCatalog),
+                sound_effects_catalog=sfx_catalog,
+                theater_manager=TheaterManager(),
+                database_manager=MagicMock(),
+                canvas_state_service=canvas_state_service,
+            )
+            session = manager.get_or_create_session(theater_id="adv-sfx")
+
+        get_sfx.assert_called_once_with("fal-sonilo-v1-1-sfx")
+        get_dec.assert_called_once_with("openai-decisions")
+        canvas_manager.story.enable_scene_sound_effects.assert_called_once_with(
+            provider=sfx_provider,
+            decision_provider=decision_provider,
+            sound_effects_catalog=sfx_catalog,
+            duration_seconds=3.0,
+        )
+        self.assertEqual(canvas_manager.story.on_sound_effect_used, session.record_sound_effect_used)
+
+    @patch("services.live_agent_manager.create_tool_bundle_for_session")
+    @patch("services.live_agent_manager.LiveAgentSession.start_background_tasks")
+    @patch("services.live_agent_manager.create_agent")
     def test_stop_session(self, mock_create_agent, mock_tasks, mock_create_bundle):
         mock_agent = MagicMock()
         mock_agent.tools = []
         mock_create_agent.return_value = mock_agent
 
         manager = LiveAgentSessionManager(
-            music_catalog=MagicMock(spec=MusicCatalog),
+            music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
             canvas_state_service=MagicMock(spec=CanvasStateService),
             theater_manager=TheaterManager(), database_manager=MagicMock()
         )
@@ -937,7 +999,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         mock_create_agent.return_value = mock_agent
 
         manager = LiveAgentSessionManager(
-            music_catalog=MagicMock(spec=MusicCatalog),
+            music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
             canvas_state_service=MagicMock(spec=CanvasStateService),
             theater_manager=TheaterManager(), database_manager=MagicMock()
         )
@@ -1980,6 +2042,15 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         kwargs = mock_db.record_user_usage.call_args.kwargs
         self.assertEqual(kwargs["user_id"], 123)
         self.assertEqual(kwargs["interactive_canvas_used"], 1)
+        self.assertEqual(kwargs["sound_effects_used"], 0)
+        mock_db.record_user_usage.reset_mock()
+
+        # 4b. Record sound effect used -> triggers immediate flush
+        session.record_sound_effect_used("/theaters/test_usage/output/sound_effects/boom.mp3")
+        self.assertEqual(session.sound_effects_used_count, 1)
+        kwargs = mock_db.record_user_usage.call_args.kwargs
+        self.assertEqual(kwargs["user_id"], 123)
+        self.assertEqual(kwargs["sound_effects_used"], 1)
         mock_db.record_user_usage.reset_mock()
 
         # 5. Check get_usage dictionary
@@ -1990,12 +2061,44 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         self.assertEqual(usage["music_created"], 1)
         self.assertEqual(usage["story_plans"], 0)
         self.assertEqual(usage["interactive_canvas_used"], 1)
+        self.assertEqual(usage["sound_effects_used"], 1)
 
         session.record_story_plan_completed()
         self.assertEqual(session.story_plans_count, 1)
         kwargs = mock_db.record_user_usage.call_args.kwargs
         self.assertEqual(kwargs["story_plans"], 1)
         self.assertEqual(usage["total_audio_bytes"], 96000)
+
+    def test_sound_effect_tool_callback_records_and_flushes_usage(self) -> None:
+        class FakeSoundEffectTools:
+            def __init__(self) -> None:
+                self.on_sound_effect_used: Callable[[str], None] | None = None
+
+            def sound_effect_tool(self, prompt: str) -> str:
+                return prompt
+
+        sound_tools = FakeSoundEffectTools()
+        mock_db = MagicMock()
+        mock_db.get_deployment.return_value = {"user_id": 123}
+        mock_db.record_user_usage.return_value = {"credits": 9.8}
+        mock_runner = MagicMock()
+        mock_runner.agent = MagicMock(
+            tools=[SimpleNamespace(name="sound_effect_tool", func=sound_tools.sound_effect_tool)]
+        )
+        mock_runner.session_service = MagicMock()
+        session = LiveAgentSession(
+            canvas_state_manager=canvas_observability_fixture(),
+            theater_id="test_sfx_usage",
+            runner=mock_runner,
+            tool_bundle=MagicMock(),
+            database_manager=mock_db,
+        )
+        self.assertIsNotNone(sound_tools.on_sound_effect_used)
+        sound_tools.on_sound_effect_used("/theaters/test_sfx_usage/output/sound_effects/chime.mp3")
+        self.assertEqual(session.sound_effects_used_count, 1)
+        kwargs = mock_db.record_user_usage.call_args.kwargs
+        self.assertEqual(kwargs["user_id"], 123)
+        self.assertEqual(kwargs["sound_effects_used"], 1)
 
     def test_completed_image_flushes_usage_after_agent_failure(self):
         class ImageTools:
@@ -2318,7 +2421,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
 
                 from services.live_agent_manager import LiveAgentSessionManager, TheaterManager
                 manager = LiveAgentSessionManager(
-                    music_catalog=MagicMock(spec=MusicCatalog),
+                    music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
                     canvas_state_service=MagicMock(spec=CanvasStateService),
                     theater_manager=TheaterManager(),
                     database_manager=MagicMock()

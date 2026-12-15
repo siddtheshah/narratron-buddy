@@ -40,10 +40,16 @@ animation:
 
 music:
     provider: "lyria"
+    decision_provider: "openai-decisions"
     catalog_match_threshold: 0.86
     catalog_candidate_count: 5
-    catalog_reranker_provider: "gemini-2-5"
-    catalog_reranker_model: "gemini-2.5-flash-lite"
+
+sound_effects:
+    provider: "fal-sonilo-v1-1-sfx"
+    duration_seconds: 2
+    decision_provider: "openai-decisions"
+    catalog_match_threshold: 0.86
+    catalog_candidate_count: 5
 
 # Application-wide speech providers and narrator voice.
 speech:
@@ -54,7 +60,7 @@ speech:
     narration_voice: "en-US-Chirp3-HD-Laomedeia"
 
 smtp:
-    from_email: "noreply@narratron.io"
+    from_email: "noreply@narratron.app"
     host: "smtp.gmail.com"
     port: 587
 

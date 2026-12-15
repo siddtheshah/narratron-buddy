@@ -183,7 +183,7 @@ def test_sound_effects_provider_abc_and_error_handling() -> None:
 def test_registry_list_sound_effects_provider_specs_default_and_copy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert registry.list_sound_effects_provider_specs() == []
+    assert len(registry.list_sound_effects_provider_specs()) == 4
 
     sample_specs: tuple[dict[str, JsonValue], ...] = (
         {

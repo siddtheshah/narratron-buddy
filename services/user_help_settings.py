@@ -16,6 +16,8 @@ FEATURES: dict[str, str] = {
     "interactive_canvas.enabled": "interactive canvas",
     "game_tool.enabled": "game tool",
     "music.use_generated_music": "generated music",
+    "sound_effects.enabled": "sound effects",
+    "sound_effects.loopable": "loopable sound effects",
     "reference_generation_enabled": "reference image generation",
     "observability_tool.enabled": "observability tool",
     "live_agent.enable_regular_observability": "regular observability",
@@ -24,6 +26,7 @@ FEATURES: dict[str, str] = {
     "story_planning.auto_begin": "automatic opening scene",
     "story_planning.character_voicing": "character voices",
     "story_planning.narration_voicing": "scene narration voices",
+    "story_planning.sound_effects": "adventure sound effects",
     "story_planning.text_beautification": "text effects",
     "user_help.enabled": "agent help tool",
 }

@@ -1,4 +1,5 @@
 from components.canvas.audio_state import AudioState
+from unittest.mock import patch
 
 
 def test_pinned_music_blocks_background_changes_and_restores() -> None:
@@ -44,6 +45,45 @@ def test_audio_state_initial_state() -> None:
         "time": 0.0,
         "orator_cursor": 0,
     }
+
+
+def test_effects_are_transient_bounded_expiring_and_independent_of_music() -> None:
+    changes: list[str] = []
+    state = AudioState(changes.append)
+    state.update_music("music", ["track.mp3"])
+    state.set_pinned(True)
+    with patch("components.canvas.audio_state.time.time", return_value=100):
+        for index in range(20):
+            state.publish_sound_effect(f"/{index}.mp3", loop=False)
+        state.publish_sound_effect("/rain.mp3", loop=True)
+        state.publish_sound_effect("/wind.mp3", loop=True)
+        payload = state.sound_effects_payload()
+        assert len(payload["events"]) == 16
+        assert payload["loop"]["url"] == "/wind.mp3"
+        payload["loop"]["url"] = "mutated"
+        assert state.sound_effects_payload()["loop"]["url"] == "/wind.mp3"
+    with patch("components.canvas.audio_state.time.time", return_value=131):
+        payload = state.sound_effects_payload()
+        assert payload["events"] == []
+        assert payload["loop"]["url"] == "/wind.mp3"
+    restored = AudioState(changes.append)
+    restored.load(state.serialize())
+    restored_payload = restored.sound_effects_payload()
+    assert restored_payload["revision"] == 0
+    assert restored_payload["events"] == [] and restored_payload["loop"] is None
+    previous_epoch = state.sound_effects_payload()["epoch"]
+    state.load(state.serialize())
+    reloaded_payload = state.sound_effects_payload()
+    assert reloaded_payload["epoch"] != previous_epoch
+    assert reloaded_payload["revision"] == 0
+    assert reloaded_payload["events"] == [] and reloaded_payload["loop"] is None
+    state.publish_sound_effect("/bell.mp3", loop=False)
+    state.stop_sound_effects()
+    stopped = state.sound_effects_payload()
+    assert stopped["revision"] == 2
+    assert stopped["events"] == [] and stopped["loop"] is None
+    assert state.payload()["music_id"] == "music"
+    assert changes[-1] == "latest"
 
 
 def test_audio_state_update_music_and_payload() -> None:

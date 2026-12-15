@@ -16,7 +16,9 @@ from tools.image import ImageTools
 from tools.animation_tool import AnimationTools
 from providers.fal_qwen_layered_provider import FalQwenLayeredProvider
 from tools.music_tool import MusicTools, SUPPORTED_PLAYLIST_AUDIO_EXTENSIONS
+from tools.sound_effect_tool import SoundEffectTools
 from services.music_catalog import MusicCatalog
+from services.sound_effects_catalog import SoundEffectsCatalog
 from tools.observability_tool import ObservabilityTools
 from tools.story import StoryTool
 from tools.notepad_tool import NotepadTool
@@ -34,8 +36,12 @@ from providers import (
     get_image_provider,
     get_text_response_provider,
     DecisionProvider,
+    DecisionProviderError,
     get_decision_provider,
     get_video_provider,
+    get_music_provider,
+    get_sound_effects_provider,
+    SoundEffectsProviderError,
 )
 # Preserve the model import used by existing Live smoke clients.
 from providers.gemini_live_agent_provider import DeveloperLiveGemini as DeveloperLiveGemini
@@ -137,12 +143,18 @@ It posts instructions as Narratron User Help. Do not call `send_chat_message` fo
 This tool is intended for EXPLICIT USER QUERIES ONLY. NOT YOUR OWN CONFUSION. A failed tool call or unexpected result is NOT grounds for you to use this.
 {% endif %}
 
-## Music
+## Music and Sound effects
 Music continuity is the default: keep fitting music playing and reuse existing tracks/playlists.
 Change music when both the scene and emotional tone materially change. Within one scene, require a sustained tone change confirmed by at least two distinct narrative events or user actions. A single transient beat is insufficient.
 {% if use_generated_music %}
 Last resort: use `create_music` only when existing music cannot serve a new scene with a new tone; it plays automatically.
 {% endif %}
+{% if sound_effects_loopable is defined and sound_effects_loopable %}
+When available, use `sound_effect_tool` for a brief audible event or ongoing ambience that supports what the orator describes. Describe the sound; the tool decides whether it loops. Use `stop_sound_effects` when that ambience ends or the scene changes. Do not repeat a pending request; each viewer times the ready effect against their own music.
+{% else %}
+When available, use `sound_effect_tool` for a brief audible event that supports what the orator describes. Sound effects play once and do not loop. Use `stop_sound_effects` to stop or cancel sound effects. Do not repeat a pending request; each viewer times the ready effect against their own music.
+{% endif %}
+
 
 {% if audience_suggestions is defined and audience_suggestions %}
 {{ audience_suggestions }}
@@ -272,6 +284,7 @@ def get_playlists_context(theater: Theater) -> str:
 def create_tool_bundle_for_session(
     theater: Theater,
     music_catalog: MusicCatalog,
+    sound_effects_catalog: SoundEffectsCatalog,
     canvas_manager: CanvasStateManager,
 ) -> ToolBundle:
     """Build tools bound to one theater's canvas state."""
@@ -361,10 +374,18 @@ def create_tool_bundle_for_session(
         )
         tools.append(user_help_tools.user_help_tool)
 
+    music_config = config.get("music", {})
+    music_config = music_config if type(music_config) is dict else {}
+    music_provider_options = music_config.get("provider_options") or {}
+    music_provider = get_music_provider(
+        str(music_config.get("provider") or "lyria").strip(),
+        dict(music_provider_options) if type(music_provider_options) is dict else {},
+    )
     music_tools = MusicTools(
         theater,
         canvas_manager,
         music_catalog=music_catalog,
+        music_provider=music_provider,
     )
     tools.extend([
         music_tools.play_music,
@@ -404,6 +425,23 @@ def create_tool_bundle_for_session(
             reference_tools.lookup_character,
             reference_tools.clear_characters,
         ])
+
+        sound_config = config.get("sound_effects", {})
+        if sound_config.get("enabled", False):
+            try:
+                sound_provider = get_sound_effects_provider(str(sound_config.get("provider") or "fal-sonilo-v1-1-sfx"))
+                sound_decisions = get_decision_provider(str(sound_config.get("decision_provider") or "openai-decisions"))
+            except (SoundEffectsProviderError, DecisionProviderError, ValueError) as exc:
+                logger.warning("Sound effects tools unavailable: %s", exc)
+            else:
+                sound_tools = SoundEffectTools(
+                    theater,
+                    canvas_manager,
+                    provider=sound_provider,
+                    decision_provider=sound_decisions,
+                    sound_effects_catalog=sound_effects_catalog,
+                )
+                tools.extend([sound_tools.sound_effect_tool, sound_tools.stop_sound_effects])
 
     game_config = config.get("game_tool") or {}
     if (
@@ -532,6 +570,7 @@ def create_agent(
         animation_generation_enabled=bool(config.get("animation", {}).get("generation_enabled", False)),
         image_generation_enabled=bool(config.get("image_generation", {}).get("enabled", True)),
         use_generated_music=bool(config.get("music", {}).get("use_generated_music", False)),
+        sound_effects_loopable=bool((config.get("sound_effects") or {}).get("loopable", False)),
         adventure_mode=adventure_mode,
         game_enabled=any(tool.name == "take_game_action" for tool in tool_bundle.tools),
         interactive_canvas_enabled=bool(config.get("interactive_canvas", {}).get("enabled", False)),

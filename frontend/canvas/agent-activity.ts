@@ -9,6 +9,7 @@ export interface ToolActivitySnapshot {
   animation_generating?: boolean;
   user_action_processing?: boolean;
   music_generating?: boolean;
+  sound_effect_generating?: boolean;
   dice_rolling?: boolean;
   reference_generating?: boolean;
   live_ready?: boolean;
@@ -20,6 +21,7 @@ export interface CreateAgentActivityControllerOptions {
   readonly drawingIndicator: HTMLElement | null;
   readonly writingIndicator: HTMLElement | null;
   readonly musicIndicator: HTMLElement | null;
+  readonly soundEffectIndicator: HTMLElement | null;
   readonly diceIndicator: HTMLElement | null;
   readonly referenceIndicator: HTMLElement | null;
   readonly disconnectedIndicator: HTMLElement | null;
@@ -41,6 +43,7 @@ type ActivityField =
   | 'animation_generating'
   | 'user_action_processing'
   | 'music_generating'
+  | 'sound_effect_generating'
   | 'dice_rolling'
   | 'reference_generating';
 
@@ -49,6 +52,7 @@ const ACTIVITY_FIELDS: readonly ActivityField[] = [
   'animation_generating',
   'user_action_processing',
   'music_generating',
+  'sound_effect_generating',
   'dice_rolling',
   'reference_generating',
 ];
@@ -89,6 +93,7 @@ export function createAgentActivityController(
     drawingIndicator,
     writingIndicator,
     musicIndicator,
+    soundEffectIndicator,
     diceIndicator,
     referenceIndicator,
     disconnectedIndicator,
@@ -141,6 +146,7 @@ export function createAgentActivityController(
     }
     setIndicatorVisibility(writingIndicator, currentActivity.user_action_processing);
     setIndicatorVisibility(musicIndicator, currentActivity.music_generating);
+    setIndicatorVisibility(soundEffectIndicator, currentActivity.sound_effect_generating);
     setIndicatorVisibility(diceIndicator, currentActivity.dice_rolling);
     setIndicatorVisibility(referenceIndicator, Boolean(currentActivity.reference_generating));
 

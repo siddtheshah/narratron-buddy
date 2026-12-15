@@ -233,6 +233,7 @@ async function setupDeployHarness(
             interactive_canvas_credit_rate: 1.0,
             image_credit_rate: 4.0,
             music_credit_rate: 2.0,
+            sound_effect_credit_rate: 0.2,
             layered_animation_credit_rate: 6.5,
             storage_gb_daily_rate: 0.1,
             calculation: { usage_credits: 10, storage_credits: 3 },
@@ -335,6 +336,7 @@ for (const width of [1280, 390] as const) {
       const defaults: Readonly<Record<string, boolean>> = {
         cfgImageGeneration: true,
         cfgUseGeneratedMusic: false,
+        cfgSoundEffects: false,
         cfgSceneAnimations: false,
         cfgAdventureMode: false,
         cfgInteractiveCanvas: false,
@@ -360,6 +362,7 @@ for (const width of [1280, 390] as const) {
       expect(data['enable_image_generation']).toBe(customize ? 'false' : 'true');
       for (const field of [
         'use_generated_music',
+        'enable_sound_effects',
         'enable_scene_animations',
         'enable_adventure_mode',
         'enable_interactive_canvas',

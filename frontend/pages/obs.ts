@@ -11,6 +11,7 @@ import {
   type CanvasAnimation,
 } from '../canvas/media.js';
 import { createNarrationPane } from '../canvas/narration-pane.js';
+import { createSoundEffectsPlayer, type SoundEffectsState } from '../canvas/sound-effects.js';
 import {
   createCanvasScene,
   type SceneDialogueLine,
@@ -35,6 +36,7 @@ export interface ObsLatestResponse {
   readonly scene_dialogue?: readonly SceneDialogueLine[] | null;
   readonly committed_scene_speech_generation?: number | null;
   readonly music?: ObsMusicState | null;
+  readonly sound_effects?: SoundEffectsState | null;
   readonly doodle_page_id?: string | null;
   readonly orator_cursor?: number;
   readonly history?: readonly HistoryItem[];
@@ -435,6 +437,17 @@ export async function initObsCanvas(): Promise<ObsCanvasController> {
   let hasReceivedMusicState = false;
   let latestMusicState: ObsMusicState | null = null;
   let overlayAudioPaused = false;
+  const soundEffects = createSoundEffectsPlayer({
+    resolveUrl: withJoinKey,
+    getMusic: () => ({
+      track: bgMusic.currentSrc || bgMusic.src || null,
+      position: bgMusic.currentTime,
+      playbackRate: bgMusic.playbackRate,
+      playing: !bgMusic.paused && !bgMusic.ended && bgMusic.readyState >= 3 && bgMusic.volume > 0,
+      muted: !audioEnabled || overlayAudioPaused,
+      volume: musicVolume,
+    }),
+  });
 
   function chooseTrack(tracks: readonly string[]): string {
     if (tracks.length === 1) return tracks[0];
@@ -745,6 +758,7 @@ export async function initObsCanvas(): Promise<ObsCanvasController> {
         hasReceivedMusicState = true;
         syncMusic(data.music);
       }
+      soundEffects.apply(data.sound_effects);
 
       const cursor = data.orator_cursor;
       const wasGamePage = displayedPage?.kind === 'game';
@@ -875,6 +889,7 @@ export async function initObsCanvas(): Promise<ObsCanvasController> {
     fetchLatestImage,
     syncMusic,
     dispose(): void {
+      soundEffects.destroy();
       abortController.abort();
       if (canvasStateReconnectTimer) {
         clearTimeout(canvasStateReconnectTimer);

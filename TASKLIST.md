@@ -118,6 +118,10 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
 
 ## Sound Effects
 
+- [x] [Completed: Antigravity] Integrate non-adventure sound effects generation and music-synchronized browser playback.
+
+- [x] [Completed: Codex] Add Sonilo v1.1 to the sound effects bench and select it by default.
+
 Build a standalone Sound Effects generation, reusable catalog, and `testlab`
 benchmarking foundation. Keep this work self-contained — do not integrate sound
 effects into the rest of the application yet.
@@ -131,7 +135,7 @@ effects into the rest of the application yet.
 - [x] [Completed: Codex] Set up a Sound Effects benchmark in `testlab`.
   - Add a sound effects benchmark module under `testlab/benchmarks/` (mirroring `testlab/benchmarks/music_benchmark.py`) and wire it into `testlab` (`testlab/server.py` and `testlab/frontend/`) for prompt evaluation, latency measurement, and audio playback without integrating into the main app.
   - Include unit tests for the benchmark runner and `testlab` endpoints.
-- [ ] Wire up a FAL sound effects model as a `SoundEffectsProvider` and connect it to the `testlab` benchmark.
+- [x] [Completed: Codex] Wire up a FAL sound effects model as a `SoundEffectsProvider` and connect it to the `testlab` benchmark.
   - Implement a FAL-backed `SoundEffectsProvider` in `providers/` (using `FAL_API_KEY` and following existing `providers/fal_*` conventions), register it in `providers/registry.py`, and expose it in the `testlab` sound effects benchmark so it can be tried out.
   - Include unit tests with mocked HTTP responses covering request payloads, audio download/decoding, and error handling.
 
@@ -143,4 +147,9 @@ effects into the rest of the application yet.
 
 - [ ] Eliminate traces of 'named element' terminology.
 - [ ] Reduce direct image file os path checking. Make better interfaces to access image content within a theater.
+
+
+## Canvas UI
+
+- [x] [Completed: Codex] Keep the canvas top bar visible when revealing hidden sticky notes and prevent page scrolling.
 

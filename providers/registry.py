@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from functools import partial
 from typing import Any, Callable
 
 from pydantic import JsonValue
@@ -25,6 +26,14 @@ from providers.music_provider import MusicAdapter, MusicProvider, MusicProviderE
 from providers.sound_effects_provider import (
     SoundEffectsProvider,
     SoundEffectsProviderError,
+)
+from providers.fal_sound_effects_provider import (
+    FalElevenLabsSoundEffectsProvider,
+    FalMMAudioSoundEffectsProvider,
+    FalSoniloSoundEffectsProvider,
+    FalSoundEffectsProvider,
+    FalSoundTransport,
+    FalStableAudioSoundEffectsProvider,
 )
 from providers.gemini_text_response_provider import GeminiTextResponseProvider
 from providers.text_response_provider import TextResponseProvider, TextResponseProviderError
@@ -607,14 +616,53 @@ def get_decision_provider(
     raise DecisionProviderError(f"Unknown decision provider: {provider_id}")
 
 
-_SOUND_EFFECTS_SPECS: tuple[dict[str, JsonValue], ...] = ()
+_FAL_SOUND_EFFECTS_CLASSES: tuple[type[FalSoundEffectsProvider], ...] = (
+    FalSoniloSoundEffectsProvider,
+    FalElevenLabsSoundEffectsProvider,
+    FalStableAudioSoundEffectsProvider,
+    FalMMAudioSoundEffectsProvider,
+)
+_SOUND_EFFECTS_SPECS: tuple[dict[str, JsonValue], ...] = tuple(
+    {
+        "id": provider.id,
+        "name": provider.display_name,
+        "model": provider.model,
+        "status": "unconfigured",
+        "default_selected": provider.id == FalSoniloSoundEffectsProvider.id,
+        "description": "Native seamless looping; 0.5–30 seconds."
+        if provider.native_loop else "Looping guided by prompt; seamlessness is not guaranteed.",
+    }
+    for provider in _FAL_SOUND_EFFECTS_CLASSES
+)
+
+
+def _create_fal_sound_effects_provider(
+    provider: type[FalSoundEffectsProvider], options: dict[str, JsonValue],
+) -> SoundEffectsProvider:
+    if options:
+        raise SoundEffectsProviderError("FAL sound effects providers do not accept provider options.")
+    api_key = os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY") or ""
+    if not api_key:
+        raise SoundEffectsProviderError("Set FAL_API_KEY or FAL_KEY to generate sound effects.")
+    transport = FalSoundTransport(api_key)
+    return provider(post=transport.post, download=transport.download)
+
+
 _SOUND_EFFECTS_PROVIDER_FACTORIES: dict[
     str, Callable[[dict[str, JsonValue]], SoundEffectsProvider]
-] = {}
+] = {
+    provider.id: partial(_create_fal_sound_effects_provider, provider)
+    for provider in _FAL_SOUND_EFFECTS_CLASSES
+}
 
 
 def list_sound_effects_provider_specs() -> list[dict[str, JsonValue]]:
-    return [dict(spec) for spec in _SOUND_EFFECTS_SPECS]
+    specs = [dict(spec) for spec in _SOUND_EFFECTS_SPECS]
+    has_fal = bool(os.getenv("FAL_API_KEY") or os.getenv("FAL_KEY"))
+    for spec in specs:
+        if spec["id"] in _SOUND_EFFECTS_PROVIDER_FACTORIES:
+            spec["status"] = "available" if has_fal else "unconfigured"
+    return specs
 
 
 def get_sound_effects_provider(

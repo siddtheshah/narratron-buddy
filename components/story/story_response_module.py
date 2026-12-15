@@ -61,6 +61,25 @@ MAX_NAMED_ELEMENTS = 10
 MAX_READ_LORE_CALLS_PER_TURN = 3
 MAX_SEARCH_LORE_CALLS_PER_TURN = 3
 MAX_LORE_MATCHES_PER_SOURCE = 5
+MAX_SOUND_EFFECT_CUE_CHARS = 200
+
+_SOUND_EFFECT_BRACKET_RE = re.compile(r"<([^<>]*)>")
+_MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
+_SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([,.;:!?])")
+
+
+def extract_sound_effect_cue(narration: str) -> tuple[str, str | None]:
+    """Extract the first <sound effect> cue and strip all bracketed tags from narration."""
+    cue: str | None = None
+    for match in _SOUND_EFFECT_BRACKET_RE.finditer(narration):
+        candidate = match.group(1).strip()
+        if candidate and cue is None:
+            cue = candidate[:MAX_SOUND_EFFECT_CUE_CHARS]
+    cleaned = _SOUND_EFFECT_BRACKET_RE.sub(" ", narration)
+    cleaned = _MULTI_SPACE_RE.sub(" ", cleaned)
+    cleaned = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", cleaned)
+    cleaned = "\n".join(line.strip() for line in cleaned.splitlines()).strip()
+    return cleaned, cue
 
 
 class GameEntryNarrationRejected(ValueError):
@@ -137,6 +156,9 @@ Respond ONLY with valid JSON conforming to the scene reaction schema.
 
 # Scene Reaction Output Requirements
 - **Narration**: Write narration only about the world and the consequences of the submitted action. Keep responses focused: narration should normally be 20-50 words that also describe the visual resolution and immediate outcome of the character's action rather than just scenery alone. Return one complete scene delta that leaves the player's next action, speech, thoughts, and choices entirely open.
+{% if enable_sound_effects -%}
+- **Sound Effects**: When a distinct, impactful audible event happens in the scene (for example a door slamming, thunder cracking, steel clashing, glass shattering, or a creature roaring), embed at most one concise sound effect description inside `narration` using angle brackets, such as `<heavy oak door slamming shut>` or `<distant thunder crack>`. Omit brackets on quiet or ordinary beats. All `<...>` tags are stripped before the narration is displayed, so make sure the narration reads naturally with the tag removed.
+{% endif -%}
 - **Dialogue**: `dialogue` is optional and must contain NPC speech only (at most three short lines). Dialogue may be spoken only by NPCs; never emit dialogue for a speaker called Player, User, Orator, You, or for the player-controlled character. For each spoken line, include a concise `voice_instruction` that describes its sustained delivery (emotion, pace, volume, accent, or prosody). When an NPC speaks—especially a newly introduced character without an existing profile—include `voice_tags` with an explicit gender tag (`'male'`, `'female'`, or `'nonbinary'`) and any optional accent or pitch tags (such as `'accent=british'` or `'pitch=low'`) so voice synthesis and the recorder's canonical profile stay consistent. Do not put stage directions in `text`; use inline vocal tags such as `<sigh>` or `<short pause>` there only when an audible, momentary event belongs in the transcript.
 - **Manifested Characters**: List names of NPCs that entered or became prominent in this turn.
 - **Planning Signals (Direct Communication to Deep Planner)**: These signals are internal communication directed solely to the deep planner (never shown to the player). You MUST use this channel to ensure high recall of sticky note updates: explicitly review your active sticky notes and call out any topics that need an update based on this turn's resolution (e.g. `[STICKY UPDATE: <Exact Topic Name>] <what changed or new value>` for stat changes, inventory items gained/lost, location shifts, quest progress, combat status, enemy stats, or lasting effects), followed by factual story fallout and thread consequences for background planning. Do not invent future player events; describe what was established this turn.
@@ -275,6 +297,7 @@ def build_responder_instructions(
     lore_context: str = "",
     max_sticky_notes: int = 5,
     enable_dice: bool = True,
+    enable_sound_effects: bool = False,
 ) -> str:
     return _RESPONDER_INSTRUCTION_TEMPLATE.render(
         context=context,
@@ -282,6 +305,7 @@ def build_responder_instructions(
         lore_context=lore_context,
         max_sticky_notes=max_sticky_notes,
         enable_dice=enable_dice,
+        enable_sound_effects=enable_sound_effects,
     ).strip()
 
 
@@ -375,6 +399,7 @@ class StoryResponseModule:
 
         # Response configuration
         self.adventure_mode: bool = bool(self.config.get("adventure_mode", False))
+        self.sound_effects_enabled: bool = bool(self.config.get("sound_effects", False))
         configured_style = self.config.get("style", DEFAULT_STORY_PLANNING_STYLE)
         self.style: str = (
             str(configured_style).strip()[:MAX_STORY_PLANNING_STYLE_CHARS]
@@ -968,6 +993,7 @@ class StoryResponseModule:
             lore_context=lore_context,
             max_sticky_notes=self.notepad.max_sticky_notes,
             enable_dice=not self._game_entry and self.config.get("enable_dice", True) is not False,
+            enable_sound_effects=self.sound_effects_enabled,
         )
 
     def _build_responder_turn_prompt(
@@ -1122,10 +1148,22 @@ class StoryResponseModule:
         return cleaned
 
     def _publish_scene(
-        self, narration: str, dialogue: list[dict[str, JsonValue]], *, sequence: int | None = None,
+        self,
+        narration: str,
+        dialogue: list[dict[str, JsonValue]],
+        *,
+        sequence: int | None = None,
+        sound_effect: str | None = None,
     ) -> None:
         if self.canvas_manager is not None and self.canvas_manager.story is not None:
-            if sequence is None:
+            if sound_effect is not None:
+                if sequence is None:
+                    self.canvas_manager.story.set_scene(narration, dialogue, sound_effect=sound_effect)
+                else:
+                    self.canvas_manager.story.set_scene(
+                        narration, dialogue, sequence=sequence, sound_effect=sound_effect,
+                    )
+            elif sequence is None:
                 self.canvas_manager.story.set_scene(narration, dialogue)
             else:
                 self.canvas_manager.story.set_scene(narration, dialogue, sequence=sequence)
@@ -1274,9 +1312,16 @@ class StoryResponseModule:
             for name in (parsed.get("manifested_characters") or [])
             if str(name).strip()
         ]
-        narration = str(
+        raw_narration = str(
             parsed.get("narration") or "The scene shifts in response to your action."
         ).strip()[:MAX_NARRATION_CHARS]
+        sound_effect: str | None = None
+        if self.sound_effects_enabled:
+            narration, sound_effect = extract_sound_effect_cue(raw_narration)
+            if not narration:
+                narration = "The scene shifts in response to your action."
+        else:
+            narration = raw_narration
         dialogue = self._clean_dialogue(parsed.get("dialogue"))
         planning_signals = [
             str(signal).strip()[:MAX_PLANNING_SIGNAL_CHARS]
@@ -1304,6 +1349,8 @@ class StoryResponseModule:
             "lore_docs_browsed": self.get_lore_docs_browsed_this_turn(),
             "die_rolls": die_rolls,
         }
+        if sound_effect is not None:
+            result["sound_effect"] = sound_effect
         if planning_request is not None:
             result["planning_request"] = planning_request
             result["user_action"] = action
@@ -1338,10 +1385,16 @@ class StoryResponseModule:
                     responder_tags[speaker] = cleaned_tags
         if responder_tags:
             story.update_character_voice_tags(responder_tags)
+        raw_sound_effect = result.get("sound_effect")
+        sound_effect = (
+            str(raw_sound_effect).strip()
+            if raw_sound_effect is not None and str(raw_sound_effect).strip()
+            else None
+        )
         if sequence is None:
-            self._publish_scene(narration, dialogue)
+            self._publish_scene(narration, dialogue, sound_effect=sound_effect)
         else:
-            self._publish_scene(narration, dialogue, sequence=sequence)
+            self._publish_scene(narration, dialogue, sequence=sequence, sound_effect=sound_effect)
         callback = self.on_story_response_completed
         if callback:
             try:

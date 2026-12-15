@@ -90,6 +90,9 @@ def apply_app_config(
     if "music" in app_config:
         deep_merge(config.setdefault("music", {}), app_config["music"])
 
+    if "sound_effects" in app_config:
+        deep_merge(config.setdefault("sound_effects", {}), app_config["sound_effects"])
+
     if "accent_augmentation" in app_config:
         config.setdefault("speech", {})["accent_augmentation"] = app_config["accent_augmentation"]
 

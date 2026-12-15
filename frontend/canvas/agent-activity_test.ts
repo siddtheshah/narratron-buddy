@@ -37,6 +37,7 @@ async function initActivityController(page: Page): Promise<void> {
       drawingIndicator: document.getElementById('agent-drawing-indicator'),
       writingIndicator: document.getElementById('agent-writing-indicator'),
       musicIndicator: document.getElementById('agent-music-indicator'),
+      soundEffectIndicator: document.getElementById('agent-sound-effect-indicator'),
       diceIndicator: document.getElementById('agent-dice-indicator'),
       referenceIndicator: document.getElementById('agent-reference-indicator'),
       disconnectedIndicator: document.getElementById('agent-disconnected-indicator'),
@@ -64,6 +65,7 @@ test('long-running tool indicators keep their animation timelines across refresh
       animation_generating: true,
       user_action_processing: true,
       music_generating: true,
+      sound_effect_generating: true,
       reference_generating: true,
       dice_rolling: true,
       dice_result: { tier: 'high', notation: '1d20', total: 20 },
@@ -106,7 +108,7 @@ test('long-running tool indicators keep their animation timelines across refresh
     };
   });
 
-  expect(result).toEqual({ count: 5, mutations: 0, stable: true });
+  expect(result).toEqual({ count: 6, mutations: 0, stable: true });
 });
 
 test('partial refreshes keep book and music active until explicit completion', async ({
@@ -121,7 +123,11 @@ test('partial refreshes keep book and music active until explicit completion', a
 
   await page.evaluate(() => {
     const win = window as unknown as ActivityHarnessWindow;
-    win.agentActivity.update({ user_action_processing: true, music_generating: true });
+    win.agentActivity.update({
+      user_action_processing: true,
+      music_generating: true,
+      sound_effect_generating: true,
+    });
     win.agentActivity.update();
     win.agentActivity.update(null);
     win.agentActivity.update({ reference_generating: true });
@@ -129,9 +135,12 @@ test('partial refreshes keep book and music active until explicit completion', a
 
   const book = page.locator('#agent-writing-indicator');
   const music = page.locator('#agent-music-indicator');
+  const soundEffect = page.locator('#agent-sound-effect-indicator');
   await expect(book).toBeVisible();
   await expect(music).toBeVisible();
+  await expect(soundEffect).toBeVisible();
   await expect(book).toHaveAttribute('aria-hidden', 'false');
+  await expect(soundEffect).toHaveAttribute('aria-hidden', 'false');
 
   await page.evaluate(() => {
     (window as unknown as ActivityHarnessWindow).agentActivity.update({
@@ -140,6 +149,7 @@ test('partial refreshes keep book and music active until explicit completion', a
   });
   await expect(book).toBeHidden();
   await expect(music).toBeVisible();
+  await expect(soundEffect).toBeVisible();
 
   await page.evaluate(() => {
     (window as unknown as ActivityHarnessWindow).agentActivity.update({
@@ -148,6 +158,15 @@ test('partial refreshes keep book and music active until explicit completion', a
   });
   await expect(music).toBeHidden();
   await expect(music).toHaveAttribute('aria-hidden', 'true');
+  await expect(soundEffect).toBeVisible();
+
+  await page.evaluate(() => {
+    (window as unknown as ActivityHarnessWindow).agentActivity.update({
+      sound_effect_generating: false,
+    });
+  });
+  await expect(soundEffect).toBeHidden();
+  await expect(soundEffect).toHaveAttribute('aria-hidden', 'true');
 });
 
 test('drawing stays active until both visual tools complete', async ({ canvas, page }) => {

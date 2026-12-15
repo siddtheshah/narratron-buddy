@@ -118,6 +118,7 @@ test('tool_activity indicators, wandering pulse animation, and white italic scen
           user_action_processing: true,
           dice_rolling: true,
           music_generating: true,
+          sound_effect_generating: true,
           reference_generating: true,
         },
       },
@@ -129,6 +130,7 @@ test('tool_activity indicators, wandering pulse animation, and white italic scen
     '#agent-writing-indicator',
     '#agent-dice-indicator',
     '#agent-music-indicator',
+    '#agent-sound-effect-indicator',
     '#agent-reference-indicator',
     '#agent-disconnected-indicator',
   ]) {

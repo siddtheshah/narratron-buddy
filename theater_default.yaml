@@ -63,6 +63,14 @@ music:
     switch_cooldown: 15
     style: "no lyrics, instrumental focus, steady volume, 90 second duration, loopable ambiance"
 
+sound_effects:
+    # Enables live narration sound effects (sound_effect_tool and stop_sound_effects)
+    # outside Adventure Mode. Operational provider settings are configured in app.yaml.
+    enabled: false
+    # Enables loopable ambient sound effects. When false, sound effects play once
+    # and do not loop.
+    loopable: false
+
 # Normal narration only: configuration for notepad_tool.
 # Adventure Mode defines its sticky contracts and visibility in planning.yaml.
 notepad:
@@ -93,6 +101,10 @@ story_planning:
     character_voicing: false
     # When enabled, synthesize scene narration alongside character dialogue lines.
     narration_voicing: false
+    # When enabled in Adventure Mode, allow the story responder to cue sound
+    # effects in narration using <sound effect> syntax, gated and ordered by a
+    # decision provider alongside synthesized speech.
+    sound_effects: false
     # In Adventure Mode, apply dynamic visual text effects (vibrating,
     # glitch, flame, fonts) to high-energy spans using TextBeautifier.
     text_beautification: true

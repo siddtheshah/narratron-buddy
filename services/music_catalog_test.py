@@ -15,12 +15,12 @@ from absl.testing import flagsaver
 from providers.decision_provider import (
     ChoiceAnswer,
     DecisionProvider,
+    DecisionProviderError,
     DecisionRequest,
     DecisionResult,
     PredicateAnswer,
     ScoreAnswer,
 )
-from providers.text_response_provider import TextResponseProvider, TextResponseResult
 from services.music_catalog import (
     PROJECT_ROOT,
     MusicCatalog,
@@ -120,35 +120,54 @@ class TestMusicCatalog(unittest.TestCase):
             "music": {
                 "catalog_match_threshold": 0.75,
                 "catalog_candidate_count": 8,
-                "catalog_reranker_provider": "gemini-2-5",
-                "catalog_reranker_model": "gemini-2.5-flash-lite",
+                "decision_provider": "openai-decisions",
+                "decision_model": "gpt-6-luna",
             }
         }
         mock_db = MagicMock(spec=DatabaseManager)
 
-        provider = MagicMock(spec=TextResponseProvider)
-        with patch("services.music_catalog.get_text_response_provider", return_value=provider) as factory:
+        provider = MagicMock(spec=DecisionProvider)
+        with patch("services.music_catalog.get_decision_provider", return_value=provider) as factory:
             catalog = MusicCatalog.from_config(
                 config=config,
                 database_manager=mock_db,
                 directory=self.catalog_dir,
             )
-        factory.assert_called_once_with("gemini-2-5", {"model": "gemini-2.5-flash-lite"})
+        factory.assert_called_once_with("openai-decisions", options={"model": "gpt-6-luna"})
         self.assertEqual(catalog.directory, self.catalog_dir)
         self.assertEqual(catalog.match_threshold, 0.75)
         self.assertEqual(catalog.candidate_count, 8)
         self.assertIs(catalog.database_manager, mock_db)
-        self.assertIs(catalog.reranker_provider, provider)
+        self.assertIs(catalog.decision_provider, provider)
 
     def test_from_config_defaults_directory(self) -> None:
         mock_db = MagicMock(spec=DatabaseManager)
-        with patch("services.music_catalog.get_music_catalog_root", return_value=self.catalog_dir) as get_root:
+        provider = MagicMock(spec=DecisionProvider)
+        with (
+            patch("services.music_catalog.get_music_catalog_root", return_value=self.catalog_dir) as get_root,
+            patch("services.music_catalog.get_decision_provider", return_value=provider) as factory,
+        ):
             catalog = MusicCatalog.from_config(
                 config={},
                 database_manager=mock_db,
             )
         self.assertEqual(catalog.directory, self.catalog_dir)
+        self.assertIs(catalog.decision_provider, provider)
         get_root.assert_called_once_with()
+        factory.assert_called_once_with("openai-decisions", options=None)
+
+    def test_from_config_handles_unavailable_decision_provider(self) -> None:
+        mock_db = MagicMock(spec=DatabaseManager)
+        with patch(
+            "services.music_catalog.get_decision_provider",
+            side_effect=DecisionProviderError("missing key"),
+        ):
+            catalog = MusicCatalog.from_config(
+                config={},
+                database_manager=mock_db,
+                directory=self.catalog_dir,
+            )
+        self.assertIsNone(catalog.decision_provider)
 
     def test_from_config_requires_database_manager(self) -> None:
         with self.assertRaises(TypeError):
@@ -157,12 +176,14 @@ class TestMusicCatalog(unittest.TestCase):
     def test_from_config_passes_decision_provider(self) -> None:
         mock_db = MagicMock(spec=DatabaseManager)
         mock_decision_provider = MagicMock(spec=DecisionProvider)
-        catalog = MusicCatalog.from_config(
-            config={},
-            database_manager=mock_db,
-            directory=self.catalog_dir,
-            decision_provider=mock_decision_provider,
-        )
+        with patch("services.music_catalog.get_decision_provider") as factory:
+            catalog = MusicCatalog.from_config(
+                config={},
+                database_manager=mock_db,
+                directory=self.catalog_dir,
+                decision_provider=mock_decision_provider,
+            )
+        factory.assert_not_called()
         self.assertIs(catalog.decision_provider, mock_decision_provider)
 
     def test_find_match_with_mocked_database_manager(self) -> None:
@@ -172,12 +193,23 @@ class TestMusicCatalog(unittest.TestCase):
         ]
         (self.catalog_dir / "track.mp3").write_bytes(b"dummy audio")
 
+        mock_decision_provider = MagicMock(spec=DecisionProvider)
+        mock_decision_provider.decide.return_value = DecisionResult(
+            provider="test-provider",
+            model="test-model",
+            answers={
+                "best_candidate": ChoiceAnswer(name="best_candidate", choice="mock_id"),
+                "musical_fit": ScoreAnswer(name="musical_fit", score=3.8),
+                "reuse_recommended": PredicateAnswer(name="reuse_recommended", probability=0.95),
+            },
+        )
+
         catalog = MusicCatalog(
             directory=self.catalog_dir,
             database_manager=mock_db,
             match_threshold=0.8,
+            decision_provider=mock_decision_provider,
         )
-        catalog._reranker = lambda prompt, candidates: ("mock_id", 0.95)
 
         match = catalog.find_match("ambient meadow sound")
 
@@ -186,6 +218,7 @@ class TestMusicCatalog(unittest.TestCase):
         self.assertEqual(match["score"], 0.95)
         self.assertEqual(match["path"], self.catalog_dir / "track.mp3")
         mock_db.find_music_catalog_candidates.assert_called_once()
+        mock_decision_provider.decide.assert_called_once()
 
     def test_find_match_with_decision_provider_uses_decide_and_succeeds(self) -> None:
         mock_db = MagicMock(spec=DatabaseManager)
@@ -319,33 +352,21 @@ class TestMusicCatalog(unittest.TestCase):
         match = catalog.find_match("tense subterranean cello")
         self.assertIsNone(match)
 
-    def test_find_match_fallback_to_reranker_provider_when_decision_provider_is_none(self) -> None:
+    def test_find_match_returns_none_when_decision_provider_is_none(self) -> None:
         mock_db = MagicMock(spec=DatabaseManager)
         mock_db.find_music_catalog_candidates.return_value = [
-            {"id": "track_fallback", "filename": "fallback.mp3", "prompt": "gentle piano"}
+            {"id": "track_no_provider", "filename": "no_provider.mp3", "prompt": "gentle piano"}
         ]
-        (self.catalog_dir / "fallback.mp3").write_bytes(b"dummy audio")
-
-        mock_text_provider = MagicMock(spec=TextResponseProvider)
-        mock_text_provider.generate.return_value = TextResponseResult(
-            text='```json\n{"id": "track_fallback", "score": 0.92}\n```',
-            provider="gemini",
-            model="gemini-2.5-flash-lite",
-        )
+        (self.catalog_dir / "no_provider.mp3").write_bytes(b"dummy audio")
 
         catalog = MusicCatalog(
             directory=self.catalog_dir,
             database_manager=mock_db,
             match_threshold=0.85,
-            reranker_provider=mock_text_provider,
             decision_provider=None,
         )
 
-        match = catalog.find_match("gentle piano")
-        self.assertIsNotNone(match)
-        self.assertEqual(match["id"], "track_fallback")
-        self.assertEqual(match["score"], 0.92)
-        mock_text_provider.generate.assert_called_once()
+        self.assertIsNone(catalog.find_match("gentle piano"))
 
     def test_add_with_mocked_database_manager(self) -> None:
         mock_db = MagicMock(spec=DatabaseManager)
@@ -374,31 +395,26 @@ class TestMusicCatalog(unittest.TestCase):
         ]
         (self.catalog_dir / "battle.mp3").write_bytes(b"dummy audio")
 
+        mock_decision_provider = MagicMock(spec=DecisionProvider)
+        mock_decision_provider.decide.return_value = DecisionResult(
+            provider="test-provider",
+            model="test-model",
+            answers={
+                "best_candidate": ChoiceAnswer(name="best_candidate", choice="battle_id"),
+                "musical_fit": ScoreAnswer(name="musical_fit", score=2.8),
+                "reuse_recommended": PredicateAnswer(name="reuse_recommended", probability=0.95),
+            },
+        )
+
         catalog = MusicCatalog(
             directory=self.catalog_dir,
             database_manager=mock_db,
             match_threshold=0.85,
+            decision_provider=mock_decision_provider,
         )
-        catalog._reranker = lambda prompt, candidates: ("battle_id", 0.70)
         match = catalog.find_match("battle drums")
         self.assertIsNone(match)
 
     def test_tokens(self) -> None:
         tokens = MusicCatalog._tokens("Epic Orchestral Battle: Part 1!")
         self.assertEqual(tokens, ["epic", "orchestral", "battle", "part", "1"])
-
-    def test_rerank_with_provider(self) -> None:
-        mock_provider = MagicMock()
-        mock_provider.generate.return_value = TextResponseResult(
-            text='```json\n{"id": "track123", "score": 0.95}\n```',
-            provider="gemini",
-            model="gemini-2.5-flash-lite",
-        )
-        catalog = MusicCatalog(
-            directory=self.catalog_dir,
-            database_manager=self.db,
-            reranker_provider=mock_provider,
-        )
-        candidates = [{"id": "track123", "prompt": "calm music"}]
-        approved = catalog._rerank("calm music", candidates)
-        self.assertEqual(approved, ("track123", 0.95))

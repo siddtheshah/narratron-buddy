@@ -12,19 +12,23 @@
             padding: 0;
             width: 100%;
             height: 100%;
-            overflow: hidden;
+            /* Disallow focus/scrollIntoView from scrolling the canvas viewport. */
+            overflow: clip;
             background-color: var(--bg-color);
         }
 
         body {
+            position: fixed;
+            inset: 0;
             margin: 0;
             padding: 0.35rem 0;
             width: 100vw;
             height: 100vh;
+            height: 100dvh;
             font-family: 'Outfit', sans-serif;
             background-color: var(--bg-color);
             color: var(--text-color);
-            overflow: hidden;
+            overflow: clip;
             display: flex;
             gap: 0;
             box-sizing: border-box;
@@ -1570,6 +1574,12 @@
         .agent-activity-icon.music {
             color: #f9a8d4;
             border-color: rgba(249, 168, 212, 0.7);
+            animation: agentActivityPulse 1s ease-in-out infinite;
+        }
+
+        .agent-activity-icon.sound-effect {
+            color: #2dd4bf;
+            border-color: rgba(45, 212, 191, 0.7);
             animation: agentActivityPulse 1s ease-in-out infinite;
         }
 

@@ -546,6 +546,7 @@ class TestTheaterAPI(BaseTestCase):
             data={
                 "name": "Feature Flags Theater",
                 "use_generated_music": "true",
+                "enable_sound_effects": "true",
                 "enable_scene_animations": "true",
                 "enable_interactive_canvas": "true",
                 "enable_adventure_mode": "true",
@@ -555,6 +556,7 @@ class TestTheaterAPI(BaseTestCase):
         theater_id = response.json()["theater_id"]
         config = object_registry.theater_manager.theater(theater_id).config()
         self.assertTrue(config["music"]["use_generated_music"])
+        self.assertTrue(config["sound_effects"]["enabled"])
         self.assertTrue(config["animation"]["generation_enabled"])
         self.assertTrue(config["interactive_canvas"]["enabled"])
         self.assertTrue(config["story_planning"]["adventure_mode"])
@@ -593,6 +595,7 @@ class TestTheaterAPI(BaseTestCase):
         theater_id = response.json()["theater_id"]
         config = object_registry.theater_manager.theater(theater_id).config()
         self.assertFalse(config["music"]["use_generated_music"])
+        self.assertFalse(config["sound_effects"]["enabled"])
         self.assertFalse(config["animation"]["generation_enabled"])
         self.assertFalse(config["interactive_canvas"]["enabled"])
         self.assertFalse(config["story_planning"]["adventure_mode"])

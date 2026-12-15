@@ -750,6 +750,7 @@ class _DatabaseManagerBase:
                 "total_story_plans": 0,
                 "total_character_voiced_turns": 0,
                 "total_interactive_canvas_used": 0,
+                "total_sound_effects_used": 0,
                 "mic_sensitivity": 0.5,
                 "created_at": created_at,
             }
@@ -765,7 +766,7 @@ class _DatabaseManagerBase:
             cursor.execute(
                 "SELECT id, username, display_name, email, password_hash, salt, credits, total_voice_minutes, "
                 "total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, "
-                "total_character_voiced_turns, total_interactive_canvas_used, mic_sensitivity, created_at "
+                "total_character_voiced_turns, total_interactive_canvas_used, total_sound_effects_used, mic_sensitivity, created_at "
                 f"FROM users WHERE banned_at IS NULL AND id = {_AUTH_ACCOUNT_ID}",
                 (query_val, query_val)
             )
@@ -789,6 +790,7 @@ class _DatabaseManagerBase:
                     "total_story_plans": user_dict.get("total_story_plans", 0),
                     "total_character_voiced_turns": user_dict.get("total_character_voiced_turns", 0),
                     "total_interactive_canvas_used": user_dict.get("total_interactive_canvas_used", 0),
+                    "total_sound_effects_used": user_dict.get("total_sound_effects_used", 0),
                     "mic_sensitivity": user_dict.get("mic_sensitivity", 0.5),
                     "created_at": user_dict["created_at"]
                 }
@@ -797,7 +799,7 @@ class _DatabaseManagerBase:
     def get_user_by_id(self, user_id: int) -> Optional[Dict]:
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT id, username, display_name, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, mic_sensitivity, created_at FROM users WHERE id = ?", (user_id,))
+            cursor.execute("SELECT id, username, display_name, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, total_sound_effects_used, mic_sensitivity, created_at FROM users WHERE id = ?", (user_id,))
             row = cursor.fetchone()
             if not row:
                 return None
@@ -1192,7 +1194,7 @@ class _DatabaseManagerBase:
             cursor.execute(
                 "SELECT id, username, display_name, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, "
                 "total_music_created, total_story_plans, total_character_voiced_turns, "
-                "total_interactive_canvas_used, mic_sensitivity, bio, stats_visible, "
+                "total_interactive_canvas_used, total_sound_effects_used, mic_sensitivity, bio, stats_visible, "
                 "lifetime_credits_used, profile_color, created_at, last_active_at "
                 "FROM users WHERE LOWER(username) = LOWER(?)",
                 (clean_username,),
@@ -1426,7 +1428,7 @@ class _DatabaseManagerBase:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                SELECT u.id, u.username, u.display_name, u.email, u.credits, u.total_voice_minutes, u.total_live_agent_tool_calls, u.total_images_created, u.total_music_created, u.total_story_plans, u.total_character_voiced_turns, u.total_interactive_canvas_used, u.mic_sensitivity, u.profile_color, u.created_at, s.expires_at
+                SELECT u.id, u.username, u.display_name, u.email, u.credits, u.total_voice_minutes, u.total_live_agent_tool_calls, u.total_images_created, u.total_music_created, u.total_story_plans, u.total_character_voiced_turns, u.total_interactive_canvas_used, u.total_sound_effects_used, u.mic_sensitivity, u.profile_color, u.created_at, s.expires_at
                 FROM auth_sessions s
                 JOIN users u ON s.user_id = u.id
                 WHERE s.token = ? AND u.banned_at IS NULL
@@ -1737,7 +1739,7 @@ class _DatabaseManagerBase:
             )
             tx_id = cursor.fetchone()["id"]
             
-            cursor.execute("SELECT id, username, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, created_at FROM users WHERE id = ?", (user_id,))
+            cursor.execute("SELECT id, username, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, total_sound_effects_used, created_at FROM users WHERE id = ?", (user_id,))
             updated_user = dict(cursor.fetchone())
             conn.commit()
             return {
@@ -1787,7 +1789,7 @@ class _DatabaseManagerBase:
                 tx_id = existing["id"] if isinstance(existing, dict) else existing[0]
                 created_at = existing["created_at"] if isinstance(existing, dict) else existing[1]
             cursor.execute(
-                "SELECT id, username, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, created_at "
+                "SELECT id, username, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, total_sound_effects_used, created_at "
                 "FROM users WHERE id = ?", (user_id,)
             )
             updated_user = dict(cursor.fetchone())
@@ -1809,6 +1811,7 @@ class _DatabaseManagerBase:
         character_voiced_turns: int = 0,
         interactive_canvas_used: int = 0,
         layered_animations_created: int = 0,
+        sound_effects_used: int = 0,
         credit_cost: Optional[float] = None,
         idempotency_key: Optional[str] = None,
         live_agent_tool_calls: int = 0,
@@ -1827,9 +1830,10 @@ class _DatabaseManagerBase:
             or character_voiced_turns < 0
             or interactive_canvas_used < 0
             or layered_animations_created < 0
+            or sound_effects_used < 0
         ):
             raise ValueError(
-                "Usage parameters (voice_minutes, images_created, music_created, story_plans, character_voiced_turns, interactive_canvas_used, layered_animations_created, live_agent_tool_calls) must be non-negative."
+                "Usage parameters (voice_minutes, images_created, music_created, story_plans, character_voiced_turns, interactive_canvas_used, layered_animations_created, sound_effects_used, live_agent_tool_calls) must be non-negative."
             )
 
         if credit_cost is None:
@@ -1842,6 +1846,7 @@ class _DatabaseManagerBase:
                 character_voiced_turns=character_voiced_turns,
                 interactive_canvas_used=interactive_canvas_used,
                 layered_animations_created=layered_animations_created,
+                sound_effects_used=sound_effects_used,
             )
         elif credit_cost < 0:
             raise ValueError("credit_cost must be non-negative.")
@@ -1855,14 +1860,14 @@ class _DatabaseManagerBase:
                 raise ValueError("User not found.")
             cursor.execute(
                 "INSERT OR IGNORE INTO usage_events "
-                "(idempotency_key, user_id, voice_minutes, images_created, music_created, story_plans, character_voiced_turns, interactive_canvas_used, layered_animations_created, live_agent_tool_calls, credit_cost, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (event_key, user_id, voice_minutes, images_created, music_created, story_plans, character_voiced_turns, interactive_canvas_used, layered_animations_created, live_agent_tool_calls, credit_cost, now_iso),
+                "(idempotency_key, user_id, voice_minutes, images_created, music_created, story_plans, character_voiced_turns, interactive_canvas_used, layered_animations_created, sound_effects_used, live_agent_tool_calls, credit_cost, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (event_key, user_id, voice_minutes, images_created, music_created, story_plans, character_voiced_turns, interactive_canvas_used, layered_animations_created, sound_effects_used, live_agent_tool_calls, credit_cost, now_iso),
             )
             claimed = cursor.rowcount == 1
             if not claimed:
                 cursor.execute(
-                    "SELECT user_id, voice_minutes, images_created, music_created, story_plans, character_voiced_turns, interactive_canvas_used, layered_animations_created, live_agent_tool_calls, credit_cost FROM usage_events WHERE idempotency_key = ?",
+                    "SELECT user_id, voice_minutes, images_created, music_created, story_plans, character_voiced_turns, interactive_canvas_used, layered_animations_created, sound_effects_used, live_agent_tool_calls, credit_cost FROM usage_events WHERE idempotency_key = ?",
                     (event_key,),
                 )
                 existing = cursor.fetchone()
@@ -1871,6 +1876,7 @@ class _DatabaseManagerBase:
                 existing_character_voiced_turns = existing["character_voiced_turns"] if (existing and "character_voiced_turns" in existing) else 0
                 existing_interactive_canvas_used = existing["interactive_canvas_used"] if (existing and "interactive_canvas_used" in existing) else 0
                 existing_layered_animations = existing["layered_animations_created"] if (existing and "layered_animations_created" in existing) else 0
+                existing_sound_effects_used = existing["sound_effects_used"] if (existing and "sound_effects_used" in existing) else 0
                 if not existing or (
                     existing["live_agent_tool_calls"] != live_agent_tool_calls
                     or existing["user_id"] != user_id
@@ -1881,6 +1887,7 @@ class _DatabaseManagerBase:
                     or existing_character_voiced_turns != character_voiced_turns
                     or existing_interactive_canvas_used != interactive_canvas_used
                     or existing_layered_animations != layered_animations_created
+                    or existing_sound_effects_used != sound_effects_used
                     or existing["credit_cost"] != credit_cost
                 ):
                     raise ValueError("Usage idempotency key was already used for different usage.")
@@ -1895,17 +1902,18 @@ class _DatabaseManagerBase:
                         total_story_plans = total_story_plans + ?,
                         total_character_voiced_turns = total_character_voiced_turns + ?,
                         total_interactive_canvas_used = total_interactive_canvas_used + ?,
+                        total_sound_effects_used = total_sound_effects_used + ?,
                         credits = credits - ?,
                         lifetime_credits_used = lifetime_credits_used + ?
                     WHERE id = ?
                     """,
-                    (voice_minutes, live_agent_tool_calls, images_created, music_created, story_plans, character_voiced_turns, interactive_canvas_used, credit_cost, credit_cost, user_id),
+                    (voice_minutes, live_agent_tool_calls, images_created, music_created, story_plans, character_voiced_turns, interactive_canvas_used, sound_effects_used, credit_cost, credit_cost, user_id),
                 )
                 if cursor.rowcount == 0:
                     raise ValueError("User not found.")
 
             cursor.execute(
-                "SELECT id, username, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, created_at FROM users WHERE id = ?",
+                "SELECT id, username, email, credits, total_voice_minutes, total_live_agent_tool_calls, total_images_created, total_music_created, total_story_plans, total_character_voiced_turns, total_interactive_canvas_used, total_sound_effects_used, created_at FROM users WHERE id = ?",
                 (user_id,),
             )
             updated_user = dict(cursor.fetchone())
@@ -2584,6 +2592,7 @@ class _DatabaseManagerBase:
         character_voiced_turns: int = 0,
         interactive_canvas_used: int = 0,
         layered_animations_created: int = 0,
+        sound_effects_used: int = 0,
         credit_cost: Optional[float] = None,
         idempotency_key: Optional[str] = None,
         live_agent_tool_calls: int = 0,
@@ -2600,6 +2609,7 @@ class _DatabaseManagerBase:
             character_voiced_turns=character_voiced_turns,
             interactive_canvas_used=interactive_canvas_used,
             layered_animations_created=layered_animations_created,
+            sound_effects_used=sound_effects_used,
             credit_cost=credit_cost,
             idempotency_key=idempotency_key,
         )

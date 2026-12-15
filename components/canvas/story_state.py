@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import logging
+import math
+from pathlib import Path
 import re
+import tempfile
 import threading
 from dataclasses import dataclass
-from typing import Any, Optional, TYPE_CHECKING
+from typing import Any, Literal, Optional, TYPE_CHECKING
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
@@ -17,9 +20,19 @@ from components.story.input_gathering_cycle import StoryInputGatheringCycle
 from components.story.output_display_cycle import OutputCheckpoint, StoryOutput, StoryOutputDisplayCycle
 
 if TYPE_CHECKING:
+    from services.sound_effects_catalog import SoundEffectsCatalog
     from services.text_beautifier import TextBeautifier
 
 from providers import (
+    ChoiceQuestion,
+    DecisionProvider,
+    DecisionProviderError,
+    DecisionQuestion,
+    DecisionRequest,
+    PredicateQuestion,
+    SoundEffectsGenerationRequest,
+    SoundEffectsProvider,
+    SoundEffectsProviderError,
     SpeechProvider,
     SpeechProviderError,
     SpeechSynthesisRequest,
@@ -30,6 +43,36 @@ logger = logging.getLogger("components.canvas_state")
 
 MAX_PARALLEL_SCENE_SPEECH = 4
 MAX_SCENE_NARRATION_CHARS = 2_000
+DEFAULT_SCENE_SOUND_EFFECT_DURATION_SECONDS = 2.0
+
+_SOUND_EFFECT_EXTENSION_BY_MIME: dict[str, str] = {
+    "audio/mpeg": "mp3",
+    "audio/mp3": "mp3",
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/flac": "flac",
+    "audio/ogg": "ogg",
+    "audio/mp4": "m4a",
+    "audio/aac": "aac",
+    "audio/webm": "webm",
+}
+
+_SOUND_EFFECT_MIME_BY_EXTENSION: dict[str, str] = {
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".webm": "audio/webm",
+}
+
+
+@dataclass(frozen=True)
+class SceneSoundEffectClip:
+    cue: str
+    audio_bytes: bytes
+    mime_type: str
 
 
 @dataclass
@@ -130,6 +173,12 @@ class StoryState:
         self._narration_voice: str | None = None
         self._accent_augmentation = True
         self._gender_augmentation = True
+        self._scene_sound_effects_enabled = False
+        self._sound_effects_provider: SoundEffectsProvider | None = None
+        self._sound_effects_decision_provider: DecisionProvider | None = None
+        self._sound_effects_catalog: SoundEffectsCatalog | None = None
+        self._sound_effects_duration_seconds: float = DEFAULT_SCENE_SOUND_EFFECT_DURATION_SECONDS
+        self.on_sound_effect_used: Callable[[str], None] | None = None
         self._speech_executor: ThreadPoolExecutor | None = None
         self._speech_lock = threading.Lock()
         # Incremented immediately to invalidate in-flight synthesis work.
@@ -275,10 +324,15 @@ class StoryState:
         return result
 
     def set_scene(
-        self, narration: str, dialogue: list[dict[str, JsonValue]], *, sequence: int | None = None,
+        self,
+        narration: str,
+        dialogue: list[dict[str, JsonValue]],
+        *,
+        sequence: int | None = None,
+        sound_effect: str | None = None,
     ) -> None:
         """Stage narration and dialogue together, ordered by their originating input."""
-        self.output_cycle.submit(narration, dialogue, sequence)
+        self.output_cycle.submit(narration, dialogue, sequence, sound_effect=sound_effect)
 
     def _present_scene(self, output: StoryOutput) -> None:
         """Prepare and commit a promoted scene before its checkpoint is published.
@@ -288,6 +342,7 @@ class StoryState:
         """
         scene_narration = output.narration.strip()[:MAX_SCENE_NARRATION_CHARS]
         scene_dialogue = [dict(item) for item in output.dialogue][:3]
+        scene_sound_effect = output.sound_effect.strip() if output.sound_effect and output.sound_effect.strip() else None
         narration_spans: list[dict[str, JsonValue]] = []
         beautifier = self.text_beautifier
 
@@ -317,9 +372,22 @@ class StoryState:
             and self._character_voicing_enabled
             and self._speech_provider is not None
         )
+        sfx_can_play = bool(
+            self._scene_sound_effects_enabled
+            and scene_sound_effect is not None
+            and self._sound_effects_provider is not None
+            and self._sound_effects_decision_provider is not None
+        )
         speech_enabled = narrator_can_speak or character_can_speak
-        if speech_enabled:
-            generation = self.dispatch(scene_dialogue, scene_narration=scene_narration)
+        if speech_enabled or sfx_can_play:
+            if scene_sound_effect is not None:
+                generation = self.dispatch(
+                    scene_dialogue,
+                    scene_narration=scene_narration,
+                    sound_effect=scene_sound_effect,
+                )
+            else:
+                generation = self.dispatch(scene_dialogue, scene_narration=scene_narration)
         else:
             # A silent scene must still invalidate audio being synthesized for
             # its predecessor and give canvas a newer generation to render.
@@ -491,6 +559,32 @@ class StoryState:
         self._narration_voice = narration_voice.strip() if narration_voice else None
         self._scene_speech_enabled = True
 
+    def enable_scene_sound_effects(
+        self,
+        provider: SoundEffectsProvider,
+        decision_provider: DecisionProvider,
+        *,
+        sound_effects_catalog: SoundEffectsCatalog | None = None,
+        duration_seconds: float = DEFAULT_SCENE_SOUND_EFFECT_DURATION_SECONDS,
+    ) -> None:
+        """Enable decision-gated sound effect synthesis for Adventure Mode scenes."""
+        if provider is None:
+            raise ValueError("enable_scene_sound_effects requires a SoundEffectsProvider.")
+        if decision_provider is None:
+            raise ValueError("enable_scene_sound_effects requires a DecisionProvider.")
+        if not math.isfinite(duration_seconds) or duration_seconds <= 0:
+            raise ValueError("Sound effects duration must be positive and finite.")
+        self._sound_effects_provider = provider
+        self._sound_effects_decision_provider = decision_provider
+        self._sound_effects_catalog = sound_effects_catalog
+        self._sound_effects_duration_seconds = float(duration_seconds)
+        self._scene_sound_effects_enabled = True
+
+    @property
+    def scene_sound_effects_enabled(self) -> bool:
+        """Whether Adventure Mode scene sound effects are enabled."""
+        return self._scene_sound_effects_enabled
+
     @property
     def character_voicing_enabled(self) -> bool:
         """Whether character dialogue lines are synthesized."""
@@ -517,32 +611,57 @@ class StoryState:
             self._active_speech_generation += 1
             return self._active_speech_generation
 
-    def dispatch(self, dialogue: list[dict[str, str]], *, scene_narration: str = "") -> int:
+    def dispatch(
+        self,
+        dialogue: list[dict[str, str]],
+        *,
+        scene_narration: str = "",
+        sound_effect: str | None = None,
+    ) -> int:
         logger.debug("[StoryState] Dispatching scene speech for generation %d", self._active_speech_generation)
         with self._speech_lock:
             self._active_speech_generation += 1
             generation = self._active_speech_generation
 
-        spoken: list[dict[str, str]] = []
+        narration_line: dict[str, str] | None = None
         has_narr_provider = bool(
             self._narration_speech_provider is not None or self._speech_provider is not None
         )
-        if self._narration_voicing_enabled and scene_narration.strip() and has_narr_provider:
-            spoken.append({
+        if self._scene_speech_enabled and self._narration_voicing_enabled and scene_narration.strip() and has_narr_provider:
+            narration_line = {
                 "speaker": "Narrator",
                 "text": scene_narration.strip(),
                 "kind": "narration",
                 "voice": self._voice_for("Narrator"),
-            })
-        if self._character_voicing_enabled and self._speech_provider is not None:
+            }
+        dialogue_lines: list[dict[str, str]] = []
+        if self._scene_speech_enabled and self._character_voicing_enabled and self._speech_provider is not None:
             for line in dialogue:
                 if line.get("kind") != "thought" and str(line.get("text") or "").strip():
-                    spoken.append({
+                    dialogue_lines.append({
                         **line,
                         "voice": self._voice_for(str(line.get("speaker") or "Narrator")),
                     })
-        if spoken:
-            self._get_executor().submit(self._synthesize_scene_speech, spoken, generation)
+        sfx_cue: str | None = None
+        if (
+            self._scene_sound_effects_enabled
+            and sound_effect is not None
+            and sound_effect.strip()
+            and self._sound_effects_provider is not None
+            and self._sound_effects_decision_provider is not None
+        ):
+            sfx_cue = sound_effect.strip()
+
+        if narration_line is not None or dialogue_lines or sfx_cue is not None:
+            self._get_executor().submit(
+                self._synthesize_scene_audio,
+                narration_line,
+                dialogue_lines,
+                generation,
+                scene_narration.strip(),
+                list(dialogue),
+                sfx_cue,
+            )
         return generation
     def _voice_for(self, speaker: str) -> str:
         key = speaker_key(speaker)
@@ -646,55 +765,264 @@ class StoryState:
                 "speech_generation": generation,
             })
 
-    def _synthesize_scene_speech(self, dialogue: list[dict[str, str]], generation: int) -> None:
-        logger.debug("[StoryState] Dispatching scene speech for generation %d", generation)
+    def _decide_sound_effect(
+        self,
+        cue: str,
+        scene_narration: str,
+        scene_dialogue: list[dict[str, str]],
+    ) -> tuple[bool, Literal["before_dialogue", "after_dialogue"]]:
+        decision_provider = self._sound_effects_decision_provider
+        if decision_provider is None:
+            return False, "after_dialogue"
+
+        spoken_lines = [
+            f"- {str(line.get('speaker') or 'Narrator')}: {str(line.get('text') or '').strip()}"
+            for line in scene_dialogue
+            if str(line.get("text") or "").strip() and line.get("kind") != "thought"
+        ]
+        input_parts = [
+            f"Proposed Sound Effect Cue: {cue}",
+            f"Scene Narration:\n{scene_narration}" if scene_narration else "Scene Narration:\n(None)",
+            "Character Dialogue:\n" + ("\n".join(spoken_lines) if spoken_lines else "(None)"),
+        ]
+        questions: list[DecisionQuestion] = [
+            PredicateQuestion(
+                name="use_sound_effect",
+                instructions=(
+                    "Is it genuinely worthwhile to generate and play this sound effect for the scene? "
+                    "Return true when the cue represents a distinct, impactful, dramatic, or atmospheric "
+                    "audible event that enhances the moment; return false for mundane, redundant, or "
+                    "low-impact cues that would distract or add unnecessary delay."
+                ),
+            ),
+        ]
+        if spoken_lines:
+            questions.append(
+                ChoiceQuestion(
+                    name="sound_effect_placement",
+                    instructions=(
+                        "Narration plays first. Should this sound effect play before the character "
+                        "dialogue ('before_dialogue', e.g. an event happens during or right after "
+                        "narration and characters react) or after the character dialogue "
+                        "('after_dialogue', e.g. characters speak and the sound punctuates or "
+                        "follows their lines)?"
+                    ),
+                    choices=("before_dialogue", "after_dialogue"),
+                )
+            )
+
+        decision = decision_provider.decide(
+            DecisionRequest(input_text="\n\n".join(input_parts), questions=tuple(questions))
+        )
+        should_use = decision.get_predicate("use_sound_effect").passed()
+        placement: Literal["before_dialogue", "after_dialogue"] = "after_dialogue"
+        if spoken_lines:
+            raw_choice = decision.get_choice("sound_effect_placement").choice
+            if raw_choice == "before_dialogue":
+                placement = "before_dialogue"
+        return should_use, placement
+
+    def _synthesize_sound_effect(
+        self,
+        cue: str,
+        scene_narration: str,
+        scene_dialogue: list[dict[str, str]],
+        generation: int,
+    ) -> tuple[SceneSoundEffectClip | None, Literal["before_dialogue", "after_dialogue"]]:
         with self._speech_lock:
             if generation != self._active_speech_generation:
-                logger.debug(
-                    "[StoryState] Aborting stale synthesis (gen %d != current %d)",
-                    generation,
-                    self._active_speech_generation,
-                )
-                return
-
-        if not dialogue or self._speech_provider is None:
-            return
-
-        if len(dialogue) == 1:
-            line, result = self._synthesize_line(dialogue[0], generation)
+                return None, "after_dialogue"
+        provider = self._sound_effects_provider
+        if provider is None or self._sound_effects_decision_provider is None:
+            return None, "after_dialogue"
+        try:
+            should_use, placement = self._decide_sound_effect(cue, scene_narration, scene_dialogue)
+            if not should_use:
+                logger.debug("[StoryState] Decision provider skipped sound effect cue=%r", cue)
+                return None, placement
             with self._speech_lock:
                 if generation != self._active_speech_generation:
-                    logger.debug(
-                        "[StoryState] Aborting stale synthesis (gen %d != current %d)",
-                        generation,
-                        self._active_speech_generation,
+                    return None, placement
+
+            if self._sound_effects_catalog is not None:
+                match = self._sound_effects_catalog.find_match(cue)
+                if match is not None:
+                    audio_bytes = match["path"].read_bytes()
+                    mime_type = _SOUND_EFFECT_MIME_BY_EXTENSION.get(
+                        match["path"].suffix.lower(),
+                        "audio/mpeg",
                     )
-                    return
-            if result is not None:
-                self._publish_line_audio(line, result, generation)
+                    with self._speech_lock:
+                        if generation != self._active_speech_generation:
+                            return None, placement
+                    return SceneSoundEffectClip(cue=cue, audio_bytes=audio_bytes, mime_type=mime_type), placement
+
+            result = provider.generate(
+                SoundEffectsGenerationRequest(
+                    prompt=cue,
+                    duration_seconds=self._sound_effects_duration_seconds,
+                    loop=False,
+                )
+            )
+            with self._speech_lock:
+                if generation != self._active_speech_generation:
+                    return None, placement
+
+            extension = _SOUND_EFFECT_EXTENSION_BY_MIME.get(
+                result.mime_type.split(";")[0].strip().lower(),
+            )
+            if self._sound_effects_catalog is not None and extension is not None:
+                with tempfile.TemporaryDirectory(prefix="narratron-sfx-") as tmpdir:
+                    tmp_path = Path(tmpdir) / f"sfx.{extension}"
+                    tmp_path.write_bytes(result.audio_bytes)
+                    self._sound_effects_catalog.add(
+                        tmp_path,
+                        cue,
+                        result.provider,
+                        result.model,
+                    )
+            return SceneSoundEffectClip(
+                cue=cue,
+                audio_bytes=result.audio_bytes,
+                mime_type=result.mime_type,
+            ), placement
+        except (SoundEffectsProviderError, DecisionProviderError, OSError, ValueError) as exc:
+            logger.warning("[StoryState] Failed to synthesize scene sound effect %r: %s", cue, exc)
+            return None, "after_dialogue"
+
+    def _publish_sound_effect_audio(
+        self,
+        clip: SceneSoundEffectClip,
+        generation: int,
+    ) -> None:
+        logger.debug("[StoryState] Publishing scene sound effect audio for cue=%r", clip.cue)
+        with self._speech_lock:
+            if generation != self._active_speech_generation:
+                logger.debug(
+                    "[StoryState] Discarding stale sound effect audio (gen %d != current %d)",
+                    generation,
+                    self._active_speech_generation,
+                )
+                return
+        audio_b64 = base64.b64encode(clip.audio_bytes).decode("ascii")
+        mime = clip.mime_type or "audio/mpeg"
+        audio_url = f"data:{mime};base64,{audio_b64}"
+
+        if callable(self.publish_audio_fn):
+            self.publish_audio_fn({
+                "type": "scene_speech_ready",
+                "kind": "sound_effect",
+                "speaker": "Sound Effect",
+                "voice": "",
+                "sound_effect": clip.cue,
+                "audio_url": audio_url,
+                "mime_type": mime,
+                "speech_generation": generation,
+            })
+        if self.on_sound_effect_used is not None:
+            self.on_sound_effect_used(clip.cue)
+
+    def _synthesize_scene_audio(
+        self,
+        narration_line: dict[str, str] | None,
+        dialogue_lines: list[dict[str, str]],
+        generation: int,
+        scene_narration: str,
+        scene_dialogue: list[dict[str, str]],
+        sound_effect: str | None,
+    ) -> None:
+        logger.debug("[StoryState] Dispatching scene audio for generation %d", generation)
+        with self._speech_lock:
+            if generation != self._active_speech_generation:
+                logger.debug(
+                    "[StoryState] Aborting stale synthesis (gen %d != current %d)",
+                    generation,
+                    self._active_speech_generation,
+                )
+                return
+
+        has_narration = narration_line is not None
+        has_sfx = bool(
+            sound_effect is not None
+            and self._scene_sound_effects_enabled
+            and self._sound_effects_provider is not None
+            and self._sound_effects_decision_provider is not None
+        )
+        total_tasks = (1 if has_narration else 0) + len(dialogue_lines) + (1 if has_sfx else 0)
+        if total_tasks == 0:
             return
 
-        worker_count = min(len(dialogue), MAX_PARALLEL_SCENE_SPEECH)
-        gathered: list[tuple[dict[str, str], SpeechSynthesisResult]] = []
-        with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="scene-speech-line") as pool:
-            futures = [pool.submit(self._synthesize_line, line, generation) for line in dialogue]
-            for future in futures:
-                with self._speech_lock:
-                    if generation != self._active_speech_generation:
-                        logger.debug(
-                            "[StoryState] Aborting stale synthesis (gen %d != current %d)",
-                            generation,
-                            self._active_speech_generation,
-                        )
-                        return
-                try:
-                    line, result = future.result()
-                except Exception as exc:
-                    logger.warning("[StoryState] Line synthesis future failed: %s", exc)
-                    continue
+        narration_result: tuple[dict[str, str], SpeechSynthesisResult] | None = None
+        dialogue_results: list[tuple[dict[str, str], SpeechSynthesisResult]] = []
+        sfx_clip: SceneSoundEffectClip | None = None
+        sfx_placement: Literal["before_dialogue", "after_dialogue"] = "after_dialogue"
 
+        if total_tasks == 1:
+            if narration_line is not None:
+                line, result = self._synthesize_line(narration_line, generation)
                 if result is not None:
-                    gathered.append((line, result))
+                    narration_result = (line, result)
+            elif dialogue_lines:
+                line, result = self._synthesize_line(dialogue_lines[0], generation)
+                if result is not None:
+                    dialogue_results.append((line, result))
+            elif has_sfx and sound_effect is not None:
+                sfx_clip, sfx_placement = self._synthesize_sound_effect(
+                    sound_effect, scene_narration, scene_dialogue, generation,
+                )
+        else:
+            worker_count = min(total_tasks, MAX_PARALLEL_SCENE_SPEECH + 1)
+            with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="scene-speech-line") as pool:
+                narration_future: Future[tuple[dict[str, str], SpeechSynthesisResult | None]] | None = (
+                    pool.submit(self._synthesize_line, narration_line, generation)
+                    if narration_line is not None
+                    else None
+                )
+                dialogue_futures: list[Future[tuple[dict[str, str], SpeechSynthesisResult | None]]] = [
+                    pool.submit(self._synthesize_line, line, generation) for line in dialogue_lines
+                ]
+                sfx_future: Future[tuple[SceneSoundEffectClip | None, Literal["before_dialogue", "after_dialogue"]]] | None = (
+                    pool.submit(
+                        self._synthesize_sound_effect,
+                        sound_effect,
+                        scene_narration,
+                        scene_dialogue,
+                        generation,
+                    )
+                    if has_sfx and sound_effect is not None
+                    else None
+                )
+
+                if narration_future is not None:
+                    with self._speech_lock:
+                        if generation != self._active_speech_generation:
+                            return
+                    try:
+                        line, result = narration_future.result()
+                        if result is not None:
+                            narration_result = (line, result)
+                    except Exception as exc:
+                        logger.warning("[StoryState] Narration synthesis future failed: %s", exc)
+
+                for future in dialogue_futures:
+                    with self._speech_lock:
+                        if generation != self._active_speech_generation:
+                            return
+                    try:
+                        line, result = future.result()
+                        if result is not None:
+                            dialogue_results.append((line, result))
+                    except Exception as exc:
+                        logger.warning("[StoryState] Line synthesis future failed: %s", exc)
+
+                if sfx_future is not None:
+                    with self._speech_lock:
+                        if generation != self._active_speech_generation:
+                            return
+                    try:
+                        sfx_clip, sfx_placement = sfx_future.result()
+                    except Exception as exc:
+                        logger.warning("[StoryState] Sound effect synthesis future failed: %s", exc)
 
         with self._speech_lock:
             if generation != self._active_speech_generation:
@@ -705,8 +1033,22 @@ class StoryState:
                 )
                 return
 
-        for line, result in gathered:
-            self._publish_line_audio(line, result, generation)
+        if narration_result is not None:
+            self._publish_line_audio(narration_result[0], narration_result[1], generation)
+        if sfx_clip is not None and sfx_placement == "before_dialogue":
+            self._publish_sound_effect_audio(sfx_clip, generation)
+            for line, result in dialogue_results:
+                self._publish_line_audio(line, result, generation)
+        else:
+            for line, result in dialogue_results:
+                self._publish_line_audio(line, result, generation)
+            if sfx_clip is not None:
+                self._publish_sound_effect_audio(sfx_clip, generation)
+
+    def _synthesize_scene_speech(self, dialogue: list[dict[str, str]], generation: int) -> None:
+        narration_line = dialogue[0] if dialogue and dialogue[0].get("kind") == "narration" else None
+        dialogue_lines = dialogue[1:] if narration_line is not None else dialogue
+        self._synthesize_scene_audio(narration_line, dialogue_lines, generation, "", dialogue_lines, None)
     @property
     def _scene_speech(self) -> Any:
         return self if self._scene_speech_enabled and self._speech_provider else None

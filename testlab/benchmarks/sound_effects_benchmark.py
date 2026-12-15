@@ -69,7 +69,7 @@ class RunRequest(BaseModel):
     provider_ids: list[str] = Field(min_length=1)
     prompt_ids: list[str] = Field(default_factory=list)
     custom_prompt: str = ""
-    duration_seconds: PositiveFloat = Field(default=3, allow_inf_nan=False)
+    duration_seconds: PositiveFloat = Field(default=2, allow_inf_nan=False)
     loop: bool = False
     repetitions: int = Field(default=1, ge=1, le=5)
 

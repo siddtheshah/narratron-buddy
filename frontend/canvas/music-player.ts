@@ -39,6 +39,7 @@ export interface CreateMusicPlayerOptions {
 }
 
 export interface MusicPlayerController {
+  getPlaybackSnapshot(): MusicPlaybackSnapshot;
   isMuted(): boolean;
   setMuted(muted: boolean): void;
   getCurrentTrackSrc(): string | null;
@@ -49,6 +50,15 @@ export interface MusicPlayerController {
   stopPlaylist(): void;
   savePlaybackState(): void;
   destroy(): void;
+}
+
+export interface MusicPlaybackSnapshot {
+  readonly track: string | null;
+  readonly position: number;
+  readonly playbackRate: number;
+  readonly playing: boolean;
+  readonly muted: boolean;
+  readonly volume: number;
 }
 
 function readInitialMuted(): boolean {
@@ -573,6 +583,19 @@ export function createMusicPlayer(options: CreateMusicPlayerOptions): MusicPlaye
   volumeSlider?.addEventListener('input', onVolumeInput);
 
   return {
+    getPlaybackSnapshot: () => {
+      // During a crossfade, synchronize to the louder audible track.
+      const audio = outgoingMusic && !outgoingMusic.paused
+        && outgoingMusic.volume > (bgMusic?.volume ?? 0) ? outgoingMusic : bgMusic;
+      return {
+        track: audio?.currentSrc || audio?.src || currentTrackSrc,
+        position: audio?.currentTime ?? 0,
+        playbackRate: audio?.playbackRate ?? 1,
+        playing: Boolean(audio && !audio.paused && !audio.ended && audio.readyState >= 3 && audio.volume > 0),
+        muted,
+        volume: getSliderVolume(),
+      };
+    },
     isMuted: () => muted,
     setMuted,
     getCurrentTrackSrc: () => currentTrackSrc,

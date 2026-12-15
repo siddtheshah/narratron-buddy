@@ -882,6 +882,19 @@ class TestDeploymentCreditsAndPersistence(BaseTestCase):
         self.assertEqual(result["total_interactive_canvas_used"], 2)
         self.assertEqual(result["credits"], -0.50)
 
+    def test_record_user_usage_sound_effects_are_totaled_and_billed(self) -> None:
+        result = self.db.record_user_usage(
+            self.user["id"], sound_effects_used=3,
+        )
+        self.assertEqual(result["total_sound_effects_used"], 3)
+        self.assertAlmostEqual(result["credits"], -0.60)
+        user = self.db.get_user_by_id(self.user["id"])
+        self.assertIsNotNone(user)
+        self.assertEqual(user["total_sound_effects_used"], 3)
+
+        with self.assertRaises(ValueError):
+            self.db.record_user_usage(self.user["id"], sound_effects_used=-1)
+
     def test_record_user_usage_negative_credits_allowed(self):
         # User has 0.0 credits; deduct 150.0 credits -> credits should become -150.0
         res = self.db.record_user_usage(self.user["id"], voice_minutes=100.0, images_created=50, credit_cost=150.0)

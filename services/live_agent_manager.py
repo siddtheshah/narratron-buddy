@@ -19,7 +19,14 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from game_engine.game_runtime import GameAction
 
-from providers import LiveAgentProvider, LiveAgentRunRequest, get_live_agent_provider, get_speech_provider
+from providers import (
+    LiveAgentProvider,
+    LiveAgentRunRequest,
+    get_decision_provider,
+    get_live_agent_provider,
+    get_sound_effects_provider,
+    get_speech_provider,
+)
 
 from services.live_agent import build_live_agent_config, build_run_config
 from services.disk_artifact_service import DiskArtifactService
@@ -30,6 +37,7 @@ from services.live_stream_service import (
 from services.preloaded_in_memory_artifact_service import PreloadedInMemoryArtifactService
 from services.priority_live_request_queue import PriorityLiveRequestQueue
 from services.music_catalog import MusicCatalog
+from services.sound_effects_catalog import SoundEffectsCatalog
 from storage.database import DatabaseManager
 from utils.config_loader import get_app_config, get_theater_config
 from components.canvas.canvas_state_service import CanvasStateService
@@ -68,6 +76,7 @@ class LiveAgentSession:
         config: Optional[dict] = None,
         theater_manager: Optional[TheaterManager] = None,
         music_catalog: Optional[Any] = None,
+        sound_effects_catalog: Optional[SoundEffectsCatalog] = None,
         provider: LiveAgentProvider | None = None,
     ) -> None:
         self.theater_id = theater_id
@@ -82,6 +91,7 @@ class LiveAgentSession:
         self.canvas_state_manager = canvas_state_manager
         self.theater_manager = theater_manager
         self.music_catalog = music_catalog
+        self.sound_effects_catalog = sound_effects_catalog
         provider_config = build_live_agent_config(self.config)
         self.provider = provider if provider is not None else get_live_agent_provider(provider_config.provider)
         self.run_config = self.provider.build_run_config(provider_config)
@@ -151,7 +161,9 @@ class LiveAgentSession:
         self.unbilled_interactive_canvas: int = 0
         self.layered_animations_created_count: int = 0
         self.unbilled_layered_animations: int = 0
-        self._pending_usage_batches: list[tuple[str, int, int, int, int, int, int, int]] = []
+        self.sound_effects_used_count: int = 0
+        self.unbilled_sound_effects: int = 0
+        self._pending_usage_batches: list[tuple[str, int, int, int, int, int, int, int, int]] = []
         self.created_at = time.time()
         self.last_active_at = time.time()
         self.status = "ready"  # "ready", "active", "stopped"
@@ -195,6 +207,7 @@ class LiveAgentSession:
         )
         self.character_tools = self.reference_tools
         self.music_tools = get_bound_tool_instance(self.agent, "play_music")
+        self.sound_effect_tools = get_bound_tool_instance(self.agent, "sound_effect_tool")
         self.observability_tools = get_bound_tool_instance(
             self.agent,
             "request_canvas_observability",
@@ -494,6 +507,12 @@ class LiveAgentSession:
 
         if self.music_tools:
             self.music_tools.on_music_created = self.record_music_created
+
+        if self.sound_effect_tools:
+            self.sound_effect_tools.on_sound_effect_used = self.record_sound_effect_used
+
+        if self.canvas_state_manager and self.canvas_state_manager.story is not None:
+            self.canvas_state_manager.story.on_sound_effect_used = self.record_sound_effect_used
 
         if self.observability_tools:
             self.observability_tools.on_observability_requested = (
@@ -1263,6 +1282,13 @@ class LiveAgentSession:
         logger.info(f"[LiveAgentSession] Layered animation created recorded for theater {self.theater_id} (total={self.layered_animations_created_count})")
         self.flush_usage_to_db()
 
+    def record_sound_effect_used(self, detail: str = "") -> None:
+        """Record sound effect tool usage for active theater session and flush usage."""
+        self.sound_effects_used_count += 1
+        self.unbilled_sound_effects += 1
+        logger.info(f"[LiveAgentSession] Sound effect usage recorded for theater {self.theater_id} (total={self.sound_effects_used_count})")
+        self.flush_usage_to_db()
+
     def record_story_plan_completed(self):
         """Record a successfully resolved story-planning turn and flush it for billing."""
         if self.image_tools:
@@ -1306,6 +1332,7 @@ class LiveAgentSession:
             or self.unbilled_character_voiced_turns > 0
             or self.unbilled_interactive_canvas > 0
             or self.unbilled_layered_animations > 0
+            or self.unbilled_sound_effects > 0
         ):
             self._pending_usage_batches.append((
                 f"live-usage:{self.theater_id}:{uuid.uuid4()}",
@@ -1316,6 +1343,7 @@ class LiveAgentSession:
                 self.unbilled_character_voiced_turns,
                 self.unbilled_interactive_canvas,
                 self.unbilled_layered_animations,
+                self.unbilled_sound_effects,
             ))
             self.unbilled_live_agent_tool_calls = 0
             self.unbilled_images = 0
@@ -1324,6 +1352,7 @@ class LiveAgentSession:
             self.unbilled_character_voiced_turns = 0
             self.unbilled_interactive_canvas = 0
             self.unbilled_layered_animations = 0
+            self.unbilled_sound_effects = 0
 
         if not self._pending_usage_batches:
             return
@@ -1333,7 +1362,7 @@ class LiveAgentSession:
 
         if db_inst and owner_id:
             while self._pending_usage_batches:
-                event_key, unbilled_tool_calls, unbilled_img, unbilled_mus, unbilled_story_plans, unbilled_character_voiced_turns, unbilled_canvas, unbilled_layered_anim = self._pending_usage_batches[0]
+                event_key, unbilled_tool_calls, unbilled_img, unbilled_mus, unbilled_story_plans, unbilled_character_voiced_turns, unbilled_canvas, unbilled_layered_anim, unbilled_sound_effects = self._pending_usage_batches[0]
                 try:
                     updated_user = db_inst.record_user_usage(
                         user_id=owner_id,
@@ -1345,12 +1374,13 @@ class LiveAgentSession:
                         character_voiced_turns=unbilled_character_voiced_turns,
                         interactive_canvas_used=unbilled_canvas,
                         layered_animations_created=unbilled_layered_anim,
+                        sound_effects_used=unbilled_sound_effects,
                         idempotency_key=event_key,
                     )
                     self._pending_usage_batches.pop(0)
                     auth_session_cache.invalidate_user(owner_id)
                     logger.info(
-                        f"[LiveAgentSession] Flushed usage to DB for user {owner_id} (theater {self.theater_id}): live_agent_tool_calls={unbilled_tool_calls}, images={unbilled_img}, music={unbilled_mus}, story_plans={unbilled_story_plans}, character_voiced_turns={unbilled_character_voiced_turns}, interactive_canvas={unbilled_canvas}, layered_animations={unbilled_layered_anim}"
+                        f"[LiveAgentSession] Flushed usage to DB for user {owner_id} (theater {self.theater_id}): live_agent_tool_calls={unbilled_tool_calls}, images={unbilled_img}, music={unbilled_mus}, story_plans={unbilled_story_plans}, character_voiced_turns={unbilled_character_voiced_turns}, interactive_canvas={unbilled_canvas}, layered_animations={unbilled_layered_anim}, sound_effects={unbilled_sound_effects}"
                     )
                     credits_remaining = updated_user.get("credits", 0.0) if updated_user else 1.0
                     if credits_remaining <= 0.0:
@@ -1384,6 +1414,7 @@ class LiveAgentSession:
             "story_plans": self.story_plans_count,
             "character_voiced_turns": self.character_voiced_turns_count,
             "interactive_canvas_used": self.interactive_canvas_used_count,
+            "sound_effects_used": self.sound_effects_used_count,
             "total_audio_bytes": self.audio_bytes_received,
             "live_agent_tool_calls": self.live_agent_tool_calls_count,
         }
@@ -1483,6 +1514,7 @@ class LiveAgentSessionManager:
         theater_manager: TheaterManager,
         database_manager: DatabaseManager,
         music_catalog: MusicCatalog,
+        sound_effects_catalog: SoundEffectsCatalog,
         canvas_state_service: CanvasStateService,
         app_name: str = "narratron-combined",
         config: Optional[dict] = None,
@@ -1492,6 +1524,7 @@ class LiveAgentSessionManager:
         self.theater_manager = theater_manager
         self.database_manager = database_manager
         self.music_catalog = music_catalog
+        self.sound_effects_catalog = sound_effects_catalog
         self.canvas_state_service = canvas_state_service
         self._sessions: Dict[str, LiveAgentSession] = {}
         self.shared_session_service = InMemorySessionService()
@@ -1596,11 +1629,39 @@ class LiveAgentSessionManager:
                 narration_provider=narration_provider,
                 narration_voice=str(app_speech.get("narration_voice") or "").strip() or None,
             )
+        adventure_sound_effects = bool(
+            story_plan_dict.get("adventure_mode", False)
+            and story_plan_dict.get("sound_effects", False)
+        )
+        if adventure_sound_effects:
+            sound_conf = theater_config.get("sound_effects")
+            sound_dict = sound_conf if type(sound_conf) is dict else {}
+            app_sfx_conf = get_app_config().get("sound_effects")
+            app_sfx_dict = app_sfx_conf if type(app_sfx_conf) is dict else {}
+            provider_id = str(
+                sound_dict.get("provider")
+                or app_sfx_dict.get("provider")
+                or "fal-sonilo-v1-1-sfx"
+            )
+            decision_provider_id = str(
+                sound_dict.get("decision_provider")
+                or app_sfx_dict.get("decision_provider")
+                or "openai-decisions"
+            )
+            duration_raw = sound_dict.get("duration_seconds", app_sfx_dict.get("duration_seconds", 2.0))
+            duration_seconds = float(duration_raw) if duration_raw is not None else 2.0
+            canvas_mgr.story.enable_scene_sound_effects(
+                provider=get_sound_effects_provider(provider_id),
+                decision_provider=get_decision_provider(decision_provider_id),
+                sound_effects_catalog=self.sound_effects_catalog,
+                duration_seconds=duration_seconds,
+            )
         theater = self.theater_manager.theater(theater_id)
         tool_bundle = create_tool_bundle_for_session(
             theater,
             canvas_manager=canvas_mgr,
             music_catalog=self.music_catalog,
+            sound_effects_catalog=self.sound_effects_catalog,
         )
 
         provider = get_live_agent_provider(build_live_agent_config(theater_config).provider)
@@ -1631,6 +1692,7 @@ class LiveAgentSessionManager:
             canvas_state_manager=canvas_mgr,
             theater_manager=self.theater_manager,
             music_catalog=self.music_catalog,
+            sound_effects_catalog=self.sound_effects_catalog,
             provider=provider,
         )
 

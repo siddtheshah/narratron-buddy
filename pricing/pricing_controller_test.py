@@ -48,6 +48,7 @@ class TestPricingController(BaseTestCase):
         self.assertEqual(rates["interactive_canvas_credit_rate"], 0.25)
         self.assertEqual(rates["interactive_canvas_tool_credit_rate"], 0.25)
         self.assertEqual(rates["layered_animation_credit_rate"], 6.5)
+        self.assertEqual(rates["sound_effect_credit_rate"], 0.2)
 
     def test_from_env_overrides(self):
         env_vars = {
@@ -61,6 +62,7 @@ class TestPricingController(BaseTestCase):
             "ADVENTURE_MODE_CALLS_PER_MINUTE": "6.0",
             "CHARACTER_VOICING_TURN_CREDIT_RATE": "0.4",
             "INTERACTIVE_CANVAS_CREDIT_RATE": "0.75",
+            "SOUND_EFFECT_CREDIT_RATE": "0.35",
         }
         with patch.dict(os.environ, env_vars):
             controller = PricingController.from_env()
@@ -77,6 +79,7 @@ class TestPricingController(BaseTestCase):
             self.assertEqual(rates["character_voicing_turn_credit_rate"], 0.4)
             self.assertEqual(rates["interactive_canvas_credit_rate"], 0.75)
             self.assertEqual(rates["interactive_canvas_tool_credit_rate"], 0.75)
+            self.assertEqual(rates["sound_effect_credit_rate"], 0.35)
 
     def test_usd_per_credit_property(self):
         controller = PricingController(credits_per_usd=25.0)
@@ -105,6 +108,14 @@ class TestPricingController(BaseTestCase):
             PricingController().calculate_usage_cost(layered_animations_created=1),
             6.5,
         )
+        self.assertAlmostEqual(
+            PricingController().calculate_usage_cost(sound_effects_used=3),
+            0.6,
+        )
+        with self.assertRaises(ValueError):
+            PricingController(sound_effect_credit_rate=-0.1)
+        with self.assertRaises(ValueError):
+            controller.calculate_usage_cost(sound_effects_used=-1)
 
         with self.assertRaises(ValueError):
             controller.calculate_usage_cost(-1.0, 4, 1)

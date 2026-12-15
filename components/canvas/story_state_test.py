@@ -1,3 +1,5 @@
+from pathlib import Path
+import tempfile
 import threading
 from unittest.mock import MagicMock, Mock, patch
 
@@ -7,7 +9,20 @@ from components.canvas.story_state import (
     StoryState,
     speaker_key,
 )
+from providers.decision_provider import (
+    ChoiceAnswer,
+    DecisionProvider,
+    DecisionRequest,
+    DecisionResult,
+    PredicateAnswer,
+)
+from providers.sound_effects_provider import (
+    SoundEffectsGenerationRequest,
+    SoundEffectsGenerationResult,
+    SoundEffectsProvider,
+)
 from providers.speech_provider import SpeechProvider, SpeechProviderError, SpeechSynthesisResult
+from services.sound_effects_catalog import SoundEffectsCatalog
 from components.reference_manager import Character
 
 
@@ -900,6 +915,226 @@ def test_get_character_voice_tags_includes_gender_from_planning_state() -> None:
     assert state.get_character_voice_tags("Mara") == ["female", "accent=british"]
     assert state.get_character_voice_tags("Arthur") == ["male"]
     assert state.get_character_voice_tags("Rowan") == ["nonbinary", "accent=irish"]
+
+
+def test_enable_scene_sound_effects_validates_dependencies_and_duration() -> None:
+    state = StoryState()
+    sfx_provider = MagicMock(spec=SoundEffectsProvider)
+    decision_provider = MagicMock(spec=DecisionProvider)
+
+    with pytest.raises(ValueError, match="SoundEffectsProvider"):
+        state.enable_scene_sound_effects(None, decision_provider)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="DecisionProvider"):
+        state.enable_scene_sound_effects(sfx_provider, None)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="positive and finite"):
+        state.enable_scene_sound_effects(sfx_provider, decision_provider, duration_seconds=0.0)
+    with pytest.raises(ValueError, match="positive and finite"):
+        state.enable_scene_sound_effects(sfx_provider, decision_provider, duration_seconds=float("nan"))
+
+    state.enable_scene_sound_effects(sfx_provider, decision_provider, duration_seconds=2.5)
+    assert state.scene_sound_effects_enabled is True
+
+
+def test_scene_sound_effect_before_dialogue_runs_in_parallel_and_orders_narration_sfx_dialogue() -> None:
+    published: list[dict[str, object]] = []
+    used_cues: list[str] = []
+    barrier = threading.Barrier(2, timeout=2.0)
+
+    speech_provider = MagicMock(spec=SpeechProvider)
+    speech_provider.select_voice.side_effect = ["narrator_v", "mara_v"]
+
+    def fake_synthesize(request: object) -> SpeechSynthesisResult:
+        if getattr(request, "voice", "") == "mara_v":
+            barrier.wait()
+        return SpeechSynthesisResult(
+            audio_bytes=b"speech-" + str(getattr(request, "voice", "")).encode("ascii"),
+            mime_type="audio/mpeg",
+            provider="mock-tts",
+            model="mock-tts",
+        )
+
+    speech_provider.synthesize.side_effect = fake_synthesize
+
+    sfx_provider = MagicMock(spec=SoundEffectsProvider)
+
+    def fake_sfx(request: SoundEffectsGenerationRequest) -> SoundEffectsGenerationResult:
+        barrier.wait()
+        return SoundEffectsGenerationResult(
+            audio_bytes=b"sfx-boom",
+            mime_type="audio/mpeg",
+            provider="mock-sfx",
+            model="mock-sfx",
+        )
+
+    sfx_provider.generate.side_effect = fake_sfx
+
+    decision_provider = MagicMock(spec=DecisionProvider)
+    decision_provider.decide.return_value = DecisionResult(
+        provider="mock-decision",
+        model="mock-decision",
+        answers={
+            "use_sound_effect": PredicateAnswer(name="use_sound_effect", probability=0.92),
+            "sound_effect_placement": ChoiceAnswer(
+                name="sound_effect_placement",
+                choice="before_dialogue",
+            ),
+        },
+    )
+
+    state = StoryState(publish_audio_fn=published.append)
+    state.on_sound_effect_used = used_cues.append
+    state.enable_scene_speech(speech_provider, character_voicing=True, narration_voicing=True)
+    state.enable_scene_sound_effects(sfx_provider, decision_provider, duration_seconds=2.0)
+
+    state.set_scene(
+        "The iron gate slams shut behind you.",
+        [{"speaker": "Mara", "text": "We're trapped!", "kind": "speech"}],
+        sound_effect="heavy iron gate slamming shut",
+    )
+    state._executor.shutdown(wait=True)
+
+    assert [item["speaker"] for item in published] == ["Narrator", "Sound Effect", "Mara"]
+    assert published[1]["kind"] == "sound_effect"
+    assert published[1]["sound_effect"] == "heavy iron gate slamming shut"
+    assert published[1]["speech_generation"] == published[0]["speech_generation"] == published[2]["speech_generation"]
+    assert used_cues == ["heavy iron gate slamming shut"]
+
+
+def test_scene_sound_effect_after_dialogue_orders_narration_dialogue_sfx() -> None:
+    published: list[dict[str, object]] = []
+
+    speech_provider = MagicMock(spec=SpeechProvider)
+    speech_provider.select_voice.side_effect = ["narrator_v", "mara_v"]
+    speech_provider.synthesize.return_value = SpeechSynthesisResult(
+        audio_bytes=b"speech",
+        mime_type="audio/mpeg",
+        provider="mock-tts",
+        model="mock-tts",
+    )
+
+    sfx_provider = MagicMock(spec=SoundEffectsProvider)
+    sfx_provider.generate.return_value = SoundEffectsGenerationResult(
+        audio_bytes=b"sfx-thunder",
+        mime_type="audio/wav",
+        provider="mock-sfx",
+        model="mock-sfx",
+    )
+
+    decision_provider = MagicMock(spec=DecisionProvider)
+    decision_provider.decide.return_value = DecisionResult(
+        provider="mock-decision",
+        model="mock-decision",
+        answers={
+            "use_sound_effect": PredicateAnswer(name="use_sound_effect", probability=0.85),
+            "sound_effect_placement": ChoiceAnswer(
+                name="sound_effect_placement",
+                choice="after_dialogue",
+            ),
+        },
+    )
+
+    state = StoryState(publish_audio_fn=published.append)
+    state.enable_scene_speech(speech_provider, character_voicing=True, narration_voicing=True)
+    state.enable_scene_sound_effects(sfx_provider, decision_provider)
+
+    state.set_scene(
+        "Storm clouds gather over the spire.",
+        [{"speaker": "Mara", "text": "Watch the sky.", "kind": "speech"}],
+        sound_effect="distant thunder crack",
+    )
+    state._executor.shutdown(wait=True)
+
+    assert [item["speaker"] for item in published] == ["Narrator", "Mara", "Sound Effect"]
+    assert published[2]["mime_type"] == "audio/wav"
+
+
+def test_scene_sound_effect_skipped_when_decision_provider_rejects() -> None:
+    published: list[dict[str, object]] = []
+    speech_provider = MagicMock(spec=SpeechProvider)
+    speech_provider.select_voice.return_value = "mara_v"
+    speech_provider.synthesize.return_value = SpeechSynthesisResult(
+        audio_bytes=b"speech",
+        mime_type="audio/mpeg",
+        provider="mock-tts",
+        model="mock-tts",
+    )
+
+    sfx_provider = MagicMock(spec=SoundEffectsProvider)
+    decision_provider = MagicMock(spec=DecisionProvider)
+    decision_provider.decide.return_value = DecisionResult(
+        provider="mock-decision",
+        model="mock-decision",
+        answers={
+            "use_sound_effect": PredicateAnswer(name="use_sound_effect", probability=0.2),
+            "sound_effect_placement": ChoiceAnswer(
+                name="sound_effect_placement",
+                choice="before_dialogue",
+            ),
+        },
+    )
+
+    state = StoryState(publish_audio_fn=published.append)
+    state.enable_scene_speech(speech_provider, character_voicing=True, narration_voicing=False)
+    state.enable_scene_sound_effects(sfx_provider, decision_provider)
+
+    state.set_scene(
+        "She sets down the teacup.",
+        [{"speaker": "Mara", "text": "Have a seat.", "kind": "speech"}],
+        sound_effect="soft ceramic clink",
+    )
+    state._executor.shutdown(wait=True)
+
+    sfx_provider.generate.assert_not_called()
+    assert [item["speaker"] for item in published] == ["Mara"]
+
+
+def test_scene_sound_effect_reuses_catalog_match_without_speech_enabled() -> None:
+    published: list[dict[str, object]] = []
+    sfx_provider = MagicMock(spec=SoundEffectsProvider)
+    decision_provider = MagicMock(spec=DecisionProvider)
+    decision_provider.decide.return_value = DecisionResult(
+        provider="mock-decision",
+        model="mock-decision",
+        answers={
+            "use_sound_effect": PredicateAnswer(name="use_sound_effect", probability=0.95),
+        },
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        clip_path = Path(tmpdir) / "thunder.mp3"
+        clip_path.write_bytes(b"cached-thunder-bytes")
+        catalog = MagicMock(spec=SoundEffectsCatalog)
+        catalog.find_match.return_value = {
+            "id": "clip-1",
+            "filename": "thunder.mp3",
+            "prompt": "thunder crack",
+            "score": 0.95,
+            "path": clip_path,
+        }
+
+        state = StoryState(publish_audio_fn=published.append)
+        state.enable_scene_sound_effects(
+            sfx_provider,
+            decision_provider,
+            sound_effects_catalog=catalog,
+        )
+
+        state.set_scene(
+            "Lightning arcs across the sky.",
+            [],
+            sound_effect="thunder crack",
+        )
+        state._executor.shutdown(wait=True)
+
+    sfx_provider.generate.assert_not_called()
+    assert len(published) == 1
+    assert published[0]["speaker"] == "Sound Effect"
+    assert published[0]["kind"] == "sound_effect"
+    assert str(published[0]["audio_url"]).startswith("data:audio/mpeg;base64,")
+    # Without dialogue, only the use_sound_effect predicate question is asked.
+    req: DecisionRequest = decision_provider.decide.call_args.args[0]
+    assert [q.name for q in req.questions] == ["use_sound_effect"]
+
 
 
 

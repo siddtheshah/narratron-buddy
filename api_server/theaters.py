@@ -1414,6 +1414,7 @@ def configure_with_assets(
     style: str = "",
     enable_image_generation: bool = True,
     use_generated_music: bool = False,
+    enable_sound_effects: bool = False,
     enable_scene_animations: bool = False,
     enable_interactive_canvas: bool = False,
     enable_adventure_mode: bool = False,
@@ -1437,6 +1438,11 @@ def configure_with_assets(
     if not isinstance(music_config, dict):
         raise HTTPException(status_code=400, detail="Invalid theater configuration: music must be a mapping.")
     music_config["use_generated_music"] = use_generated_music
+
+    sound_effects_config = config.setdefault("sound_effects", {})
+    if type(sound_effects_config) is not dict:
+        raise HTTPException(status_code=400, detail="Invalid theater configuration: sound_effects must be a mapping.")
+    sound_effects_config["enabled"] = enable_sound_effects
 
     animation_config = config.setdefault("animation", {})
     if not isinstance(animation_config, dict):
@@ -1469,6 +1475,7 @@ def build_theater_config(
     style: str = "",
     enable_image_generation: bool = True,
     use_generated_music: bool = False,
+    enable_sound_effects: bool = False,
     enable_scene_animations: bool = False,
     enable_interactive_canvas: bool = False,
     enable_adventure_mode: bool = False,
@@ -1502,6 +1509,7 @@ def build_theater_config(
             style=style,
             enable_image_generation=enable_image_generation,
             use_generated_music=use_generated_music,
+            enable_sound_effects=enable_sound_effects,
             enable_scene_animations=enable_scene_animations,
             enable_interactive_canvas=enable_interactive_canvas,
             enable_adventure_mode=enable_adventure_mode,
@@ -1526,6 +1534,7 @@ async def create_and_deploy_theater(request: Request):
     folder_config_yaml = form.get("folder_theater_config_yaml")
     advanced_config = form.get("advanced_config")
     use_generated_music = str(form.get("use_generated_music", "false")).lower() == "true"
+    enable_sound_effects = str(form.get("enable_sound_effects", "false")).lower() == "true"
     # Default to enabled so older clients and existing integrations retain
     # their current behavior when they do not send the new field.
     enable_image_generation = str(form.get("enable_image_generation", "true")).lower() == "true"
@@ -1695,6 +1704,7 @@ async def create_and_deploy_theater(request: Request):
             style=style,
             enable_image_generation=enable_image_generation,
             use_generated_music=use_generated_music,
+            enable_sound_effects=enable_sound_effects,
             enable_scene_animations=enable_scene_animations,
             enable_interactive_canvas=enable_interactive_canvas,
             enable_adventure_mode=enable_adventure_mode,

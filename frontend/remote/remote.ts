@@ -16,6 +16,7 @@ import {
 import { initializeRemoteGame } from './remote-game.js';
 import { setupTheaterReport } from '../canvas/theater-report.js';
 import type { AvatarPlayback } from '../canvas/avatar.js';
+import type { SoundEffectsState } from '../canvas/sound-effects.js';
 import type { GamePayload } from '../game/game-renderer.js';
 import { buildPcmWorkletSource } from '../audio/pcm-worklet-processor.js';
 
@@ -55,6 +56,7 @@ export interface RemoteStatusState {
     readonly agent_thought?: RemoteAgentThought | null;
     readonly avatar?: RemoteAvatarState | null;
     readonly music?: RemoteMusicState | null;
+    readonly sound_effects?: SoundEffectsState | null;
     readonly committed_scene_speech_generation?: number | null;
     readonly game_state?: GamePayload | null;
 }

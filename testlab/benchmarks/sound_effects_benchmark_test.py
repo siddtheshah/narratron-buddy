@@ -11,6 +11,7 @@ from providers import (
 )
 from testlab import server
 from testlab.benchmarks import sound_effects_benchmark as effects
+from providers.fal_sound_effects_provider import FalSoundResponse
 
 
 @pytest.fixture
@@ -49,6 +50,34 @@ def test_comparison_continues_after_failure(tmp_path: Path) -> None:
 
 
 API = "/api/sound-effects-benchmark"
+
+
+def test_fal_catalog_and_comparison(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("FAL_KEY", "test-key")
+    monkeypatch.delenv("FAL_API_KEY", raising=False)
+    monkeypatch.setattr(server, "_effect_runs", {})
+    monkeypatch.setattr(server, "EFFECT_OUTPUT", tmp_path)
+    post = Mock(return_value=FalSoundResponse(audio={"url": "https://fal.media/clip"}))
+    monkeypatch.setattr("providers.fal_sound_effects_provider.FalSoundTransport.post", post)
+    monkeypatch.setattr(
+        "providers.fal_sound_effects_provider.FalSoundTransport.download",
+        Mock(return_value=(b"clip", "application/octet-stream")),
+    )
+    with TestClient(server.app) as fal_client:
+        catalog = fal_client.get(API + "/catalog").json()
+        assert len(catalog["providers"]) == 4
+        selected = [p for p in catalog["providers"] if p["default_selected"]]
+        assert [p["model"] for p in selected] == ["sonilo/v1.1/text-to-sound-effects"]
+        assert all(p["status"] == "available" for p in catalog["providers"])
+        response = fal_client.post(API + "/runs", json={
+            "provider_ids": [p["id"] for p in catalog["providers"]], "prompt_ids": ["rain"],
+        })
+        assert response.status_code == 200
+        run = fal_client.get(API + "/runs/" + response.json()["run_id"]).json()
+        assert run["status"] == "completed"
+        assert all(item["audio_url"] and item["error"] is None for item in run["items"])
+        assert {p.suffix for p in tmp_path.iterdir()} == {".mp3", ".flac"}
+        assert post.call_count == 4
 
 
 def test_catalog_and_validation(client: TestClient) -> None:

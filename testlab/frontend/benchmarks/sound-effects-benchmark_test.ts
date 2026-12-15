@@ -13,7 +13,12 @@ test('sound effects bench handles an empty registry and plays a loop after polli
   await canvas.serveRoute(CANVAS_ORIGIN + '/api/sound-effects-benchmark/**', async route => {
     const req = route.request();
     if (req.url().endsWith('/catalog')) {
-      await route.fulfill({ json: { prompts: [prompt], providers: configured ? [{ id: 'demo', name: 'Demo' }] : [] } });
+      await route.fulfill({ json: { prompts: [prompt], providers: configured ? [
+        { id: 'demo', name: 'Sonilo v1.1 (FAL)', default_selected: true },
+        { id: 'eleven', name: 'ElevenLabs Sound Effects v3 (FAL)', description: 'Native seamless looping; 0.5–30 seconds.' },
+        { id: 'stable', name: 'Stable Audio 3 Small SFX (FAL)', description: 'Looping guided by prompt; seamlessness is not guaranteed.' },
+        { id: 'mmaudio', name: 'MMAudio v2 (FAL)', status: 'unconfigured', default_selected: true },
+      ] : [] } });
     } else if (req.method() === 'POST') {
       expect(req.postDataJSON()).toMatchObject({ provider_ids: ['demo'], prompt_ids: ['rain'] });
       await route.fulfill({ json: { run_id: 'one' } });
@@ -32,7 +37,12 @@ test('sound effects bench handles an empty registry and plays a loop after polli
   await expect(page.getByRole('button')).toBeDisabled();
   configured = true;
   await page.reload();
-  await page.getByLabel('Demo').check();
+  await expect(page.getByText('Native seamless looping; 0.5–30 seconds.')).toBeVisible();
+  await expect(page.getByText('Looping guided by prompt; seamlessness is not guaranteed.')).toBeVisible();
+  await expect(page.getByLabel(/MMAudio/)).toBeDisabled();
+  await expect(page.getByLabel(/MMAudio/)).not.toBeChecked();
+  await expect(page.getByLabel(/Sonilo/)).toBeChecked();
+  await expect(page.getByLabel(/ElevenLabs/)).not.toBeChecked();
   await page.getByLabel(/Rain/).check();
   await page.getByRole('button').click();
   await expect(page.getByRole('status')).toContainText('completed');
