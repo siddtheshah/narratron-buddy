@@ -148,3 +148,8 @@ effects into the rest of the application yet.
 - [ ] Eliminate traces of 'named element' terminology.
 - [ ] Reduce direct image file os path checking. Make better interfaces to access image content within a theater.
 
+
+## Canvas UI
+
+- [ ] [Claimed: Codex | Deadline: 2026-12-15T10:58:07Z] Keep the canvas top bar visible when revealing hidden sticky notes and prevent page scrolling.
+
