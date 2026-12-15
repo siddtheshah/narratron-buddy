@@ -118,6 +118,8 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
 
 ## Sound Effects
 
+- [ ] [Claimed: Codex | Deadline: 2026-12-15T06:01:53Z] Integrate non-adventure sound effects generation and music-synchronized browser playback.
+
 - [x] [Completed: Codex] Add Sonilo v1.1 to the sound effects bench and select it by default.
 
 Build a standalone Sound Effects generation, reusable catalog, and `testlab`
