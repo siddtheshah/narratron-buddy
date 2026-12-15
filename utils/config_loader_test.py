@@ -209,10 +209,38 @@ class TestConfigLoader(BaseTestCase):
         self.assertEqual(merged["speech"]["accent_augmentation"], False)
         self.assertEqual(merged["speech"]["gender_augmentation"], False)
 
+    def test_sound_effects_default_and_theater_override(self) -> None:
+        self.assertIs(get_theater_default_config()["sound_effects"]["enabled"], False)
+        self.assertNotIn("enabled", get_app_config().get("sound_effects", {}))
+        with tempfile.TemporaryDirectory() as directory:
+            manager = TheaterManager(base_theaters_dir=Path(directory))
+            default_cfg = get_theater_config("sfx_default", theater_manager=manager)
+            self.assertIs(default_cfg["sound_effects"]["enabled"], False)
+            self.assertEqual(
+                default_cfg["sound_effects"]["provider"],
+                get_app_config()["sound_effects"]["provider"],
+            )
+
+            save_theater_config(
+                "sfx_enabled",
+                {"sound_effects": {"enabled": True, "provider": "other", "duration_seconds": 99}},
+                theater_manager=manager,
+            )
+            enabled_cfg = get_theater_config("sfx_enabled", theater_manager=manager)
+            self.assertIs(enabled_cfg["sound_effects"]["enabled"], True)
+            self.assertEqual(
+                enabled_cfg["sound_effects"]["provider"],
+                get_app_config()["sound_effects"]["provider"],
+            )
+            self.assertEqual(
+                enabled_cfg["sound_effects"]["duration_seconds"],
+                get_app_config()["sound_effects"]["duration_seconds"],
+            )
+
     def test_sound_effects_are_operational_app_settings(self) -> None:
         merged = apply_app_config(
-            {"sound_effects": {"provider": "other", "duration_seconds": 99}},
-            {"sound_effects": {"enabled": True, "provider": "fal-sonilo-v1-1-sfx", "duration_seconds": 2}},
+            {"sound_effects": {"enabled": True, "provider": "other", "duration_seconds": 99}},
+            {"sound_effects": {"provider": "fal-sonilo-v1-1-sfx", "duration_seconds": 2}},
         )
         self.assertEqual(merged["sound_effects"], {
             "enabled": True, "provider": "fal-sonilo-v1-1-sfx", "duration_seconds": 2,

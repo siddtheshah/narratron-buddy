@@ -335,6 +335,7 @@ for (const width of [1280, 390] as const) {
       const defaults: Readonly<Record<string, boolean>> = {
         cfgImageGeneration: true,
         cfgUseGeneratedMusic: false,
+        cfgSoundEffects: false,
         cfgSceneAnimations: false,
         cfgAdventureMode: false,
         cfgInteractiveCanvas: false,
@@ -360,6 +361,7 @@ for (const width of [1280, 390] as const) {
       expect(data['enable_image_generation']).toBe(customize ? 'false' : 'true');
       for (const field of [
         'use_generated_music',
+        'enable_sound_effects',
         'enable_scene_animations',
         'enable_adventure_mode',
         'enable_interactive_canvas',

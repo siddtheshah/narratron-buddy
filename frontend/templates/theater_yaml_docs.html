@@ -336,6 +336,7 @@
             href="#image-generation"><code>image_generation</code></a><a href="#animation"><code>animation</code></a><a
             href="#interactive-canvas"><code>interactive_canvas</code></a><a
             href="#game-tool"><code>game_tool</code></a><a href="#music"><code>music</code></a><a
+            href="#sound-effects"><code>sound_effects</code></a><a
             href="#notepad"><code>notepad</code></a><a href="#story-planning"><code>story_planning</code></a><a
             href="#speech"><code>speech</code></a><a href="#chat"><code>chat</code></a>
         </aside>
@@ -573,6 +574,17 @@ story_planning:
               <dd>Minimum delay between playback changes. Default: <code>15</code>.</dd>
               <dt><code>style</code> <span class="type">string</span></dt>
               <dd>Default prompt direction for generated music.</dd>
+            </dl>
+          </section>
+
+          <section class="section" id="sound-effects">
+            <h2><code>sound_effects</code></h2>
+            <p>Configures live narration sound effects outside Adventure Mode. Provider and duration settings are
+              managed operationally in <code>app.yaml</code>.</p>
+            <dl class="options">
+              <dt><code>enabled</code> <span class="type">boolean</span></dt>
+              <dd>Enables <code>sound_effect_tool</code> and <code>stop_sound_effects</code> for the live agent.
+                Default: <code>false</code>.</dd>
             </dl>
           </section>
 

@@ -490,6 +490,10 @@ export function initializeTheaterCreation(): TheaterCreationController | null {
           getInput('cfgUseGeneratedMusic')?.checked ? 'true' : 'false',
         );
         formData.append(
+          'enable_sound_effects',
+          getInput('cfgSoundEffects')?.checked ? 'true' : 'false',
+        );
+        formData.append(
           'enable_image_generation',
           getInput('cfgImageGeneration')?.checked ? 'true' : 'false',
         );

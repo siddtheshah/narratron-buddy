@@ -63,6 +63,11 @@ music:
     switch_cooldown: 15
     style: "no lyrics, instrumental focus, steady volume, 90 second duration, loopable ambiance"
 
+sound_effects:
+    # Enables live narration sound effects (sound_effect_tool and stop_sound_effects)
+    # outside Adventure Mode. Operational provider settings are configured in app.yaml.
+    enabled: false
+
 # Normal narration only: configuration for notepad_tool.
 # Adventure Mode defines its sticky contracts and visibility in planning.yaml.
 notepad:

@@ -1,6 +1,4 @@
-/** A lightweight local onset-energy/autocorrelation estimate, not a downbeat detector.
- * See site_docs/sound_effects.md for research and accuracy limits.
- */
+/** A lightweight local onset-energy/autocorrelation estimate, not a downbeat detector. */
 export interface BeatGrid {
   readonly period: number;
   readonly phase: number;
