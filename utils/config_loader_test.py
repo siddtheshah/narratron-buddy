@@ -209,6 +209,15 @@ class TestConfigLoader(BaseTestCase):
         self.assertEqual(merged["speech"]["accent_augmentation"], False)
         self.assertEqual(merged["speech"]["gender_augmentation"], False)
 
+    def test_sound_effects_are_operational_app_settings(self) -> None:
+        merged = apply_app_config(
+            {"sound_effects": {"provider": "other", "duration_seconds": 99}},
+            {"sound_effects": {"enabled": True, "provider": "fal-sonilo-v1-1-sfx", "duration_seconds": 2}},
+        )
+        self.assertEqual(merged["sound_effects"], {
+            "enabled": True, "provider": "fal-sonilo-v1-1-sfx", "duration_seconds": 2,
+        })
+
     def test_app_config_top_level_accent_augmentation_overrides_speech_fields(self):
         config = get_theater_default_config()
         app_override = {

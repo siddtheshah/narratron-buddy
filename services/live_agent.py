@@ -16,6 +16,7 @@ from tools.image import ImageTools
 from tools.animation_tool import AnimationTools
 from providers.fal_qwen_layered_provider import FalQwenLayeredProvider
 from tools.music_tool import MusicTools, SUPPORTED_PLAYLIST_AUDIO_EXTENSIONS
+from tools.sound_effect_tool import SoundEffectTools
 from services.music_catalog import MusicCatalog
 from tools.observability_tool import ObservabilityTools
 from tools.story import StoryTool
@@ -34,8 +35,11 @@ from providers import (
     get_image_provider,
     get_text_response_provider,
     DecisionProvider,
+    DecisionProviderError,
     get_decision_provider,
     get_video_provider,
+    get_sound_effects_provider,
+    SoundEffectsProviderError,
 )
 # Preserve the model import used by existing Live smoke clients.
 from providers.gemini_live_agent_provider import DeveloperLiveGemini as DeveloperLiveGemini
@@ -93,6 +97,7 @@ Visuals are very important in adventure mode, so ensure that visual (image & ani
 {% else %}
 ## Storytelling Support
 After the orator completes a sentence, promptly stage requested visuals and fitting music. Prioritize current speech over previous imagery and notes. Never introduce story progression yourself.
+When available, use `sound_effect_tool` for a brief audible event or ongoing ambience that supports what the orator describes. Describe the sound; the tool decides whether it loops. Use `stop_sound_effects` when that ambience ends or the scene changes. Do not repeat a pending request; each viewer times the ready effect against their own music.
 Use the preloaded references for named characters and places.
 ## World and Scene Continuity
 Track the ongoing state of the world with notepad_tool.
@@ -404,6 +409,20 @@ def create_tool_bundle_for_session(
             reference_tools.lookup_character,
             reference_tools.clear_characters,
         ])
+
+        sound_config = config.get("sound_effects", {})
+        if sound_config.get("enabled", False):
+            try:
+                sound_provider = get_sound_effects_provider(str(sound_config.get("provider") or "fal-sonilo-v1-1-sfx"))
+                sound_decisions = get_decision_provider(str(sound_config.get("decision_provider") or "openai-decisions"))
+            except (SoundEffectsProviderError, DecisionProviderError, ValueError) as exc:
+                logger.warning("Sound effects tools unavailable: %s", exc)
+            else:
+                sound_tools = SoundEffectTools(
+                    theater, canvas_manager, provider=sound_provider, decision_provider=sound_decisions,
+                    duration_seconds=float(sound_config.get("duration_seconds", 2)),
+                )
+                tools.extend([sound_tools.sound_effect_tool, sound_tools.stop_sound_effects])
 
     game_config = config.get("game_tool") or {}
     if (

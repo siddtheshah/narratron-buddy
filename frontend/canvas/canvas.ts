@@ -85,6 +85,7 @@ import {
   type MusicStatePayload,
 } from './music-player.js';
 import { createNarrationPane } from './narration-pane.js';
+import { createSoundEffectsPlayer, type SoundEffectsState } from './sound-effects.js';
 import { createCanvasPinControl } from './pin-control.js';
 import { createCanvasScene, type SceneDialogueLine, type SceneTextSpan } from './scene.js';
 import { createSpeechReplayControls, type SpeechReplayControls } from './speech-replay.js';
@@ -175,6 +176,7 @@ interface CanvasLatestPayload extends LatestHistoryPayload {
   readonly hidden_stickies?: readonly HiddenStickyEntry[] | null;
   readonly viewer_collab_enabled?: boolean;
   readonly music?: MusicStatePayload | null;
+  readonly sound_effects?: SoundEffectsState | null;
 }
 
 interface CanvasStateSocketMessage {
@@ -733,6 +735,8 @@ musicPlayer = createMusicPlayer({
   },
 });
 
+const soundEffectsPlayer = createSoundEffectsPlayer({ getMusic: () => musicPlayer!.getPlaybackSnapshot() });
+
 const promptBtn = document.getElementById('prompt-toggle-btn');
 const agentActivity = createAgentActivityController({
   pcmBroadcastIndicator: document.getElementById('pcm-broadcast-indicator'),
@@ -1064,6 +1068,7 @@ async function fetchLatestImage(): Promise<void> {
       });
     }
 
+    soundEffectsPlayer.apply(data.sound_effects);
     historyPaging?.applyLatestState(data);
     const gameCanvasRevision = data.game_state?.canvas_revision;
     if (gameCanvasRevision !== undefined && gameCanvasRevision !== lastGameCanvasRevision) {

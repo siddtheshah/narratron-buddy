@@ -23,6 +23,7 @@ def remote_services(tmp_path: Path) -> Iterator[tuple[TestClient, MagicMock, Mag
     state.audio.current_music_id = "rain"
     state.audio.current_playlist_tracks = ["/audio/rain.mp3"]
     state.audio.music_paused = False
+    state.audio.sound_effects_payload.return_value = {"epoch": "session", "revision": 0, "events": [], "loop": None}
     state.story.committed_scene_speech_generation = 3
     state.ui.viewer_collab_enabled = True
     state.game.payload.return_value = None
@@ -135,6 +136,7 @@ def test_remote_returns_state_for_active_orator(
         "game_state": None,
         "music": {"music_id": "rain", "tracks": ["/audio/rain.mp3"], "paused": False},
         "committed_scene_speech_generation": 3,
+        "sound_effects": {"epoch": "session", "revision": 0, "events": [], "loop": None},
         "agent_thought": {"text": "", "time": 0.0, "highlighted": False},
         "avatar": {
             "enabled": False,

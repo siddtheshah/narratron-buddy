@@ -1,4 +1,5 @@
 // Watch is an independent listener, using the same music and speech as the canvas.
+import { createSoundEffectsPlayer, type SoundEffectsState } from '../canvas/sound-effects.js';
 
 export interface RemoteMusicState {
     readonly music_id?: string | null;
@@ -8,6 +9,7 @@ export interface RemoteMusicState {
 
 export interface RemoteAudioState {
     readonly music?: RemoteMusicState | null;
+    readonly sound_effects?: SoundEffectsState | null;
     readonly committed_scene_speech_generation?: number | null;
 }
 
@@ -53,6 +55,14 @@ export function initializeRemoteAudio({ frame, feedback, onError }: InitializeRe
     let speechQueue: QueuedRemoteSpeech[] = [];
     let feedbackTimer: number | undefined;
     const blocked = new Set<HTMLAudioElement>();
+    const soundEffects = createSoundEffectsPlayer({ getMusic: () => ({
+        track: music.currentSrc || music.src || null,
+        position: music.currentTime,
+        playbackRate: music.playbackRate,
+        playing: active && !music.paused && !music.ended && music.readyState >= 3 && music.volume > 0,
+        muted: muted || !active,
+        volume: music.volume,
+    }) });
 
     function renderMute(flash = false): void {
         frame.setAttribute('aria-label', muted ? 'Unmute canvas audio' : 'Mute canvas audio');
@@ -165,6 +175,7 @@ export function initializeRemoteAudio({ frame, feedback, onError }: InitializeRe
             }
             if (!playlistId || !musicState?.tracks?.length || musicState.paused) music.pause();
             else play(music);
+            soundEffects.apply(state.sound_effects);
         },
         enqueueSpeech(item: RemoteSpeechItem): void {
             if (!active || !item.audio_url || typeof item.speech_generation !== 'number' || !Number.isInteger(item.speech_generation)) return;

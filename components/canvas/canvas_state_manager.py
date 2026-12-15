@@ -458,6 +458,7 @@ class CanvasStateManager:
         visual = self.visual.payload()
         sticky_notes = self.notepad.get_present_sticky_notes()
         return {**visual, "music": self.audio.payload(), "music_pinned": self.audio.pinned,
+                "sound_effects": self.audio.sound_effects_payload(),
                 "music_orator_cursor": self.audio.payload().get("orator_cursor"),
                 "doodles_enabled": self.doodles.enabled,
                 "doodle_page_id": self.doodles.page_id,

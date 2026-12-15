@@ -57,6 +57,7 @@ class RemoteStatus(BaseModel):
     preview_url: str | None = None
     game_state: dict[str, JsonValue] | None = None
     music: RemoteMusicStatus
+    sound_effects: dict[str, JsonValue]
     committed_scene_speech_generation: int
     agent_thought: RemoteAgentThought = RemoteAgentThought()
     avatar: RemoteAvatarStatus = RemoteAvatarStatus()
@@ -192,6 +193,7 @@ def get_remote_status(theater_id: str, request: Request, response: Response) -> 
             paused=state.audio.music_paused,
         ),
         committed_scene_speech_generation=state.story.committed_scene_speech_generation,
+        sound_effects=state.audio.sound_effects_payload(),
         agent_thought=RemoteAgentThought(
             text=state.tool_response.current_agent_thought,
             time=state.tool_response.current_agent_thought_time,

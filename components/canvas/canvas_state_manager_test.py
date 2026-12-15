@@ -72,6 +72,7 @@ def test_manager_serializes_components_and_bundles_their_canvas_payload(tmp_path
     manager.visual.shown_image_path = "C:/art/moon.png"
     manager.visual.shown_image_prompt = "Moonlit harbor"
     manager.audio.update_music("night", ["night.mp3"])
+    manager.audio.publish_sound_effect("/bell.mp3", loop=False)
     manager.ui.upsert_surface({"surface_id": "hud", "messages": []})
     manager.story.narration = "A bell rings."
 
@@ -85,6 +86,8 @@ def test_manager_serializes_components_and_bundles_their_canvas_payload(tmp_path
     assert latest["latest"] == "/theaters/moon/moon.png"
     assert latest["interactive_surfaces"] == [{"surface_id": "hud", "messages": []}]
     assert latest["narration"] == "A bell rings."
+    assert latest["sound_effects"]["events"][0]["url"] == "/bell.mp3"
+    assert "sound_effects" not in saved["canvas_state"]
 
 
 def test_manager_hydrates_each_persisted_component(tmp_path: Path) -> None:
@@ -111,6 +114,17 @@ def test_manager_hydrates_each_persisted_component(tmp_path: Path) -> None:
     assert page_doodles is not None and not page_doodles.enabled
     reloaded = CanvasStateManager(theater_manager.theater("restored"))
     assert reloaded.get_latest_state()["history"][0]["page_id"] == page["page_id"]
+
+
+def test_canvas_reset_replaces_audio_epoch_and_discards_transient_effects(tmp_path: Path) -> None:
+    manager = CanvasStateManager(FakeTheaterManager(tmp_path).theater("effects"))
+    manager.audio.publish_sound_effect("/rain.mp3", loop=True)
+    previous = manager.get_latest_state()["sound_effects"]
+    manager.reset()
+    current = manager.get_latest_state()["sound_effects"]
+    assert current["epoch"] != previous["epoch"]
+    assert current["revision"] == 0
+    assert current["loop"] is None and current["events"] == []
 
 
 def test_manager_hydrates_from_legacy_theater_state_json(tmp_path: Path) -> None:

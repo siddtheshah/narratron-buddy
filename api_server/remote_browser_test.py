@@ -68,6 +68,12 @@ def remote_page(ensure_browser_assets: None, offline_browser_contexts: list[str]
                     "frontend/static/generated/remote/remote-audio.js",
                     "text/javascript",
                 ),
+                "/static/generated/canvas/sound-effects.js": (
+                    "frontend/static/generated/canvas/sound-effects.js", "text/javascript",
+                ),
+                "/static/generated/canvas/beat-sync.js": (
+                    "frontend/static/generated/canvas/beat-sync.js", "text/javascript",
+                ),
                 "/static/generated/shared/story-log-inspector.js": (
                     "frontend/static/generated/shared/story-log-inspector.js",
                     "text/javascript",

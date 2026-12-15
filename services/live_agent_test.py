@@ -46,6 +46,32 @@ def make_test_theater(theater_id: str, config: dict, tmp_path: Optional[Path] = 
 
 
 class TestCreateAgent(unittest.TestCase):
+    @patch("services.live_agent.StoryTool")
+    @patch("services.live_agent.get_text_response_provider")
+    @patch("services.live_agent.get_sound_effects_provider")
+    @patch("services.live_agent.get_decision_provider")
+    def test_sound_effects_only_registered_outside_adventures(
+        self, decision_provider: MagicMock, sound_provider: MagicMock,
+        text_provider: MagicMock, story_tool: MagicMock,
+    ) -> None:
+        for enabled, adventure in ((True, False), (True, True), (False, False)):
+            sound_provider.reset_mock()
+            with TemporaryDirectory() as directory:
+                config = {
+                    "sound_effects": {"enabled": enabled, "provider": "fal-sonilo-v1-1-sfx", "duration_seconds": 2},
+                    "story_planning": {"adventure_mode": adventure},
+                    "visuals": {"model": "hybrid-flux-gemini"},
+                    "music": {"provider": "lyria"},
+                }
+                theater = make_test_theater("effects", config, Path(directory))
+                bundle = create_tool_bundle_for_session(
+                    theater, music_catalog=self.music_catalog, canvas_manager=CanvasStateManager(theater),
+                )
+                names = {tool.name for tool in bundle.tools}
+                assert ("sound_effect_tool" in names) is (enabled and not adventure)
+                assert ("stop_sound_effects" in names) is (enabled and not adventure)
+                assert sound_provider.call_count == int(enabled and not adventure)
+
     @patch("services.live_agent.get_text_response_provider")
     @patch("services.live_agent.StoryTool")
     def test_game_tools_require_opt_in_valid_package_and_non_adventure_mode(
