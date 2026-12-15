@@ -365,6 +365,15 @@ class TestPaymentsFlow(BaseTestCase):
         self.assertAlmostEqual(res.json()["calculation"]["usage_credits"], 1.0)
         self.assertEqual(res.json()["interactive_canvas_credit_rate"], 0.25)
 
+    def test_pricing_endpoint_includes_sound_effects(self) -> None:
+        res = self.client.get("/api/pricing?sound_effects_used=5")
+        self.assertEqual(res.status_code, 200)
+        self.assertAlmostEqual(res.json()["calculation"]["usage_credits"], 1.0)
+        self.assertAlmostEqual(res.json()["sound_effect_credit_rate"], 0.2)
+
+        bad_res = self.client.get("/api/pricing?sound_effects_used=-1")
+        self.assertEqual(bad_res.status_code, 400)
+
 
 
 if __name__ == "__main__":

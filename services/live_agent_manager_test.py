@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call as mock_call, patch
 
@@ -154,12 +154,14 @@ def test_usage_debits_only_owner_across_baton_handoff(
     session.record_story_plan_completed()
     session.record_interactive_canvas_used()
     session.record_layered_animation_created("animation")
+    session.record_sound_effect_used("/theaters/billing_stage/output/sound_effects/boom.mp3")
 
     owner_after = database.get_user_by_id(owner_id)
     tool_calls = 3 if bill_before_handoff else 2
     expected_cost = database.pricing_controller.calculate_usage_cost(
         live_agent_tool_calls=tool_calls, images_created=1, music_created=1, story_plans=1,
         character_voiced_turns=1, interactive_canvas_used=1, layered_animations_created=1,
+        sound_effects_used=1,
     )
     assert owner_after["credits"] == pytest.approx(50.0 - expected_cost)
     assert owner_after["total_live_agent_tool_calls"] == tool_calls
@@ -168,6 +170,7 @@ def test_usage_debits_only_owner_across_baton_handoff(
     assert owner_after["total_story_plans"] == 1
     assert owner_after["total_character_voiced_turns"] == 1
     assert owner_after["total_interactive_canvas_used"] == 1
+    assert owner_after["total_sound_effects_used"] == 1
     assert database.get_user_by_id(orator_id) == orator_before
     assert session.get_usage()["owner_user_id"] == owner_id
     assert session.active_controller_user_id == orator_id
@@ -1983,6 +1986,15 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         kwargs = mock_db.record_user_usage.call_args.kwargs
         self.assertEqual(kwargs["user_id"], 123)
         self.assertEqual(kwargs["interactive_canvas_used"], 1)
+        self.assertEqual(kwargs["sound_effects_used"], 0)
+        mock_db.record_user_usage.reset_mock()
+
+        # 4b. Record sound effect used -> triggers immediate flush
+        session.record_sound_effect_used("/theaters/test_usage/output/sound_effects/boom.mp3")
+        self.assertEqual(session.sound_effects_used_count, 1)
+        kwargs = mock_db.record_user_usage.call_args.kwargs
+        self.assertEqual(kwargs["user_id"], 123)
+        self.assertEqual(kwargs["sound_effects_used"], 1)
         mock_db.record_user_usage.reset_mock()
 
         # 5. Check get_usage dictionary
@@ -1993,12 +2005,44 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         self.assertEqual(usage["music_created"], 1)
         self.assertEqual(usage["story_plans"], 0)
         self.assertEqual(usage["interactive_canvas_used"], 1)
+        self.assertEqual(usage["sound_effects_used"], 1)
 
         session.record_story_plan_completed()
         self.assertEqual(session.story_plans_count, 1)
         kwargs = mock_db.record_user_usage.call_args.kwargs
         self.assertEqual(kwargs["story_plans"], 1)
         self.assertEqual(usage["total_audio_bytes"], 96000)
+
+    def test_sound_effect_tool_callback_records_and_flushes_usage(self) -> None:
+        class FakeSoundEffectTools:
+            def __init__(self) -> None:
+                self.on_sound_effect_used: Callable[[str], None] | None = None
+
+            def sound_effect_tool(self, prompt: str) -> str:
+                return prompt
+
+        sound_tools = FakeSoundEffectTools()
+        mock_db = MagicMock()
+        mock_db.get_deployment.return_value = {"user_id": 123}
+        mock_db.record_user_usage.return_value = {"credits": 9.8}
+        mock_runner = MagicMock()
+        mock_runner.agent = MagicMock(
+            tools=[SimpleNamespace(name="sound_effect_tool", func=sound_tools.sound_effect_tool)]
+        )
+        mock_runner.session_service = MagicMock()
+        session = LiveAgentSession(
+            canvas_state_manager=canvas_observability_fixture(),
+            theater_id="test_sfx_usage",
+            runner=mock_runner,
+            tool_bundle=MagicMock(),
+            database_manager=mock_db,
+        )
+        self.assertIsNotNone(sound_tools.on_sound_effect_used)
+        sound_tools.on_sound_effect_used("/theaters/test_sfx_usage/output/sound_effects/chime.mp3")
+        self.assertEqual(session.sound_effects_used_count, 1)
+        kwargs = mock_db.record_user_usage.call_args.kwargs
+        self.assertEqual(kwargs["user_id"], 123)
+        self.assertEqual(kwargs["sound_effects_used"], 1)
 
     def test_completed_image_flushes_usage_after_agent_failure(self):
         class ImageTools:

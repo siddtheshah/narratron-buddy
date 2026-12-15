@@ -8,6 +8,7 @@ DEFAULT_ADVENTURE_MODE_TOKENS_PER_CALL = 4000
 DEFAULT_ADVENTURE_MODE_CALLS_PER_MINUTE = 5.0
 DEFAULT_CHARACTER_VOICING_TURN_CREDIT_RATE = 0.25
 DEFAULT_INTERACTIVE_CANVAS_CREDIT_RATE = 0.25
+DEFAULT_SOUND_EFFECT_CREDIT_RATE = 0.2
 DEFAULT_THEATER_EDITOR_ASSISTANT_CREDIT_RATE = 0.1
 # AnimationTools emits its completion event only after a playable animation
 # manifest has been written.  This rate therefore applies once per successful
@@ -31,6 +32,7 @@ class PricingController:
         character_voicing_turn_credit_rate: Optional[float] = None,
         interactive_canvas_credit_rate: Optional[float] = None,
         layered_animation_credit_rate: Optional[float] = None,
+        sound_effect_credit_rate: Optional[float] = None,
         theater_editor_assistant_credit_rate: Optional[float] = None,
         live_agent_tool_call_credit_rate: Optional[float] = None,
     ) -> None:
@@ -72,6 +74,13 @@ class PricingController:
             if layered_animation_credit_rate is not None
             else DEFAULT_LAYERED_ANIMATION_CREDIT_RATE
         )
+        self.sound_effect_credit_rate = (
+            sound_effect_credit_rate
+            if sound_effect_credit_rate is not None
+            else DEFAULT_SOUND_EFFECT_CREDIT_RATE
+        )
+        if self.sound_effect_credit_rate < 0:
+            raise ValueError("sound_effect_credit_rate must be non-negative.")
         self.theater_editor_assistant_credit_rate = (
             theater_editor_assistant_credit_rate
             if theater_editor_assistant_credit_rate is not None
@@ -149,6 +158,15 @@ class PricingController:
                 ],
                 DEFAULT_LAYERED_ANIMATION_CREDIT_RATE,
             ),
+            sound_effect_credit_rate=_get_float_env(
+                [
+                    "SOUND_EFFECT_CREDIT_RATE",
+                    "PRICING_SOUND_EFFECT_CREDIT_RATE",
+                    "SOUND_EFFECTS_CREDIT_RATE",
+                    "PRICING_SOUND_EFFECTS_CREDIT_RATE",
+                ],
+                DEFAULT_SOUND_EFFECT_CREDIT_RATE,
+            ),
         )
 
     def get_rates(self) -> Dict[str, float]:
@@ -171,6 +189,7 @@ class PricingController:
             "interactive_canvas_tool_credit_rate": self.interactive_canvas_credit_rate,
             "layered_animation_credit_rate": self.layered_animation_credit_rate,
             "layered_animation_tool_credit_rate": self.layered_animation_credit_rate,
+            "sound_effect_credit_rate": self.sound_effect_credit_rate,
             "theater_editor_assistant_credit_rate": self.theater_editor_assistant_credit_rate,
         }
 
@@ -184,9 +203,10 @@ class PricingController:
         character_voiced_turns: int = 0,
         interactive_canvas_used: int = 0,
         layered_animations_created: int = 0,
+        sound_effects_used: int = 0,
         live_agent_tool_calls: int = 0,
     ) -> float:
-        """Calculate total credit cost for voice, image, music, story-planning/adventure-mode, interactive canvas, and layered animation usage."""
+        """Calculate total credit cost for voice, image, music, story-planning/adventure-mode, interactive canvas, layered animation, and sound effect usage."""
         if (
             live_agent_tool_calls < 0
             or voice_minutes < 0
@@ -197,9 +217,10 @@ class PricingController:
             or character_voiced_turns < 0
             or interactive_canvas_used < 0
             or layered_animations_created < 0
+            or sound_effects_used < 0
         ):
             raise ValueError(
-                "Usage parameters (voice_minutes, images_created, music_created, story_plans, adventure_actions, character_voiced_turns, interactive_canvas_used, layered_animations_created, live_agent_tool_calls) must be non-negative."
+                "Usage parameters (voice_minutes, images_created, music_created, story_plans, adventure_actions, character_voiced_turns, interactive_canvas_used, layered_animations_created, sound_effects_used, live_agent_tool_calls) must be non-negative."
             )
         total_story_plans = story_plans + adventure_actions
         return (
@@ -211,6 +232,7 @@ class PricingController:
             + (character_voiced_turns * self.character_voicing_turn_credit_rate)
             + (interactive_canvas_used * self.interactive_canvas_credit_rate)
             + (layered_animations_created * self.layered_animation_credit_rate)
+            + (sound_effects_used * self.sound_effect_credit_rate)
         )
 
     def calculate_adventure_mode_cost(

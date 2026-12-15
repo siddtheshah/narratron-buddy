@@ -1,6 +1,7 @@
 """Live narration effects, with catalog reuse, internal loop selection and browser-owned timing."""
 
 import asyncio
+from collections.abc import Callable
 import logging
 import math
 import shutil
@@ -42,8 +43,13 @@ class SoundEffectTools:
         self.decision_provider = decision_provider
         self.sound_effects_catalog = sound_effects_catalog
         self.duration_seconds = duration_seconds
+        self.on_sound_effect_used: Callable[[str], None] | None = None
         self._generating = False
         self._generation = 0
+
+    def _notify_sound_effect_used(self, url: str) -> None:
+        if self.on_sound_effect_used is not None:
+            self.on_sound_effect_used(url)
 
     def _decide_loop(self, prompt: str) -> bool:
         return self.decision_provider.check_predicate(
@@ -114,6 +120,7 @@ class SoundEffectTools:
                 self.theater.storage_changed()
                 url = f"/theaters/{self.theater.theater_id}/output/sound_effects/{filename}"
                 self.canvas_manager.audio.publish_sound_effect(url, loop=loop)
+                self._notify_sound_effect_used(url)
                 logger.debug(
                     "[SoundEffectTools] Reused catalog sound effect id=%s score=%.2f for theater=%s as %s",
                     match["id"],
@@ -151,6 +158,7 @@ class SoundEffectTools:
             self.theater.storage_changed()
             url = f"/theaters/{self.theater.theater_id}/output/sound_effects/{filename}"
             self.canvas_manager.audio.publish_sound_effect(url, loop=loop)
+            self._notify_sound_effect_used(url)
             return "Sound effect ready. Each viewer will synchronize playback with their local music."
         except (SoundEffectsProviderError, DecisionProviderError, OSError, ValueError):
             logger.exception("Sound effect generation failed for theater %s", self.theater.theater_id)

@@ -233,6 +233,7 @@ async function setupDeployHarness(
             interactive_canvas_credit_rate: 1.0,
             image_credit_rate: 4.0,
             music_credit_rate: 2.0,
+            sound_effect_credit_rate: 0.2,
             layered_animation_credit_rate: 6.5,
             storage_gb_daily_rate: 0.1,
             calculation: { usage_credits: 10, storage_credits: 3 },

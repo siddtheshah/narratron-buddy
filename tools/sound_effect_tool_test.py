@@ -83,6 +83,8 @@ def make_tools(
 @pytest.mark.parametrize("loop", [False, True])
 async def test_effect_is_decided_generated_saved_indexed_and_published(tmp_path: Path, loop: bool) -> None:
     tools, provider, decisions, catalog = make_tools(tmp_path, loop=loop)
+    billed: list[str] = []
+    tools.on_sound_effect_used = billed.append
     assert "ready" in await tools.sound_effect_tool("  Rain on the roof  ")
     catalog.find_match.assert_called_once_with("Rain on the roof")
     request = provider.generate.call_args.args[0]
@@ -103,6 +105,7 @@ async def test_effect_is_decided_generated_saved_indexed_and_published(tmp_path:
         assert state["events"][0]["url"] == expected
         assert state["loop"] is None
     assert tools.theater.storage_changed.call_count == 1
+    assert billed == [expected]
 
 
 @pytest.mark.asyncio
@@ -119,6 +122,8 @@ async def test_catalog_hit_reuses_clip_without_generating(tmp_path: Path, loop: 
         "path": cached_clip,
     }
     tools, provider, decisions, _ = make_tools(tmp_path, loop=loop, catalog=catalog)
+    billed: list[str] = []
+    tools.on_sound_effect_used = billed.append
     response = await tools.sound_effect_tool("  distant thunder rumble  ")
     assert "ready" in response
     assert "reused" in response
@@ -138,6 +143,7 @@ async def test_catalog_hit_reuses_clip_without_generating(tmp_path: Path, loop: 
         assert state["events"][0]["url"] == expected
         assert state["loop"] is None
     assert tools.theater.storage_changed.call_count == 1
+    assert billed == [expected]
 
 
 @pytest.mark.asyncio
@@ -169,6 +175,8 @@ async def test_catalog_lookup_reuses_previously_generated_sound(tmp_path: Path) 
 @pytest.mark.parametrize("failure", [DecisionProviderError("offline"), SoundEffectsProviderError("offline")])
 async def test_failures_do_not_publish(tmp_path: Path, failure: RuntimeError) -> None:
     tools, provider, decisions, catalog = make_tools(tmp_path)
+    billed: list[str] = []
+    tools.on_sound_effect_used = billed.append
     decisions.check_predicate.side_effect = failure
     assert (await tools.sound_effect_tool("Bell")).startswith("Error:")
     provider.generate.assert_not_called()
@@ -179,11 +187,14 @@ async def test_failures_do_not_publish(tmp_path: Path, failure: RuntimeError) ->
     assert (await tools.sound_effect_tool("Bell")).startswith("Error:")
     catalog.add.assert_not_called()
     assert tools.canvas_manager.audio.sound_effects_payload()["events"] == []
+    assert billed == []
 
 
 @pytest.mark.asyncio
 async def test_stop_cancels_pending_generation_and_duplicate_is_rejected(tmp_path: Path) -> None:
     tools, provider, decisions, catalog = make_tools(tmp_path)
+    billed: list[str] = []
+    tools.on_sound_effect_used = billed.append
     entered = Event()
     release = Event()
 
@@ -204,6 +215,7 @@ async def test_stop_cancels_pending_generation_and_duplicate_is_rejected(tmp_pat
     assert stopped["events"] == [] and stopped["loop"] is None
     assert not (tmp_path / "sound_effects").exists()
     catalog.add.assert_not_called()
+    assert billed == []
 
 
 @pytest.mark.asyncio

@@ -46,6 +46,7 @@ export interface PricingRatesResponse {
   readonly interactive_canvas_credit_rate?: number;
   readonly image_credit_rate: number;
   readonly music_credit_rate?: number;
+  readonly sound_effect_credit_rate?: number;
   readonly layered_animation_credit_rate?: number;
   readonly storage_gb_daily_rate: number;
   readonly calculation?: PricingCalculation;
@@ -1001,6 +1002,12 @@ export function initializeTheaterCreation(): TheaterCreationController | null {
       const musicRate = data.music_credit_rate || 2.0;
       setRate('rateMusic', musicRate.toFixed(1));
       setRate('rateMusicUsd', `$${(musicRate * data.usd_per_credit).toFixed(2)}`);
+      const soundEffectRate = data.sound_effect_credit_rate ?? 0.2;
+      setRate('rateSoundEffect', soundEffectRate.toFixed(1));
+      setRate(
+        'rateSoundEffectUsd',
+        `$${(soundEffectRate * data.usd_per_credit).toFixed(2)}`,
+      );
       const layeredAnimationRate = data.layered_animation_credit_rate ?? 6.5;
       setRate('rateLayeredAnimation', layeredAnimationRate.toFixed(1));
       setRate(

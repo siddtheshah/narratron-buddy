@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
     total_story_plans INTEGER NOT NULL DEFAULT 0,
     total_character_voiced_turns INTEGER NOT NULL DEFAULT 0,
     total_interactive_canvas_used INTEGER NOT NULL DEFAULT 0,
+    total_sound_effects_used INTEGER NOT NULL DEFAULT 0,
     mic_sensitivity DOUBLE PRECISION NOT NULL DEFAULT 0.5,
     bio TEXT NOT NULL DEFAULT '',
     stats_visible BOOLEAN NOT NULL DEFAULT FALSE,
@@ -50,6 +51,7 @@ CREATE INDEX IF NOT EXISTS user_blocks_blocked_idx ON user_blocks(blocked_user_i
 ALTER TABLE users ADD COLUMN IF NOT EXISTS total_live_agent_tool_calls INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS total_character_voiced_turns INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS total_interactive_canvas_used INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS total_sound_effects_used INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS age_attested_at TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS age_attestation_version TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banned_at TEXT;
@@ -187,6 +189,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
     character_voiced_turns INTEGER NOT NULL DEFAULT 0,
     interactive_canvas_used INTEGER NOT NULL DEFAULT 0,
     layered_animations_created INTEGER NOT NULL DEFAULT 0,
+    sound_effects_used INTEGER NOT NULL DEFAULT 0,
     live_agent_tool_calls INTEGER NOT NULL DEFAULT 0,
     credit_cost DOUBLE PRECISION NOT NULL,
     created_at TEXT NOT NULL
@@ -196,6 +199,7 @@ ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS live_agent_tool_calls INTEGER 
 ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS character_voiced_turns INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS interactive_canvas_used INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS layered_animations_created INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS sound_effects_used INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
     token TEXT PRIMARY KEY,
