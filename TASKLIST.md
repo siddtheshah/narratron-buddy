@@ -131,7 +131,7 @@ effects into the rest of the application yet.
 - [x] [Completed: Codex] Set up a Sound Effects benchmark in `testlab`.
   - Add a sound effects benchmark module under `testlab/benchmarks/` (mirroring `testlab/benchmarks/music_benchmark.py`) and wire it into `testlab` (`testlab/server.py` and `testlab/frontend/`) for prompt evaluation, latency measurement, and audio playback without integrating into the main app.
   - Include unit tests for the benchmark runner and `testlab` endpoints.
-- [ ] Wire up a FAL sound effects model as a `SoundEffectsProvider` and connect it to the `testlab` benchmark.
+- [ ] [Claimed: Codex | Deadline: 2026-12-15T05:28:30Z] Wire up a FAL sound effects model as a `SoundEffectsProvider` and connect it to the `testlab` benchmark.
   - Implement a FAL-backed `SoundEffectsProvider` in `providers/` (using `FAL_API_KEY` and following existing `providers/fal_*` conventions), register it in `providers/registry.py`, and expose it in the `testlab` sound effects benchmark so it can be tried out.
   - Include unit tests with mocked HTTP responses covering request payloads, audio download/decoding, and error handling.
 
