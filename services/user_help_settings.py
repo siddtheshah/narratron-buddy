@@ -26,6 +26,7 @@ FEATURES: dict[str, str] = {
     "story_planning.auto_begin": "automatic opening scene",
     "story_planning.character_voicing": "character voices",
     "story_planning.narration_voicing": "scene narration voices",
+    "story_planning.sound_effects": "adventure sound effects",
     "story_planning.text_beautification": "text effects",
     "user_help.enabled": "agent help tool",
 }

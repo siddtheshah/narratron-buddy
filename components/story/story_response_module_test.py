@@ -1355,6 +1355,74 @@ class TestStoryResponseLoreDecisionProvider(unittest.TestCase):
                 decision_provider=None,  # type: ignore[arg-type]
             )
 
+    def test_extract_sound_effect_cue_strips_brackets_and_cleans_spacing(self) -> None:
+        from components.story.story_response_module import extract_sound_effect_cue
+
+        cleaned, cue = extract_sound_effect_cue(
+            "The oak door slams <heavy oak door slamming shut> behind you."
+        )
+        self.assertEqual(cleaned, "The oak door slams behind you.")
+        self.assertEqual(cue, "heavy oak door slamming shut")
+
+        cleaned_start, cue_start = extract_sound_effect_cue(
+            "<distant thunder crack> Rain lashes the stone courtyard."
+        )
+        self.assertEqual(cleaned_start, "Rain lashes the stone courtyard.")
+        self.assertEqual(cue_start, "distant thunder crack")
+
+        cleaned_punct, cue_punct = extract_sound_effect_cue(
+            "The glass shatters <glass shattering>."
+        )
+        self.assertEqual(cleaned_punct, "The glass shatters.")
+        self.assertEqual(cue_punct, "glass shattering")
+
+        cleaned_multi, cue_multi = extract_sound_effect_cue(
+            "<first cue> Sparks fly <second cue>!"
+        )
+        self.assertEqual(cleaned_multi, "Sparks fly!")
+        self.assertEqual(cue_multi, "first cue")
+
+        cleaned_none, cue_none = extract_sound_effect_cue("The hall is silent.")
+        self.assertEqual(cleaned_none, "The hall is silent.")
+        self.assertIsNone(cue_none)
+
+    def test_sound_effects_config_controls_instructions_and_cleans_narration(self) -> None:
+        self.theater.config.return_value = {
+            "story_planning": {"adventure_mode": True, "sound_effects": True}
+        }
+        module = StoryResponseModule(
+            theater=self.theater,
+            canvas_manager=self.canvas_manager,
+            lore_library=self.lore_library,
+            reference_manager=self.reference_manager,
+            text_response_provider=self.provider,
+            decision_provider=MagicMock(spec=DecisionProvider),
+        )
+        instruction = module._build_responder_instruction()
+        self.assertIn("**Sound Effects**", instruction)
+        self.assertIn("<heavy oak door slamming shut>", instruction)
+
+        self.provider.generate.return_value = TextResponseResult(
+            text="",
+            parsed={
+                "narration": "The iron portcullis crashes down <heavy iron gate slamming shut> behind you.",
+                "dialogue": [{"speaker": "Mara", "text": "We have to find another exit!", "kind": "speech"}],
+                "manifested_characters": ["Mara"],
+                "planning_signals": [],
+                "proposed_factual_changes": [],
+            },
+            provider="mock",
+            model="mock",
+        )
+        result = module._resolve_user_action("I sprint through the archway.", publish=True)
+        self.assertEqual(result["narration"], "The iron portcullis crashes down behind you.")
+        self.assertEqual(result["sound_effect"], "heavy iron gate slamming shut")
+        self.canvas_manager.story.set_scene.assert_called_once_with(
+            "The iron portcullis crashes down behind you.",
+            [{"speaker": "Mara", "text": "We have to find another exit!", "kind": "speech"}],
+            sound_effect="heavy iron gate slamming shut",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

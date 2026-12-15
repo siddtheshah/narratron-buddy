@@ -103,6 +103,12 @@ story_planning:
     # When Adventure Mode NPC dialogue is enabled, synthesize each spoken line
     # with a stable, automatically assigned application-level speech voice.
     character_voicing: false
+    # When enabled, synthesize scene narration alongside character dialogue lines.
+    narration_voicing: false
+    # When enabled in Adventure Mode, allow the story responder to cue sound
+    # effects in narration using <sound effect> syntax, gated and ordered by a
+    # decision provider alongside synthesized speech.
+    sound_effects: false
     # In Adventure Mode, apply dynamic visual text effects (vibrating,
     # glitch, flame, fonts) to high-energy spans using TextBeautifier.
     text_beautification: true

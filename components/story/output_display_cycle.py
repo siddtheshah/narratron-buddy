@@ -21,6 +21,7 @@ class StoryOutput(BaseModel):
     sequence: int
     narration: str
     dialogue: list[dict[str, JsonValue]] = Field(default_factory=list)
+    sound_effect: str | None = None
 
 
 class OutputCheckpoint(BaseModel):
@@ -55,7 +56,14 @@ class StoryOutputDisplayCycle:
         self._timer_revision = 0
         self._closed = False
 
-    def submit(self, narration: str, dialogue: list[dict[str, JsonValue]], sequence: int | None = None) -> None:
+    def submit(
+        self,
+        narration: str,
+        dialogue: list[dict[str, JsonValue]],
+        sequence: int | None = None,
+        *,
+        sound_effect: str | None = None,
+    ) -> None:
         with self._condition:
             if self._closed:
                 logger.warning("[StoryOutputDisplayCycle] submit rejected (seq=%s): cycle is closed", sequence)
@@ -69,7 +77,12 @@ class StoryOutputDisplayCycle:
                 )
                 return
             if position > self._checkpoint.accepted_sequence:
-                pending = StoryOutput(sequence=position, narration=narration, dialogue=dialogue)
+                pending = StoryOutput(
+                    sequence=position,
+                    narration=narration,
+                    dialogue=dialogue,
+                    sound_effect=sound_effect,
+                )
                 self._checkpoint.accepted_sequence = position
                 self._checkpoint.pending = pending
                 logger.debug(

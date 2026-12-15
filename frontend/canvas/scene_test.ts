@@ -642,3 +642,145 @@ test('canvas.html mixes incoming voice narration with playing music without inte
   expect(afterSpeechAdvance.musicPauseCalls).toBe(0);
   expect(afterSpeechAdvance.musicCurrentTime).toBeGreaterThanOrEqual(duringSpeech.musicCurrentTime);
 });
+
+test('canvas plays narration, sound effect, and dialogue strictly in delivered order', async ({
+  canvas,
+  page,
+}) => {
+  await page.addInitScript({ content: installMockAudioScript() });
+
+  let stateSocket: WebSocketRoute | null = null;
+  let latestPayload: Record<string, unknown> = {
+    latest: '',
+    time: 1,
+    viewer_collab_enabled: true,
+    scene_dialogue: [{ speaker: 'Mara', text: 'We are trapped!', kind: 'speech' }],
+    narration: 'The iron gate crashes down behind you.',
+    committed_scene_speech_generation: 1,
+  };
+
+  await canvas.openCanvas({
+    isOrator: true,
+    localStorage: {
+      narratron_music_muted: 'false',
+    },
+    apiRoutes: {
+      '/api/latest': async (route) => {
+        await route.fulfill({ json: latestPayload });
+      },
+    },
+    onWebSocket: (ws) => {
+      if (new URL(ws.url()).pathname === '/ws/canvas-state') {
+        stateSocket = ws;
+        ws.send(JSON.stringify({ type: 'state_ready' }));
+      }
+    },
+  });
+
+  await expect.poll(() => stateSocket !== null).toBe(true);
+
+  // Scene 1: narration -> sound effect -> dialogue (before_dialogue placement).
+  stateSocket!.send(
+    JSON.stringify({
+      type: 'scene_speech_ready',
+      speaker: 'Narrator',
+      audio_url: '/speech/gen1-narration.mp3',
+      speech_generation: 1,
+    }),
+  );
+  stateSocket!.send(
+    JSON.stringify({
+      type: 'scene_speech_ready',
+      kind: 'sound_effect',
+      speaker: 'Sound Effect',
+      sound_effect: 'heavy iron gate slamming shut',
+      audio_url: '/speech/gen1-sfx.mp3',
+      speech_generation: 1,
+    }),
+  );
+  stateSocket!.send(
+    JSON.stringify({
+      type: 'scene_speech_ready',
+      speaker: 'Mara',
+      audio_url: '/speech/gen1-dialogue.mp3',
+      speech_generation: 1,
+    }),
+  );
+
+  // Advance through each clip sequentially via onended.
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as AudioTrackingWindow).__playedAudio.map((a) => a.src)))
+    .toEqual(['/speech/gen1-narration.mp3']);
+
+  await page.evaluate(() => {
+    const audios = (window as unknown as AudioTrackingWindow).__playedAudio;
+    audios[0].onended?.();
+  });
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as AudioTrackingWindow).__playedAudio.map((a) => a.src)))
+    .toEqual(['/speech/gen1-narration.mp3', '/speech/gen1-sfx.mp3']);
+
+  await page.evaluate(() => {
+    const audios = (window as unknown as AudioTrackingWindow).__playedAudio;
+    audios[1].onended?.();
+  });
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as AudioTrackingWindow).__playedAudio.map((a) => a.src)))
+    .toEqual(['/speech/gen1-narration.mp3', '/speech/gen1-sfx.mp3', '/speech/gen1-dialogue.mp3']);
+
+  // Scene 2: narration -> dialogue -> sound effect (after_dialogue placement).
+  latestPayload = {
+    ...latestPayload,
+    time: 2,
+    narration: 'Storm clouds gather over the spire.',
+    scene_dialogue: [{ speaker: 'Mara', text: 'Watch the sky.', kind: 'speech' }],
+    committed_scene_speech_generation: 2,
+  };
+  stateSocket!.send(JSON.stringify({ type: 'state_changed', domains: ['latest'] }));
+  stateSocket!.send(
+    JSON.stringify({
+      type: 'scene_speech_ready',
+      speaker: 'Narrator',
+      audio_url: '/speech/gen2-narration.mp3',
+      speech_generation: 2,
+    }),
+  );
+  stateSocket!.send(
+    JSON.stringify({
+      type: 'scene_speech_ready',
+      speaker: 'Mara',
+      audio_url: '/speech/gen2-dialogue.mp3',
+      speech_generation: 2,
+    }),
+  );
+  stateSocket!.send(
+    JSON.stringify({
+      type: 'scene_speech_ready',
+      kind: 'sound_effect',
+      speaker: 'Sound Effect',
+      sound_effect: 'distant thunder crack',
+      audio_url: '/speech/gen2-sfx.mp3',
+      speech_generation: 2,
+    }),
+  );
+
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as AudioTrackingWindow).__playedAudio.slice(3).map((a) => a.src)))
+    .toEqual(['/speech/gen2-narration.mp3']);
+
+  await page.evaluate(() => {
+    const audios = (window as unknown as AudioTrackingWindow).__playedAudio;
+    audios[3].onended?.();
+  });
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as AudioTrackingWindow).__playedAudio.slice(3).map((a) => a.src)))
+    .toEqual(['/speech/gen2-narration.mp3', '/speech/gen2-dialogue.mp3']);
+
+  await page.evaluate(() => {
+    const audios = (window as unknown as AudioTrackingWindow).__playedAudio;
+    audios[4].onended?.();
+  });
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as AudioTrackingWindow).__playedAudio.slice(3).map((a) => a.src)))
+    .toEqual(['/speech/gen2-narration.mp3', '/speech/gen2-dialogue.mp3', '/speech/gen2-sfx.mp3']);
+});

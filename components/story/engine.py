@@ -61,6 +61,7 @@ class StoryResponseOutput(BaseModel):
     dialogue: list[dict[str, JsonValue]] = Field(default_factory=list)
     die_rolls: list[dict[str, JsonValue]] = Field(default_factory=list)
     scene_reference: Optional[str] = None
+    sound_effect: str | None = None
     proposed_factual_changes: list[ProposedFactChange] = Field(default_factory=list)
     planning_request: str | None = None
 

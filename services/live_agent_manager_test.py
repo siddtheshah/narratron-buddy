@@ -914,6 +914,62 @@ class TestLiveAgentSessionManager(unittest.TestCase):
     @patch("services.live_agent_manager.create_tool_bundle_for_session")
     @patch("services.live_agent_manager.LiveAgentSession.start_background_tasks")
     @patch("services.live_agent_manager.create_agent")
+    def test_adventure_sound_effects_enables_scene_sound_effects_and_usage_hook(
+        self,
+        mock_create_agent,
+        mock_tasks,
+        mock_create_bundle,
+    ):
+        mock_agent = MagicMock()
+        mock_agent.tools = []
+        mock_create_agent.return_value = mock_agent
+        canvas_manager = MagicMock()
+        canvas_state_service = MagicMock(spec=CanvasStateService)
+        canvas_state_service.get.return_value = canvas_manager
+        sfx_provider = MagicMock()
+        decision_provider = MagicMock()
+        sfx_catalog = MagicMock(spec=SoundEffectsCatalog)
+
+        config = {
+            "story_planning": {
+                "adventure_mode": True,
+                "sound_effects": True,
+            },
+            "sound_effects": {
+                "provider": "fal-sonilo-v1-1-sfx",
+                "decision_provider": "openai-decisions",
+                "duration_seconds": 3.0,
+            },
+        }
+
+        with (
+            patch("services.live_agent_manager.get_theater_config", return_value=config),
+            patch("services.live_agent_manager.get_app_config", return_value={"sound_effects": config["sound_effects"]}),
+            patch("services.live_agent_manager.get_sound_effects_provider", return_value=sfx_provider) as get_sfx,
+            patch("services.live_agent_manager.get_decision_provider", return_value=decision_provider) as get_dec,
+        ):
+            manager = LiveAgentSessionManager(
+                music_catalog=MagicMock(spec=MusicCatalog),
+                sound_effects_catalog=sfx_catalog,
+                theater_manager=TheaterManager(),
+                database_manager=MagicMock(),
+                canvas_state_service=canvas_state_service,
+            )
+            session = manager.get_or_create_session(theater_id="adv-sfx")
+
+        get_sfx.assert_called_once_with("fal-sonilo-v1-1-sfx")
+        get_dec.assert_called_once_with("openai-decisions")
+        canvas_manager.story.enable_scene_sound_effects.assert_called_once_with(
+            provider=sfx_provider,
+            decision_provider=decision_provider,
+            sound_effects_catalog=sfx_catalog,
+            duration_seconds=3.0,
+        )
+        self.assertEqual(canvas_manager.story.on_sound_effect_used, session.record_sound_effect_used)
+
+    @patch("services.live_agent_manager.create_tool_bundle_for_session")
+    @patch("services.live_agent_manager.LiveAgentSession.start_background_tasks")
+    @patch("services.live_agent_manager.create_agent")
     def test_stop_session(self, mock_create_agent, mock_tasks, mock_create_bundle):
         mock_agent = MagicMock()
         mock_agent.tools = []

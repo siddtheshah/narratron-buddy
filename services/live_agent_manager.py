@@ -19,7 +19,14 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from game_engine.game_runtime import GameAction
 
-from providers import LiveAgentProvider, LiveAgentRunRequest, get_live_agent_provider, get_speech_provider
+from providers import (
+    LiveAgentProvider,
+    LiveAgentRunRequest,
+    get_decision_provider,
+    get_live_agent_provider,
+    get_sound_effects_provider,
+    get_speech_provider,
+)
 
 from services.live_agent import build_live_agent_config, build_run_config
 from services.disk_artifact_service import DiskArtifactService
@@ -503,6 +510,9 @@ class LiveAgentSession:
 
         if self.sound_effect_tools:
             self.sound_effect_tools.on_sound_effect_used = self.record_sound_effect_used
+
+        if self.canvas_state_manager and self.canvas_state_manager.story is not None:
+            self.canvas_state_manager.story.on_sound_effect_used = self.record_sound_effect_used
 
         if self.observability_tools:
             self.observability_tools.on_observability_requested = (
@@ -1618,6 +1628,33 @@ class LiveAgentSessionManager:
                 narration_voicing=narr_voicing,
                 narration_provider=narration_provider,
                 narration_voice=str(app_speech.get("narration_voice") or "").strip() or None,
+            )
+        adventure_sound_effects = bool(
+            story_plan_dict.get("adventure_mode", False)
+            and story_plan_dict.get("sound_effects", False)
+        )
+        if adventure_sound_effects:
+            sound_conf = theater_config.get("sound_effects")
+            sound_dict = sound_conf if type(sound_conf) is dict else {}
+            app_sfx_conf = get_app_config().get("sound_effects")
+            app_sfx_dict = app_sfx_conf if type(app_sfx_conf) is dict else {}
+            provider_id = str(
+                sound_dict.get("provider")
+                or app_sfx_dict.get("provider")
+                or "fal-sonilo-v1-1-sfx"
+            )
+            decision_provider_id = str(
+                sound_dict.get("decision_provider")
+                or app_sfx_dict.get("decision_provider")
+                or "openai-decisions"
+            )
+            duration_raw = sound_dict.get("duration_seconds", app_sfx_dict.get("duration_seconds", 2.0))
+            duration_seconds = float(duration_raw) if duration_raw is not None else 2.0
+            canvas_mgr.story.enable_scene_sound_effects(
+                provider=get_sound_effects_provider(provider_id),
+                decision_provider=get_decision_provider(decision_provider_id),
+                sound_effects_catalog=self.sound_effects_catalog,
+                duration_seconds=duration_seconds,
             )
         theater = self.theater_manager.theater(theater_id)
         tool_bundle = create_tool_bundle_for_session(
