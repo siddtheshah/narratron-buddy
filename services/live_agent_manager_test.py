@@ -18,6 +18,7 @@ from components.notepad import Notepad
 from components.canvas.canvas_state_manager import CanvasStateManager
 from components.canvas.canvas_state_service import CanvasStateService
 from services.music_catalog import MusicCatalog
+from services.sound_effects_catalog import SoundEffectsCatalog
 from components.reference_manager import ReferenceManager
 from game_engine.game_runtime import GameAction
 from game_engine.game_state import GameState
@@ -678,7 +679,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
 
         mock_database_manager = MagicMock()
         manager = LiveAgentSessionManager(
-            music_catalog=MagicMock(spec=MusicCatalog),
+            music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
             canvas_state_service=MagicMock(spec=CanvasStateService),
             theater_manager=TheaterManager(), database_manager=mock_database_manager
         )
@@ -711,7 +712,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         canvas_service.get.return_value = canvas_mgr
 
         manager = LiveAgentSessionManager(
-            music_catalog=MagicMock(spec=MusicCatalog),
+            music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
             theater_manager=TheaterManager(),
             database_manager=MagicMock(),
             canvas_state_service=canvas_service,
@@ -721,8 +722,10 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         mock_create_bundle.assert_called_once()
         self.assertIs(mock_create_bundle.call_args.kwargs["canvas_manager"], canvas_mgr)
         self.assertIs(mock_create_bundle.call_args.kwargs["music_catalog"], manager.music_catalog)
+        self.assertIs(mock_create_bundle.call_args.kwargs["sound_effects_catalog"], manager.sound_effects_catalog)
         self.assertIs(session.canvas_state_manager, canvas_mgr)
         self.assertIs(session.music_catalog, manager.music_catalog)
+        self.assertIs(session.sound_effects_catalog, manager.sound_effects_catalog)
         canvas_service.get.assert_called_once_with("test_canvas_prop")
 
     @patch("services.live_agent_manager.create_tool_bundle_for_session")
@@ -760,7 +763,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
             ) as get_provider,
         ):
             manager = LiveAgentSessionManager(
-                music_catalog=MagicMock(spec=MusicCatalog),
+                music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
                 theater_manager=TheaterManager(),
                 database_manager=MagicMock(),
                 canvas_state_service=canvas_state_service,
@@ -815,7 +818,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
             ) as get_provider,
         ):
             manager = LiveAgentSessionManager(
-                music_catalog=MagicMock(spec=MusicCatalog),
+                music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
                 theater_manager=TheaterManager(),
                 database_manager=MagicMock(),
                 canvas_state_service=canvas_state_service,
@@ -881,7 +884,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
             ) as get_provider,
         ):
             manager = LiveAgentSessionManager(
-                music_catalog=MagicMock(spec=MusicCatalog),
+                music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
                 theater_manager=TheaterManager(),
                 database_manager=MagicMock(),
                 canvas_state_service=canvas_state_service,
@@ -914,7 +917,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         mock_create_agent.return_value = mock_agent
 
         manager = LiveAgentSessionManager(
-            music_catalog=MagicMock(spec=MusicCatalog),
+            music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
             canvas_state_service=MagicMock(spec=CanvasStateService),
             theater_manager=TheaterManager(), database_manager=MagicMock()
         )
@@ -937,7 +940,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         mock_create_agent.return_value = mock_agent
 
         manager = LiveAgentSessionManager(
-            music_catalog=MagicMock(spec=MusicCatalog),
+            music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
             canvas_state_service=MagicMock(spec=CanvasStateService),
             theater_manager=TheaterManager(), database_manager=MagicMock()
         )
@@ -2318,7 +2321,7 @@ class TestLiveAgentSessionManager(unittest.TestCase):
 
                 from services.live_agent_manager import LiveAgentSessionManager, TheaterManager
                 manager = LiveAgentSessionManager(
-                    music_catalog=MagicMock(spec=MusicCatalog),
+                    music_catalog=MagicMock(spec=MusicCatalog), sound_effects_catalog=MagicMock(spec=SoundEffectsCatalog),
                     canvas_state_service=MagicMock(spec=CanvasStateService),
                     theater_manager=TheaterManager(),
                     database_manager=MagicMock()

@@ -59,6 +59,8 @@ def initialize_test_registry() -> None:
         patch("services.avatar_service.get_avatars_root", return_value=root / "avatars"),
         patch("services.music_catalog.get_music_catalog_root", return_value=root / "music_catalog"),
         patch("services.music_catalog.get_text_response_provider", return_value=provider),
+        patch("services.sound_effects_catalog.get_sound_effects_catalog_root", return_value=root / "sound_effects_catalog"),
+        patch("services.sound_effects_catalog.get_text_response_provider", return_value=provider),
         patch("providers.registry.get_text_response_provider", return_value=provider),
         patch("storage.stamp_storage.StampStorage._init_gcs_client", return_value=None),
         _local_test_resources(),

@@ -1,8 +1,10 @@
-"""Live narration effects, with internal loop selection and browser-owned timing."""
+"""Live narration effects, with catalog reuse, internal loop selection and browser-owned timing."""
 
 import asyncio
 import logging
 import math
+import shutil
+from pathlib import Path
 from uuid import uuid4
 
 from components.canvas.canvas_state_manager import CanvasStateManager
@@ -12,6 +14,7 @@ from providers.sound_effects_provider import (
     SoundEffectsGenerationRequest, SoundEffectsGenerationResult,
     SoundEffectsProvider, SoundEffectsProviderError,
 )
+from services.sound_effects_catalog import SoundEffectsCatalog, SoundEffectsCatalogMatch
 from tools.tool_metadata import terminal
 
 logger = logging.getLogger(__name__)
@@ -19,8 +22,12 @@ logger = logging.getLogger(__name__)
 
 class SoundEffectTools:
     def __init__(
-        self, theater: Theater, canvas_manager: CanvasStateManager,
-        provider: SoundEffectsProvider, decision_provider: DecisionProvider,
+        self,
+        theater: Theater,
+        canvas_manager: CanvasStateManager,
+        provider: SoundEffectsProvider,
+        decision_provider: DecisionProvider,
+        sound_effects_catalog: SoundEffectsCatalog,
         duration_seconds: float,
     ) -> None:
         if not math.isfinite(duration_seconds) or duration_seconds <= 0:
@@ -29,12 +36,13 @@ class SoundEffectTools:
         self.canvas_manager = canvas_manager
         self.provider = provider
         self.decision_provider = decision_provider
+        self.sound_effects_catalog = sound_effects_catalog
         self.duration_seconds = duration_seconds
         self._generating = False
         self._generation = 0
 
-    def _generate(self, prompt: str) -> tuple[SoundEffectsGenerationResult, bool]:
-        loop = self.decision_provider.check_predicate(
+    def _decide_loop(self, prompt: str) -> bool:
+        return self.decision_provider.check_predicate(
             input_text=prompt,
             instructions=(
                 "Should this sound repeat continuously as background ambience until stopped? "
@@ -44,27 +52,77 @@ class SoundEffectTools:
             ),
             name="loop_sound_effect",
         ).passed()
-        return self.provider.generate(SoundEffectsGenerationRequest(
-            prompt=prompt, duration_seconds=self.duration_seconds, loop=loop,
-        )), loop
+
+    def _resolve_or_generate(
+        self,
+        prompt: str,
+        generation: int,
+    ) -> tuple[SoundEffectsCatalogMatch | None, SoundEffectsGenerationResult | None, bool]:
+        loop = self._decide_loop(prompt)
+        if generation != self._generation:
+            return None, None, loop
+        match = self.sound_effects_catalog.find_match(prompt)
+        if match is not None:
+            return match, None, loop
+        if generation != self._generation:
+            return None, None, loop
+        result = self.provider.generate(
+            SoundEffectsGenerationRequest(
+                prompt=prompt,
+                duration_seconds=self.duration_seconds,
+                loop=loop,
+            )
+        )
+        return None, result, loop
 
     @terminal
     async def sound_effect_tool(self, prompt: str) -> str:
-        """Generate and play a sound effect supporting the current live narration.
+        """Reuse a matching catalog sound effect or generate and play a new one.
 
         Args:
             prompt: Describe the audible event or ambience, including its context.
                 Looping is chosen internally. Use stop_sound_effects when ambience ends.
         """
-        if not prompt.strip():
+        clean_prompt = prompt.strip()
+        if not clean_prompt:
             return "Error: Describe the sound effect to generate."
         if self._generating:
             return "Error: A sound effect is already generating."
         self._generating = True
         generation = self._generation
         try:
-            result, loop = await asyncio.to_thread(self._generate, prompt.strip())
+            match, result, loop = await asyncio.to_thread(
+                self._resolve_or_generate,
+                clean_prompt,
+                generation,
+            )
             if generation != self._generation:
+                return "Sound effect cancelled."
+
+            directory = self.theater.output_dir() / "sound_effects"
+            if match is not None:
+                directory.mkdir(parents=True, exist_ok=True)
+                extension = Path(match["filename"]).suffix.lower().lstrip(".") or "mp3"
+                filename = f"{uuid4().hex}.{extension}"
+                await asyncio.to_thread(shutil.copy2, match["path"], directory / filename)
+                if generation != self._generation:
+                    return "Sound effect cancelled."
+                self.theater.storage_changed()
+                url = f"/theaters/{self.theater.theater_id}/output/sound_effects/{filename}"
+                self.canvas_manager.audio.publish_sound_effect(url, loop=loop)
+                logger.debug(
+                    "[SoundEffectTools] Reused catalog sound effect id=%s score=%.2f for theater=%s as %s",
+                    match["id"],
+                    match["score"],
+                    self.theater.theater_id,
+                    filename,
+                )
+                return (
+                    f"Sound effect ready (reused matching catalog sound, similarity {match['score']:.2f}). "
+                    "Each viewer will synchronize playback with their local music."
+                )
+
+            if result is None:
                 return "Sound effect cancelled."
             extension = {
                 "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/wav": "wav",
@@ -73,10 +131,19 @@ class SoundEffectTools:
             }.get(result.mime_type.split(";")[0].strip().lower())
             if extension is None:
                 raise SoundEffectsProviderError("Unsupported sound effects audio format.")
-            directory = self.theater.output_dir() / "sound_effects"
             directory.mkdir(parents=True, exist_ok=True)
             filename = f"{uuid4().hex}.{extension}"
-            (directory / filename).write_bytes(result.audio_bytes)
+            filepath = directory / filename
+            filepath.write_bytes(result.audio_bytes)
+            await asyncio.to_thread(
+                self.sound_effects_catalog.add,
+                filepath,
+                clean_prompt,
+                result.provider,
+                result.model,
+            )
+            if generation != self._generation:
+                return "Sound effect cancelled."
             self.theater.storage_changed()
             url = f"/theaters/{self.theater.theater_id}/output/sound_effects/{filename}"
             self.canvas_manager.audio.publish_sound_effect(url, loop=loop)

@@ -31,6 +31,7 @@ from services.avatar_service import AvatarService, ensure_avatars_root
 from services.game_service import GameService, ensure_games_root
 from services.live_agent_manager import LiveAgentSessionManager
 from services.music_catalog import MusicCatalog
+from services.sound_effects_catalog import SoundEffectsCatalog
 from services.suggestion_service import SuggestionService
 from services.text_beautifier import TextBeautifier
 from services.user_stamp_resolver import UserStampResolver
@@ -220,12 +221,17 @@ music_catalog = MusicCatalog.from_config(
     config=config,
     database_manager=db,
 )
+sound_effects_catalog = SoundEffectsCatalog.from_config(
+    config=config,
+    database_manager=db,
+)
 live_agent_manager = LiveAgentSessionManager(
     app_name="narratron-combined",
     config=config,
     theater_manager=theater_manager,
     database_manager=db,
     music_catalog=music_catalog,
+    sound_effects_catalog=sound_effects_catalog,
     canvas_state_service=canvas_states,
 )
 suggestion_service = SuggestionService(config=config)

@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from threading import Event
 from unittest.mock import Mock
@@ -13,10 +14,51 @@ from providers.sound_effects_provider import (
     SoundEffectsGenerationRequest, SoundEffectsGenerationResult,
     SoundEffectsProvider, SoundEffectsProviderError,
 )
+from services.sound_effects_catalog import SoundEffectsCatalog, SoundEffectsCatalogCandidate
 from tools.sound_effect_tool import SoundEffectTools
 
 
-def make_tools(tmp_path: Path, *, loop: bool = False) -> tuple[SoundEffectTools, Mock, Mock]:
+class FakeSoundEffectsCatalogDatabase:
+    def __init__(self) -> None:
+        self.clips: list[tuple[SoundEffectsCatalogCandidate, dict[str, int]]] = []
+
+    def add_sound_effects_catalog_clip(
+        self,
+        clip_id: str,
+        artifact_filename: str,
+        prompt: str,
+        provider: str,
+        model: str,
+        term_frequencies: Mapping[str, int],
+    ) -> None:
+        self.clips.append(
+            (
+                {"id": clip_id, "filename": artifact_filename, "prompt": prompt},
+                dict(term_frequencies),
+            )
+        )
+
+    def find_sound_effects_catalog_candidates(
+        self,
+        term_frequencies: Mapping[str, int],
+        limit: int = 5,
+    ) -> Sequence[SoundEffectsCatalogCandidate]:
+        query_terms = set(term_frequencies)
+        scored = [
+            (sum(min(freq, term_frequencies[t]) for t, freq in clip_terms.items() if t in query_terms), clip)
+            for clip, clip_terms in self.clips
+        ]
+        scored = [(score, clip) for score, clip in scored if score > 0]
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [clip for _score, clip in scored[:limit]]
+
+
+def make_tools(
+    tmp_path: Path,
+    *,
+    loop: bool = False,
+    catalog: SoundEffectsCatalog | Mock | None = None,
+) -> tuple[SoundEffectTools, Mock, Mock, SoundEffectsCatalog | Mock]:
     theater = Mock(spec=Theater)
     theater.theater_id = "stage"
     theater.output_dir.return_value = tmp_path
@@ -26,14 +68,18 @@ def make_tools(tmp_path: Path, *, loop: bool = False) -> tuple[SoundEffectTools,
     provider.generate.return_value = SoundEffectsGenerationResult(b"clip", "audio/mpeg", "sonilo", "model")
     decisions = Mock(spec=DecisionProvider)
     decisions.check_predicate.return_value = PredicateAnswer("loop_sound_effect", 1 if loop else 0)
-    return SoundEffectTools(theater, canvas, provider, decisions, 2), provider, decisions
+    if catalog is None:
+        catalog = Mock(spec=SoundEffectsCatalog)
+        catalog.find_match.return_value = None
+    return SoundEffectTools(theater, canvas, provider, decisions, catalog, 2), provider, decisions, catalog
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("loop", [False, True])
-async def test_effect_is_decided_generated_saved_and_published(tmp_path: Path, loop: bool) -> None:
-    tools, provider, decisions = make_tools(tmp_path, loop=loop)
+async def test_effect_is_decided_generated_saved_indexed_and_published(tmp_path: Path, loop: bool) -> None:
+    tools, provider, decisions, catalog = make_tools(tmp_path, loop=loop)
     assert "ready" in await tools.sound_effect_tool("  Rain on the roof  ")
+    catalog.find_match.assert_called_once_with("Rain on the roof")
     request = provider.generate.call_args.args[0]
     assert request.prompt == "Rain on the roof"
     assert request.duration_seconds == 2
@@ -42,6 +88,7 @@ async def test_effect_is_decided_generated_saved_and_published(tmp_path: Path, l
     assert decisions.check_predicate.call_args.kwargs["input_text"] == request.prompt
     files = list((tmp_path / "sound_effects").iterdir())
     assert len(files) == 1 and files[0].read_bytes() == b"clip"
+    catalog.add.assert_called_once_with(files[0], "Rain on the roof", "sonilo", "model")
     state = tools.canvas_manager.audio.sound_effects_payload()
     expected = f"/theaters/stage/output/sound_effects/{files[0].name}"
     if loop:
@@ -54,22 +101,84 @@ async def test_effect_is_decided_generated_saved_and_published(tmp_path: Path, l
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("loop", [False, True])
+async def test_catalog_hit_reuses_clip_without_generating(tmp_path: Path, loop: bool) -> None:
+    cached_clip = tmp_path / "catalog_thunder.wav"
+    cached_clip.write_bytes(b"cached-thunder-audio")
+    catalog = Mock(spec=SoundEffectsCatalog)
+    catalog.find_match.return_value = {
+        "id": "clip-1",
+        "filename": "catalog_thunder.wav",
+        "prompt": "distant rolling thunder",
+        "score": 0.94,
+        "path": cached_clip,
+    }
+    tools, provider, decisions, _ = make_tools(tmp_path, loop=loop, catalog=catalog)
+    response = await tools.sound_effect_tool("  distant thunder rumble  ")
+    assert "ready" in response
+    assert "reused" in response
+    catalog.find_match.assert_called_once_with("distant thunder rumble")
+    provider.generate.assert_not_called()
+    catalog.add.assert_not_called()
+    files = list((tmp_path / "sound_effects").iterdir())
+    assert len(files) == 1
+    assert files[0].suffix == ".wav"
+    assert files[0].read_bytes() == b"cached-thunder-audio"
+    state = tools.canvas_manager.audio.sound_effects_payload()
+    expected = f"/theaters/stage/output/sound_effects/{files[0].name}"
+    if loop:
+        assert state["loop"]["url"] == expected
+        assert state["events"] == []
+    else:
+        assert state["events"][0]["url"] == expected
+        assert state["loop"] is None
+    assert tools.theater.storage_changed.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_catalog_lookup_reuses_previously_generated_sound(tmp_path: Path) -> None:
+    db = FakeSoundEffectsCatalogDatabase()
+    catalog = SoundEffectsCatalog(
+        database_manager=db,
+        directory=tmp_path / "catalog_files",
+        reranker=lambda _prompt, candidates: (candidates[0]["id"], 0.95),
+    )
+    tools, provider, _decisions, _ = make_tools(tmp_path / "theater_out", catalog=catalog)
+
+    first = await tools.sound_effect_tool("heavy oak door slamming shut")
+    assert "ready" in first
+    assert "reused" not in first
+    assert provider.generate.call_count == 1
+
+    second = await tools.sound_effect_tool("heavy oak door slam")
+    assert "ready" in second
+    assert "reused" in second
+    assert provider.generate.call_count == 1
+    files = list((tmp_path / "theater_out" / "sound_effects").iterdir())
+    assert len(files) == 2
+    assert files[0].read_bytes() == b"clip"
+    assert files[1].read_bytes() == b"clip"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [DecisionProviderError("offline"), SoundEffectsProviderError("offline")])
 async def test_failures_do_not_publish(tmp_path: Path, failure: RuntimeError) -> None:
-    tools, provider, decisions = make_tools(tmp_path)
+    tools, provider, decisions, catalog = make_tools(tmp_path)
     decisions.check_predicate.side_effect = failure
     assert (await tools.sound_effect_tool("Bell")).startswith("Error:")
     provider.generate.assert_not_called()
+    catalog.add.assert_not_called()
     assert tools.canvas_manager.audio.sound_effects_payload()["events"] == []
     decisions.check_predicate.side_effect = None
     provider.generate.side_effect = failure
     assert (await tools.sound_effect_tool("Bell")).startswith("Error:")
+    catalog.add.assert_not_called()
     assert tools.canvas_manager.audio.sound_effects_payload()["events"] == []
 
 
 @pytest.mark.asyncio
 async def test_stop_cancels_pending_generation_and_duplicate_is_rejected(tmp_path: Path) -> None:
-    tools, provider, decisions = make_tools(tmp_path)
+    tools, provider, decisions, catalog = make_tools(tmp_path)
     entered = Event()
     release = Event()
 
@@ -89,11 +198,35 @@ async def test_stop_cancels_pending_generation_and_duplicate_is_rejected(tmp_pat
     assert stopped["revision"] == 1
     assert stopped["events"] == [] and stopped["loop"] is None
     assert not (tmp_path / "sound_effects").exists()
+    catalog.add.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_empty_prompt_never_calls_providers(tmp_path: Path) -> None:
-    tools, provider, decisions = make_tools(tmp_path)
+async def test_stop_cancels_pending_catalog_lookup_without_generating(tmp_path: Path) -> None:
+    catalog = Mock(spec=SoundEffectsCatalog)
+    entered = Event()
+    release = Event()
+
+    def find_match(prompt: str) -> None:
+        entered.set()
+        assert release.wait(5)
+        return None
+
+    catalog.find_match.side_effect = find_match
+    tools, provider, _decisions, _ = make_tools(tmp_path, catalog=catalog)
+    task = asyncio.create_task(tools.sound_effect_tool("Bell"))
+    assert await asyncio.to_thread(entered.wait, 5)
+    tools.stop_sound_effects()
+    release.set()
+    assert await task == "Sound effect cancelled."
+    provider.generate.assert_not_called()
+    catalog.add.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_empty_prompt_never_calls_providers_or_catalog(tmp_path: Path) -> None:
+    tools, provider, decisions, catalog = make_tools(tmp_path)
     assert (await tools.sound_effect_tool(" ")).startswith("Error:")
     provider.generate.assert_not_called()
     decisions.check_predicate.assert_not_called()
+    catalog.find_match.assert_not_called()

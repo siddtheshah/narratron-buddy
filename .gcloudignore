@@ -16,6 +16,7 @@ __pycache__/
 ephemeral/
 stamps/
 music_catalog/
+sound_effects_catalog/
 
 # IDE
 .vscode/

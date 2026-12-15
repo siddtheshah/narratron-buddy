@@ -11,6 +11,7 @@ from components.theater_manager import Theater, TheaterManager
 from providers.image_provider import ImageProvider
 from components.canvas.canvas_state_manager import CanvasStateManager
 from services.music_catalog import MusicCatalog
+from services.sound_effects_catalog import SoundEffectsCatalog
 from services.live_agent import (
     AGENT_INSTRUCTION_TEMPLATE,
     AUDIENCE_SUGGESTIONS_TEMPLATE,
@@ -65,12 +66,15 @@ class TestCreateAgent(unittest.TestCase):
                 }
                 theater = make_test_theater("effects", config, Path(directory))
                 bundle = create_tool_bundle_for_session(
-                    theater, music_catalog=self.music_catalog, canvas_manager=CanvasStateManager(theater),
+                    theater, music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog, canvas_manager=CanvasStateManager(theater),
                 )
                 names = {tool.name for tool in bundle.tools}
                 assert ("sound_effect_tool" in names) is (enabled and not adventure)
                 assert ("stop_sound_effects" in names) is (enabled and not adventure)
                 assert sound_provider.call_count == int(enabled and not adventure)
+                if enabled and not adventure:
+                    sfx_tool = next(tool for tool in bundle.tools if tool.name == "sound_effect_tool")
+                    assert sfx_tool.func.__self__.sound_effects_catalog is self.sound_effects_catalog
 
     @patch("services.live_agent.get_text_response_provider")
     @patch("services.live_agent.StoryTool")
@@ -98,7 +102,7 @@ class TestCreateAgent(unittest.TestCase):
                     content = exchange_definition().model_dump_json() if package == "valid" else "invalid game"
                     (game_dir / "game.yaml").write_text(content, encoding="utf-8")
                 canvas = CanvasStateManager(theater)
-                bundle = create_tool_bundle_for_session(theater, music_catalog=self.music_catalog, canvas_manager=canvas)
+                bundle = create_tool_bundle_for_session(theater, music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog, canvas_manager=canvas)
                 names = {tool.name for tool in bundle.tools}
                 expected = enabled and package == "valid" and not adventure
                 self.assertEqual(names & game_names, game_names if expected else set())
@@ -109,6 +113,7 @@ class TestCreateAgent(unittest.TestCase):
 
     def setUp(self) -> None:
         self.music_catalog = MagicMock(spec=MusicCatalog)
+        self.sound_effects_catalog = MagicMock(spec=SoundEffectsCatalog)
         for target in (
             "services.live_agent.FalQwenLayeredProvider",
             "services.live_agent.get_video_provider",
@@ -326,7 +331,7 @@ class TestCreateAgent(unittest.TestCase):
         }
 
         theater = make_test_theater("test_agent_theater", config)
-        tool_bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog)
+        tool_bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         create_agent(theater, tool_bundle=tool_bundle)
 
         expected_theater = mock_image_cls.call_args.args[0]
@@ -373,7 +378,7 @@ class TestCreateAgent(unittest.TestCase):
         config = {"animation": {"generation_enabled": True}}
 
         theater = make_test_theater("animated_theater", config)
-        tool_bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog)
+        tool_bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         create_agent(theater, tool_bundle=tool_bundle)
 
         mock_animation_cls.assert_called_once_with(
@@ -422,7 +427,7 @@ class TestCreateAgent(unittest.TestCase):
                 (folder / "video.mp4").write_bytes(b"video")
                 (folder / "video.json").write_text('{"scene_prompt":"Rain", "video_path":"video.mp4"}', encoding="utf-8")
                 with patch("services.live_agent.FalQwenLayeredProvider") as layered_provider, patch("services.live_agent.get_video_provider") as video_provider:
-                    bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog)
+                    bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
                 generation_enabled = animation_config.get("generation_enabled", False)
                 self.assertEqual(layered_provider.called, generation_enabled)
                 self.assertEqual(video_provider.called, generation_enabled)
@@ -555,13 +560,13 @@ class TestCreateAgent(unittest.TestCase):
         music_inst = mock_music_cls.return_value
         music_inst.use_generated_music = False
         theater = make_test_theater("test_t", {"music": {"use_generated_music": False}})
-        bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog)
+        bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         tool_funcs = [getattr(t, "func", t) for t in bundle.tools]
         self.assertNotIn(music_inst.create_music, tool_funcs)
 
         music_inst.use_generated_music = True
         theater_enabled = make_test_theater("test_t", {"music": {"use_generated_music": True}})
-        bundle_enabled = create_tool_bundle_for_session(theater_enabled, canvas_manager=CanvasStateManager(theater_enabled), music_catalog=self.music_catalog)
+        bundle_enabled = create_tool_bundle_for_session(theater_enabled, canvas_manager=CanvasStateManager(theater_enabled), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         tool_funcs_enabled = [getattr(t, "func", t) for t in bundle_enabled.tools]
         self.assertIn(music_inst.create_music, tool_funcs_enabled)
 
@@ -593,7 +598,7 @@ class TestCreateAgent(unittest.TestCase):
                     "user_help": {"enabled": False},
                 }
                 theater = make_test_theater("reference_provider", config, Path(temp_dir))
-                bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog)
+                bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
                 tool_names = {tool.name for tool in bundle.tools}
                 show_tool = next(tool for tool in bundle.tools if tool.name == "show_image")
                 parameters = show_tool._get_declaration().parameters_json_schema["properties"]
@@ -626,7 +631,7 @@ class TestCreateAgent(unittest.TestCase):
             },
         )
         with patch("providers.registry.get_image_provider", return_value=MagicMock(spec=ImageProvider)):
-            bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog)
+            bundle = create_tool_bundle_for_session(theater, canvas_manager=CanvasStateManager(theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         tool_names = [tool.name for tool in bundle.tools]
         self.assertNotIn("create_image", tool_names)
         self.assertIn("show_image", tool_names)
@@ -641,10 +646,10 @@ class TestCreateAgent(unittest.TestCase):
             "music": {"provider": "lyria"},
         }
         enabled_theater = make_test_theater('help_enabled', base_config)
-        enabled = create_tool_bundle_for_session(enabled_theater, canvas_manager=CanvasStateManager(enabled_theater), music_catalog=self.music_catalog)
+        enabled = create_tool_bundle_for_session(enabled_theater, canvas_manager=CanvasStateManager(enabled_theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         disabled_theater = make_test_theater('help_disabled', {**base_config, 'user_help': {'enabled': False}})
         disabled = create_tool_bundle_for_session(
-            disabled_theater, canvas_manager=CanvasStateManager(disabled_theater), music_catalog=self.music_catalog
+            disabled_theater, canvas_manager=CanvasStateManager(disabled_theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog
         )
 
         enabled_names = [tool.name for tool in enabled.tools]
@@ -662,11 +667,11 @@ class TestCreateAgent(unittest.TestCase):
         }
         disabled_theater = make_test_theater('test_t', {**base_config, 'observability_tool': {'enabled': False}})
         disabled = create_tool_bundle_for_session(
-            disabled_theater, canvas_manager=CanvasStateManager(disabled_theater), music_catalog=self.music_catalog
+            disabled_theater, canvas_manager=CanvasStateManager(disabled_theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog
         )
         enabled_theater = make_test_theater('test_t', {**base_config, 'observability_tool': {'enabled': True}})
         enabled = create_tool_bundle_for_session(
-            enabled_theater, canvas_manager=CanvasStateManager(enabled_theater), music_catalog=self.music_catalog
+            enabled_theater, canvas_manager=CanvasStateManager(enabled_theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog
         )
 
         disabled_names = [tool.name for tool in disabled.tools]
@@ -686,14 +691,14 @@ class TestCreateAgent(unittest.TestCase):
             "music": {"provider": "lyria"},
         }
         absent_theater = make_test_theater('a2ui_absent', base_config)
-        absent = create_tool_bundle_for_session(absent_theater, canvas_manager=CanvasStateManager(absent_theater), music_catalog=self.music_catalog)
+        absent = create_tool_bundle_for_session(absent_theater, canvas_manager=CanvasStateManager(absent_theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         disabled_theater = make_test_theater('a2ui_disabled', {**base_config, 'interactive_canvas': {'enabled': False}})
         disabled = create_tool_bundle_for_session(
-            disabled_theater, canvas_manager=CanvasStateManager(disabled_theater), music_catalog=self.music_catalog
+            disabled_theater, canvas_manager=CanvasStateManager(disabled_theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog
         )
         enabled_theater = make_test_theater('a2ui_enabled', {**base_config, 'interactive_canvas': {'enabled': True}})
         enabled = create_tool_bundle_for_session(
-            enabled_theater, canvas_manager=CanvasStateManager(enabled_theater), music_catalog=self.music_catalog
+            enabled_theater, canvas_manager=CanvasStateManager(enabled_theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog
         )
 
         for bundle in (absent, disabled):
@@ -741,7 +746,7 @@ class TestCreateAgent(unittest.TestCase):
         lore_lib = mock_lore_lib_cls.return_value
         char_mgr = mock_char_mgr_cls.return_value
 
-        bundle = create_tool_bundle_for_session(theater, canvas_manager=canvas_mgr, music_catalog=self.music_catalog)
+        bundle = create_tool_bundle_for_session(theater, canvas_manager=canvas_mgr, music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         self.assertIsNotNone(bundle)
 
         mock_lore_lib_cls.assert_called_once_with(theater=theater)
@@ -800,7 +805,7 @@ class TestCreateAgent(unittest.TestCase):
             {"name": "Library", "alias": "<Library>", "description": "Scene reference."},
         ]
 
-        bundle = create_tool_bundle_for_session(theater, music_catalog=self.music_catalog, canvas_manager=provided_canvas)
+        bundle = create_tool_bundle_for_session(theater, music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog, canvas_manager=provided_canvas)
         self.assertIsNotNone(bundle)
         self.assertEqual([entry["name"] for entry in bundle.preloaded_references], ["Arthur Modella", "Library"])
         self.assertEqual(bundle.preloaded_references[0]["alias"], "<Arthur Modella>")
@@ -951,7 +956,7 @@ class TestCreateAgent(unittest.TestCase):
                 "music": {"provider": "lyria"},
             },
         )
-        non_adv_bundle = create_tool_bundle_for_session(non_adv_theater, canvas_manager=CanvasStateManager(non_adv_theater), music_catalog=self.music_catalog)
+        non_adv_bundle = create_tool_bundle_for_session(non_adv_theater, canvas_manager=CanvasStateManager(non_adv_theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         non_adv_names = [tool.name for tool in non_adv_bundle.tools]
         self.assertIn("create_or_update_character", non_adv_names)
         self.assertIn("lookup_character", non_adv_names)
@@ -967,7 +972,7 @@ class TestCreateAgent(unittest.TestCase):
                 "music": {"provider": "lyria"},
             },
         )
-        adv_bundle = create_tool_bundle_for_session(adv_theater, canvas_manager=CanvasStateManager(adv_theater), music_catalog=self.music_catalog)
+        adv_bundle = create_tool_bundle_for_session(adv_theater, canvas_manager=CanvasStateManager(adv_theater), music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog)
         adv_names = [tool.name for tool in adv_bundle.tools]
         self.assertNotIn("create_or_update_character", adv_names)
         self.assertNotIn("lookup_character", adv_names)

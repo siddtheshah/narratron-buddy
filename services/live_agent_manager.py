@@ -30,6 +30,7 @@ from services.live_stream_service import (
 from services.preloaded_in_memory_artifact_service import PreloadedInMemoryArtifactService
 from services.priority_live_request_queue import PriorityLiveRequestQueue
 from services.music_catalog import MusicCatalog
+from services.sound_effects_catalog import SoundEffectsCatalog
 from storage.database import DatabaseManager
 from utils.config_loader import get_app_config, get_theater_config
 from components.canvas.canvas_state_service import CanvasStateService
@@ -68,6 +69,7 @@ class LiveAgentSession:
         config: Optional[dict] = None,
         theater_manager: Optional[TheaterManager] = None,
         music_catalog: Optional[Any] = None,
+        sound_effects_catalog: Optional[SoundEffectsCatalog] = None,
         provider: LiveAgentProvider | None = None,
     ) -> None:
         self.theater_id = theater_id
@@ -82,6 +84,7 @@ class LiveAgentSession:
         self.canvas_state_manager = canvas_state_manager
         self.theater_manager = theater_manager
         self.music_catalog = music_catalog
+        self.sound_effects_catalog = sound_effects_catalog
         provider_config = build_live_agent_config(self.config)
         self.provider = provider if provider is not None else get_live_agent_provider(provider_config.provider)
         self.run_config = self.provider.build_run_config(provider_config)
@@ -1483,6 +1486,7 @@ class LiveAgentSessionManager:
         theater_manager: TheaterManager,
         database_manager: DatabaseManager,
         music_catalog: MusicCatalog,
+        sound_effects_catalog: SoundEffectsCatalog,
         canvas_state_service: CanvasStateService,
         app_name: str = "narratron-combined",
         config: Optional[dict] = None,
@@ -1492,6 +1496,7 @@ class LiveAgentSessionManager:
         self.theater_manager = theater_manager
         self.database_manager = database_manager
         self.music_catalog = music_catalog
+        self.sound_effects_catalog = sound_effects_catalog
         self.canvas_state_service = canvas_state_service
         self._sessions: Dict[str, LiveAgentSession] = {}
         self.shared_session_service = InMemorySessionService()
@@ -1601,6 +1606,7 @@ class LiveAgentSessionManager:
             theater,
             canvas_manager=canvas_mgr,
             music_catalog=self.music_catalog,
+            sound_effects_catalog=self.sound_effects_catalog,
         )
 
         provider = get_live_agent_provider(build_live_agent_config(theater_config).provider)
@@ -1631,6 +1637,7 @@ class LiveAgentSessionManager:
             canvas_state_manager=canvas_mgr,
             theater_manager=self.theater_manager,
             music_catalog=self.music_catalog,
+            sound_effects_catalog=self.sound_effects_catalog,
             provider=provider,
         )
 

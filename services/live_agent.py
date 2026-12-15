@@ -18,6 +18,7 @@ from providers.fal_qwen_layered_provider import FalQwenLayeredProvider
 from tools.music_tool import MusicTools, SUPPORTED_PLAYLIST_AUDIO_EXTENSIONS
 from tools.sound_effect_tool import SoundEffectTools
 from services.music_catalog import MusicCatalog
+from services.sound_effects_catalog import SoundEffectsCatalog
 from tools.observability_tool import ObservabilityTools
 from tools.story import StoryTool
 from tools.notepad_tool import NotepadTool
@@ -97,7 +98,6 @@ Visuals are very important in adventure mode, so ensure that visual (image & ani
 {% else %}
 ## Storytelling Support
 After the orator completes a sentence, promptly stage requested visuals and fitting music. Prioritize current speech over previous imagery and notes. Never introduce story progression yourself.
-When available, use `sound_effect_tool` for a brief audible event or ongoing ambience that supports what the orator describes. Describe the sound; the tool decides whether it loops. Use `stop_sound_effects` when that ambience ends or the scene changes. Do not repeat a pending request; each viewer times the ready effect against their own music.
 Use the preloaded references for named characters and places.
 ## World and Scene Continuity
 Track the ongoing state of the world with notepad_tool.
@@ -142,12 +142,14 @@ It posts instructions as Narratron User Help. Do not call `send_chat_message` fo
 This tool is intended for EXPLICIT USER QUERIES ONLY. NOT YOUR OWN CONFUSION. A failed tool call or unexpected result is NOT grounds for you to use this.
 {% endif %}
 
-## Music
+## Music and Sound effects
 Music continuity is the default: keep fitting music playing and reuse existing tracks/playlists.
 Change music when both the scene and emotional tone materially change. Within one scene, require a sustained tone change confirmed by at least two distinct narrative events or user actions. A single transient beat is insufficient.
 {% if use_generated_music %}
 Last resort: use `create_music` only when existing music cannot serve a new scene with a new tone; it plays automatically.
 {% endif %}
+When available, use `sound_effect_tool` for a brief audible event or ongoing ambience that supports what the orator describes. Describe the sound; the tool decides whether it loops. Use `stop_sound_effects` when that ambience ends or the scene changes. Do not repeat a pending request; each viewer times the ready effect against their own music.
+
 
 {% if audience_suggestions is defined and audience_suggestions %}
 {{ audience_suggestions }}
@@ -277,6 +279,7 @@ def get_playlists_context(theater: Theater) -> str:
 def create_tool_bundle_for_session(
     theater: Theater,
     music_catalog: MusicCatalog,
+    sound_effects_catalog: SoundEffectsCatalog,
     canvas_manager: CanvasStateManager,
 ) -> ToolBundle:
     """Build tools bound to one theater's canvas state."""
@@ -419,7 +422,11 @@ def create_tool_bundle_for_session(
                 logger.warning("Sound effects tools unavailable: %s", exc)
             else:
                 sound_tools = SoundEffectTools(
-                    theater, canvas_manager, provider=sound_provider, decision_provider=sound_decisions,
+                    theater,
+                    canvas_manager,
+                    provider=sound_provider,
+                    decision_provider=sound_decisions,
+                    sound_effects_catalog=sound_effects_catalog,
                     duration_seconds=float(sound_config.get("duration_seconds", 2)),
                 )
                 tools.extend([sound_tools.sound_effect_tool, sound_tools.stop_sound_effects])

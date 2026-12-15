@@ -15,6 +15,10 @@ sound_effects:
     provider: "fal-sonilo-v1-1-sfx"
     duration_seconds: 2
     decision_provider: "openai-decisions"
+    catalog_match_threshold: 0.86
+    catalog_candidate_count: 5
+    catalog_reranker_provider: "gemini-2-5"
+    catalog_reranker_model: "gemini-2.5-flash-lite"
 ```
 
 Set `FAL_API_KEY` or `FAL_KEY` for Sonilo and configure the selected decision
@@ -29,6 +33,13 @@ than a loop flag. Sonilo receives that decision as loop instructions in the
 prompt, the configured duration, and `audio_format: mp3`. Sonilo does not expose
 a native loop-generation flag, so a perfectly seamless boundary is not
 guaranteed. Playback uses Web Audio's continuous buffer looping.
+
+The tool first checks the shared `SoundEffectsCatalog` (database BM25 lookup plus
+reranker approval) for an existing reusable clip. On a match, it copies the
+catalog clip into the theater's `output/sound_effects/` directory without calling
+the generation provider. On a miss, it falls back to generating a new clip with
+the configured provider and indexes the saved clip into `SoundEffectsCatalog`
+for future reuse.
 
 The tool saves audio under `output/sound_effects/` and publishes a unique event
 through `AudioState`. Its `latest` notification follows the existing canvas
