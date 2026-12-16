@@ -111,9 +111,14 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
     public let coverURL: String?
     public let ageRating: Int
     public let iosRecommended: Bool
+    public let tags: [String]
 
     public var ageRatingBadgeText: String {
         "\(ageRating)+"
+    }
+
+    public var isRecommendedForIOS: Bool {
+        iosRecommended || tags.contains("ios_recommended")
     }
 
     enum CodingKeys: String, CodingKey {
@@ -125,6 +130,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         case coverURL = "cover_url"
         case ageRating = "age_rating"
         case iosRecommended = "ios_recommended"
+        case tags
     }
 
     public init(
@@ -133,7 +139,8 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         description: String? = nil,
         coverURL: String? = nil,
         ageRating: Int = 13,
-        iosRecommended: Bool = false
+        iosRecommended: Bool = false,
+        tags: [String] = []
     ) {
         self.id = id
         self.name = name
@@ -141,6 +148,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         self.coverURL = coverURL
         self.ageRating = ageRating
         self.iosRecommended = iosRecommended
+        self.tags = tags
     }
 
     public init(from decoder: Decoder) throws {
@@ -165,6 +173,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         self.coverURL = try container.decodeIfPresent(String.self, forKey: .coverURL)
         self.ageRating = decodedAgeRating
         self.iosRecommended = try container.decodeIfPresent(Bool.self, forKey: .iosRecommended) ?? false
+        self.tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -175,12 +184,13 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         try container.encodeIfPresent(coverURL, forKey: .coverURL)
         try container.encode(ageRating, forKey: .ageRating)
         try container.encode(iosRecommended, forKey: .iosRecommended)
+        try container.encode(tags, forKey: .tags)
     }
 }
 
 public extension Sequence where Element == AdventureSummary {
     var iosRecommendedOnly: [AdventureSummary] {
-        filter(\.iosRecommended)
+        filter(\.isRecommendedForIOS)
     }
 }
 

@@ -645,8 +645,8 @@ struct NarratronAPIClientTests {
         }
     }
 
-    @Test("Adventure catalog decodes age_rating and ios_recommended and filters to iOS-recommended adventures")
-    func listAdventuresDecodesAgeRating() async throws {
+    @Test("Adventure catalog decodes age ratings, ios_recommended, and recommendation tags")
+    func listAdventuresDecodesAgeRatingAndTags() async throws {
         let transport = StubHTTPTransport()
         let env = ServerEnvironment(baseURL: URL(string: "https://narratron.test")!)
         let client = NarratronAPIClient(environment: env, transport: transport, tokenStore: InMemoryTokenStore())
@@ -656,7 +656,7 @@ struct NarratronAPIClientTests {
             #expect(url.path == "/api/adventures")
             let body = """
             [
-                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13, "ios_recommended": false},
+                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13, "ios_recommended": false, "tags": ["History", "ios_recommended"]},
                 {"id": "pantheon-of-hearts", "title": "Pantheon of Hearts", "description": "Dating Sim", "age_rating": 18, "ios_recommended": true},
                 {"id": "lesovik-station", "title": "Lesovik Station", "description": "Arctic Mystery", "age_rating": 13}
             ]
@@ -670,11 +670,17 @@ struct NarratronAPIClientTests {
         #expect(adventures[0].ageRating == 13)
         #expect(adventures[0].ageRatingBadgeText == "13+")
         #expect(adventures[0].iosRecommended == false)
+        #expect(adventures[0].tags == ["History", "ios_recommended"])
+        #expect(adventures[0].isRecommendedForIOS)
         #expect(adventures[1].ageRating == 18)
         #expect(adventures[1].ageRatingBadgeText == "18+")
         #expect(adventures[1].iosRecommended == true)
+        #expect(adventures[1].tags.isEmpty)
+        #expect(adventures[1].isRecommendedForIOS)
         #expect(adventures[2].iosRecommended == false)
-        #expect(adventures.iosRecommendedOnly.map(\.id) == ["pantheon-of-hearts"])
+        #expect(adventures[2].tags.isEmpty)
+        #expect(!adventures[2].isRecommendedForIOS)
+        #expect(adventures.iosRecommendedOnly.map(\.id) == ["the-trader", "pantheon-of-hearts"])
 
         for invalidBody in [
             #"[{"id":"missing","title":"Missing Rating"}]"#,

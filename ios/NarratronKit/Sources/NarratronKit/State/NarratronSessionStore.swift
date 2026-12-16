@@ -382,12 +382,11 @@ public final class NarratronSessionStore {
     }
 
     /// Deploys the selected adventure, or uses the server's blank theater defaults.
-    public func deployTheater(adventure: AdventureSummary? = nil) async throws -> TheaterSummary {
+    public func deployTheater(name: String, adventure: AdventureSummary? = nil) async throws -> TheaterSummary {
         guard let userID = currentUser?.id else {
             throw NarratronAPIError.unauthorized("Sign in to deploy a theater.")
         }
         let server = environment
-        let name = adventure?.name ?? "Blank Theater"
         let deployed: DeployTheaterResponse
         if let adventure {
             deployed = try await apiClient.createAndDeployAdventure(adventureID: adventure.id, name: name)

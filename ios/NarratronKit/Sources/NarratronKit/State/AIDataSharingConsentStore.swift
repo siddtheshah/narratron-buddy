@@ -108,7 +108,7 @@ public enum AIDataSharingDisclosure {
         "Narratron LLC connects to these AI providers under each provider’s standard developer API terms and privacy policies (not custom zero-data-retention agreements). We do not include your account email address, password, or billing details in AI model requests; however, any personal information you speak or type into live voice, directions, or AI suggestions is sent to the applicable provider(s)."
 
     public static let revocationNotice =
-        "You can review or revoke AI data sharing consent at any time in Account Options or Theater Settings. Revoking consent immediately stops active voice transmission and prevents further AI sends until you allow it again."
+        "To review or revoke consent, open AI Data Sharing from the theater lobby. Revoking consent immediately stops active voice transmission and prevents further AI sends until you allow it again."
 
     public static func privacyPolicyURL(for environment: ServerEnvironment = .production) -> URL {
         environment.apiURL(path: "/privacy")
@@ -221,6 +221,10 @@ public final class AIDataSharingConsentStore {
     public var needsReconsentForNewVersion: Bool {
         guard activeScope != nil, let record else { return false }
         return record.granted && record.version != currentVersion
+    }
+
+    public var shouldPromptInLobby: Bool {
+        activeScope != nil && (record == nil || needsReconsentForNewVersion)
     }
 
     public var statusLabel: String {
