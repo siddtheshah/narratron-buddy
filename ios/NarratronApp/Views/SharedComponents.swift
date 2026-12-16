@@ -705,6 +705,7 @@ struct BlockedUsersSheet: View {
 /// Natural-language theater.yaml configuration assistant for theater owners.
 struct TheaterConfigAssistantSheet: View {
     @Bindable var store: TheaterRemoteStore
+    var onBeforeSubmit: (() -> Void)? = nil
     let onCreditsUpdated: (Double) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -732,7 +733,7 @@ struct TheaterConfigAssistantSheet: View {
                         Text("Describe the settings you want to change")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(NarratronTheme.textPrimary)
-                        Text("Uses AI to update, validate, and save theater.yaml (0.1 credits when changes are saved). Restart the agent to apply.")
+                        Text("Uses AI to update, validate, and save theater.yaml (0.1 credits when changes are saved). The agent is stopped and restarted automatically to apply changes.")
                             .font(.caption)
                             .foregroundStyle(NarratronTheme.textMuted)
                     }
@@ -784,7 +785,7 @@ struct TheaterConfigAssistantSheet: View {
                             } else {
                                 Image(systemName: "wand.and.stars")
                             }
-                            Text(isUpdating ? "Updating & Saving…" : "Update & Save Config")
+                            Text(isUpdating ? "Updating & Restarting…" : "Update & Save Config")
                                 .font(.subheadline.weight(.semibold))
                         }
                         .frame(maxWidth: .infinity)
@@ -886,6 +887,7 @@ struct TheaterConfigAssistantSheet: View {
         guard !trimmedPrompt.isEmpty, !isUpdating else { return }
         isUpdating = true
         errorMessage = nil
+        onBeforeSubmit?()
         defer { isUpdating = false }
         do {
             if let response = try await store.updateTheaterConfig(prompt: trimmedPrompt) {

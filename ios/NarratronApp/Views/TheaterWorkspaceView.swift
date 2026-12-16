@@ -112,7 +112,14 @@ struct TheaterWorkspaceView: View {
             CommandComposerSheet(store: store)
         }
         .sheet(isPresented: $showConfigSheet) {
-            TheaterConfigAssistantSheet(store: store) { _ in
+            TheaterConfigAssistantSheet(
+                store: store,
+                onBeforeSubmit: {
+                    if voiceController.isSessionOpen {
+                        voiceController.endVoiceSession(reason: "config_update")
+                    }
+                }
+            ) { _ in
                 Task { await sessionStore.refreshCreditBalance() }
             }
         }

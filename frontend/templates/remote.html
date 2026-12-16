@@ -93,6 +93,13 @@
                 <span class="btn-text">Keyboard</span>
             </button>
         </section>
+        <section id="theater-config-bar" class="bar" aria-labelledby="config-title" hidden>
+            <h2 id="config-title">Config</h2>
+            <button type="button" id="config-edit-btn" class="config-edit-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="config-modal">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 4-1 3-3 1 3 1 1 3 1-3 3-1-3-1-1-3ZM5 19l8.5-8.5M11.5 8.5l4 4M4 11l.7 1.8L6.5 13.5l-1.8.7L4 16l-.7-1.8-1.8-.7 1.8-.7L4 11Z"/></svg>
+                <span>Edit Theater Config</span>
+            </button>
+        </section>
     </fieldset>
     <section id="remote-clip-box" class="bar" aria-labelledby="clip-title">
         <div id="remote-clip-main">
@@ -127,6 +134,45 @@
             </form>
             <div class="command-modal-footer">
                 <button type="button" id="command-cancel-btn" class="command-cancel-btn">Cancel</button>
+            </div>
+        </div>
+    </div>
+    <div id="config-modal" class="command-modal config-modal" role="dialog" aria-modal="true" aria-labelledby="config-modal-title" hidden>
+        <div class="command-modal-backdrop" id="config-modal-backdrop"></div>
+        <div class="command-modal-dialog config-modal-dialog">
+            <div class="command-modal-header">
+                <h3 id="config-modal-title">Edit Theater Config</h3>
+                <button type="button" id="config-modal-close" class="modal-close-btn" aria-label="Close dialog" title="Close dialog">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <p class="config-modal-desc">Describe the settings you want to change. Uses AI to update, validate, and save <code>theater.yaml</code> (0.1 credits when saved). The agent is stopped and restarted automatically to apply changes.</p>
+            <form id="config-form" novalidate>
+                <label for="config-prompt" class="sr-only">Describe the configuration change</label>
+                <textarea id="config-prompt" rows="4" maxlength="2000" placeholder="e.g. Switch visuals to gothic watercolor and cycle every 12 seconds" required></textarea>
+                <div class="config-examples" aria-label="Example prompts">
+                    <span class="config-examples-label">Examples</span>
+                    <button type="button" class="config-example-btn" data-config-example="Switch visuals to gothic watercolor and cycle every 12 seconds">Switch visuals to gothic watercolor and cycle every 12 seconds</button>
+                    <button type="button" class="config-example-btn" data-config-example="Enable character voicing and narration voicing">Enable character voicing and narration voicing</button>
+                    <button type="button" class="config-example-btn" data-config-example="Turn off AI image generation and make the narrator more serious">Turn off AI image generation and make the narrator more serious</button>
+                </div>
+                <div class="config-form-actions">
+                    <button type="button" id="config-cancel-btn" class="command-cancel-btn">Done</button>
+                    <button type="submit" id="config-submit-btn" class="primary">Update &amp; Save Config</button>
+                </div>
+            </form>
+            <div id="config-error" class="config-error" role="alert" hidden></div>
+            <div id="config-result" class="config-result" role="status" aria-live="polite" hidden>
+                <div class="config-result-header">
+                    <strong id="config-result-title"></strong>
+                    <span id="config-result-credits" class="config-result-credits" hidden></span>
+                </div>
+                <p id="config-result-summary" class="config-result-summary"></p>
+                <ul id="config-result-changes" class="config-result-changes" hidden></ul>
+                <details id="config-result-yaml-details" class="config-result-yaml-details" hidden>
+                    <summary>View Saved YAML</summary>
+                    <pre id="config-result-yaml" class="config-result-yaml"></pre>
+                </details>
             </div>
         </div>
     </div>

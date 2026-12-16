@@ -513,14 +513,50 @@ public final class TheaterRemoteStore {
             )
         }
         guard requireAIDataSharingConsent(for: .configUpdate) else { return nil }
-        let response = try await apiClient.updateTheaterConfigNaturalLanguage(
-            theaterID: theaterID,
-            prompt: trimmed
-        )
-        if response.changed {
-            showToast("Theater config saved.", kind: .info)
-            await refreshNow()
+        guard !isBusy else {
+            throw NarratronAPIError.httpError(
+                statusCode: 409,
+                message: "Another theater action is already in progress. Please try again."
+            )
         }
+        isBusy = true
+        defer { isBusy = false }
+
+        let wasAgentRunning = status?.agentRunning == true
+        try? await apiClient.stopAgent(theaterID: theaterID)
+
+        let response: TheaterConfigUpdateResponse
+        do {
+            response = try await apiClient.updateTheaterConfigNaturalLanguage(
+                theaterID: theaterID,
+                prompt: trimmed
+            )
+        } catch {
+            if wasAgentRunning {
+                try? await apiClient.startAgent(theaterID: theaterID)
+            }
+            await refreshNow()
+            throw error
+        }
+
+        if response.changed || wasAgentRunning {
+            do {
+                try await apiClient.startAgent(theaterID: theaterID)
+                if response.changed {
+                    showToast("Theater config saved and agent restarted.", kind: .info)
+                }
+            } catch {
+                if response.changed {
+                    showToast(
+                        "Theater config saved, but could not start agent: \(error.localizedDescription)",
+                        kind: .error
+                    )
+                } else {
+                    showToast("Could not restart agent: \(error.localizedDescription)", kind: .error)
+                }
+            }
+        }
+        await refreshNow()
         return response
     }
 
