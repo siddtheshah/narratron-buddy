@@ -832,4 +832,89 @@ public enum JSONValue: Codable, Equatable, Sendable {
         case .null: try container.encodeNil()
         }
     }
+
+    public var displayString: String {
+        switch self {
+        case .string(let s):
+            return s
+        case .number(let n):
+            if n.rounded(.towardZero) == n {
+                return String(Int(n))
+            }
+            return String(n)
+        case .bool(let b):
+            return b ? "true" : "false"
+        case .array(let items):
+            return "[\(items.map(\.displayString).joined(separator: ", "))]"
+        case .object(let dict):
+            let pairs = dict.keys.sorted().map { key in
+                "\(key): \(dict[key]?.displayString ?? "null")"
+            }
+            return "{\(pairs.joined(separator: ", "))}"
+        case .null:
+            return "none"
+        }
+    }
+}
+
+public struct TheaterConfigChange: Codable, Equatable, Identifiable, Sendable {
+    public let path: String
+    public let oldValue: JSONValue?
+    public let newValue: JSONValue?
+
+    public var id: String { path }
+
+    enum CodingKeys: String, CodingKey {
+        case path
+        case oldValue = "old_value"
+        case newValue = "new_value"
+    }
+
+    public init(path: String, oldValue: JSONValue? = nil, newValue: JSONValue? = nil) {
+        self.path = path
+        self.oldValue = oldValue
+        self.newValue = newValue
+    }
+}
+
+public struct TheaterConfigUpdateResponse: Codable, Equatable, Sendable {
+    public let status: String
+    public let theaterID: String
+    public let changed: Bool
+    public let summary: String
+    public let changes: [TheaterConfigChange]
+    public let configYAML: String
+    public let creditsCharged: Double
+    public let credits: Double
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case theaterID = "theater_id"
+        case changed
+        case summary
+        case changes
+        case configYAML = "config_yaml"
+        case creditsCharged = "credits_charged"
+        case credits
+    }
+
+    public init(
+        status: String,
+        theaterID: String,
+        changed: Bool,
+        summary: String,
+        changes: [TheaterConfigChange],
+        configYAML: String,
+        creditsCharged: Double,
+        credits: Double
+    ) {
+        self.status = status
+        self.theaterID = theaterID
+        self.changed = changed
+        self.summary = summary
+        self.changes = changes
+        self.configYAML = configYAML
+        self.creditsCharged = creditsCharged
+        self.credits = credits
+    }
 }

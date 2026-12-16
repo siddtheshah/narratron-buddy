@@ -504,6 +504,26 @@ public final class TheaterRemoteStore {
         }
     }
 
+    public func updateTheaterConfig(prompt: String) async throws -> TheaterConfigUpdateResponse? {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw NarratronAPIError.httpError(
+                statusCode: 400,
+                message: "Describe the configuration change you want to make."
+            )
+        }
+        guard requireAIDataSharingConsent(for: .configUpdate) else { return nil }
+        let response = try await apiClient.updateTheaterConfigNaturalLanguage(
+            theaterID: theaterID,
+            prompt: trimmed
+        )
+        if response.changed {
+            showToast("Theater config saved.", kind: .info)
+            await refreshNow()
+        }
+        return response
+    }
+
     @discardableResult
     private func performControlAction(
         successMessage: String?,

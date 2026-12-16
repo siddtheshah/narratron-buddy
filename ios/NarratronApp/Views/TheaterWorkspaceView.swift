@@ -18,6 +18,7 @@ struct TheaterWorkspaceView: View {
 
     @State private var showMusicSheet = false
     @State private var showCommandSheet = false
+    @State private var showConfigSheet = false
     @State private var showMirroringSheet = false
     @State private var showClipPreview = false
     @State private var pendingConsentAction: AIDataSharingAction?
@@ -110,6 +111,11 @@ struct TheaterWorkspaceView: View {
         .sheet(isPresented: $showCommandSheet) {
             CommandComposerSheet(store: store)
         }
+        .sheet(isPresented: $showConfigSheet) {
+            TheaterConfigAssistantSheet(store: store) { _ in
+                Task { await sessionStore.refreshCreditBalance() }
+            }
+        }
         .sheet(isPresented: $showMirroringSheet) {
             MirroringAndAudioSheet(
                 externalDisplay: externalDisplay,
@@ -159,7 +165,7 @@ struct TheaterWorkspaceView: View {
             }
         }
         .onKeyPress(.space) {
-            guard !isChatDraftFocused, !showCommandSheet, store.canControlLiveAgent else { return .ignored }
+            guard !isChatDraftFocused, !showCommandSheet, !showConfigSheet, store.canControlLiveAgent else { return .ignored }
             Task { await voiceController.toggleMicrophone(reason: "keyboard_space") }
             return .handled
         }
@@ -317,6 +323,7 @@ struct TheaterWorkspaceView: View {
                     Task { await store.loadPlaylists() }
                 },
                 onOpenCommand: { openCommandComposerIfConsented() },
+                onOpenConfig: { openConfigAssistantIfConsented() },
                 onPreviewClip: { showClipPreview = true }
             )
         case .watch:
@@ -541,9 +548,18 @@ struct TheaterWorkspaceView: View {
         }
     }
 
+    private func openConfigAssistantIfConsented() {
+        if store.requireAIDataSharingConsent(for: .configUpdate) {
+            showConfigSheet = true
+        }
+    }
+
     private func presentConsentPrompt(for action: AIDataSharingAction) {
         if showCommandSheet {
             showCommandSheet = false
+        }
+        if showConfigSheet {
+            showConfigSheet = false
         }
         if !showManageAIDataConsent && pendingConsentAction == nil {
             pendingConsentAction = action
@@ -560,6 +576,8 @@ struct TheaterWorkspaceView: View {
             Task { await voiceController.setBackgroundVoiceArmed(true) }
         case .typedDirection:
             showCommandSheet = true
+        case .configUpdate:
+            showConfigSheet = true
         case .chatSuggestion:
             store.showToast("AI data sharing allowed. Tap Send to submit your suggestion.", kind: .info)
         case .generateMedia(let kind):
@@ -569,6 +587,7 @@ struct TheaterWorkspaceView: View {
 
     private func handleConsentRevoked() {
         showCommandSheet = false
+        showConfigSheet = false
         actionToResumeAfterConsent = nil
         pendingConsentAction = nil
         voiceController.endVoiceSession(reason: "ai_consent_revoked")

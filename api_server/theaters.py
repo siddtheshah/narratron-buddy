@@ -15,7 +15,7 @@ from game_engine.game_source import GAME_FILES
 from fastapi import Request, Response, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, JsonValue, TypeAdapter
 
 from utils.image_utils import compress_image_to_webp
 
@@ -71,7 +71,12 @@ from storage.storage_limits import (
     MAX_FILE_UPLOAD_BYTES,
     check_user_theaters_storage_allowance,
 )
-from utils.config_loader import get_theater_config, get_theater_default_config
+from utils.config_loader import get_app_config, get_theater_config, get_theater_default_config
+from services.theater_config_updater import (
+    MAX_PROMPT_LENGTH,
+    TheaterConfigUpdateError,
+    build_default_theater_config_updater,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -497,6 +502,10 @@ class ResolveJoinKeyRequest(BaseModel):
 
 class SaveTheaterConfigRequest(BaseModel):
     config_yaml: str
+
+class NaturalLanguageConfigRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=MAX_PROMPT_LENGTH)
+
 
 class RetitleTheaterRequest(BaseModel):
     name: str
@@ -1387,6 +1396,130 @@ async def save_theater_config_endpoint(
         "message": "Saved directly to current theater. Restart to apply configs, and ensure you save the theater state to keep these settings.",
         "theater_id": theater_id
     }
+
+def _apply_theater_config_yaml(theater_id: str, config_yaml: str) -> None:
+    """Write validated theater.yaml to disk and refresh cached runtime metadata."""
+    theater_dir = object_registry.theater_manager.theater(theater_id).directory()
+    theater_dir.mkdir(parents=True, exist_ok=True)
+    yaml_path = theater_dir / "theater.yaml"
+    yaml_path.write_text(config_yaml, encoding="utf-8")
+    object_registry.theater_manager.notify_storage_changed(theater_id)
+    metadata = object_registry.theater_manager.get_theater(theater_id)
+    if metadata is not None:
+        loaded = yaml.safe_load(config_yaml) or {}
+        if type(loaded) is dict:
+            metadata.config = TypeAdapter(dict[str, JsonValue]).validate_python(loaded)
+            object_registry.theater_manager._save_metadata(metadata)
+    object_registry.canvas_states.reload_package(theater_id)
+    theater_access_cache.invalidate_theater(theater_id)
+
+
+@app.post("/api/theaters/{theater_id}/config/natural-language")
+async def update_theater_config_natural_language(
+    theater_id: str,
+    req: NaturalLanguageConfigRequest,
+    request: Request,
+) -> dict[str, JsonValue]:
+    """Update theater.yaml from a natural-language owner request, validate, and persist."""
+    _safe_path_param(theater_id, "theater_id")
+    if not req.prompt.strip():
+        raise HTTPException(status_code=400, detail="Describe the configuration change you want to make.")
+
+    current_user = await get_current_user_async(request)
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    owner_id = int(current_user["id"])
+
+    async with _billing_locks.setdefault(owner_id, asyncio.Lock()), checkout_locks.setdefault(theater_id, asyncio.Lock()):
+        deployment = await asyncio.to_thread(object_registry.db.get_deployment, theater_id)
+        if not deployment:
+            raise HTTPException(status_code=404, detail="Theater not found.")
+        if deployment.get("user_id") is None or deployment["user_id"] != owner_id:
+            raise HTTPException(status_code=403, detail="Only the theater owner can modify theater configuration.")
+
+        cost = float(object_registry.pricing_controller.get_rates()["theater_editor_assistant_credit_rate"])
+        user = await asyncio.to_thread(object_registry.db.get_user_by_id, owner_id)
+        if not user or float(user["credits"]) < cost:
+            raise HTTPException(
+                status_code=402,
+                detail=f"Updating theater configuration requires {cost:g} credits. Top up your credits to continue.",
+            )
+
+        theater_dir = object_registry.theater_manager.theater(theater_id).directory()
+        yaml_path = theater_dir / "theater.yaml"
+        if not yaml_path.exists():
+            await asyncio.to_thread(get_theater_config, theater_id, theater_manager=object_registry.theater_manager)
+        if yaml_path.exists():
+            current_yaml = await asyncio.to_thread(yaml_path.read_text, encoding="utf-8")
+        else:
+            default_config = get_theater_default_config()
+            current_yaml = yaml.safe_dump(default_config, default_flow_style=False, sort_keys=False)
+
+        try:
+            app_config = TypeAdapter(dict[str, JsonValue]).validate_python(get_app_config())
+            updater = build_default_theater_config_updater(app_config)
+            result = await asyncio.to_thread(updater.propose_update, current_yaml, req.prompt)
+        except TheaterConfigUpdateError as error:
+            logger.warning("Natural-language theater config validation failed for %s: %s", theater_id, error)
+            raise HTTPException(
+                status_code=502,
+                detail=f"Could not apply a valid configuration update: {error} No credits were charged.",
+            ) from error
+        except Exception as error:
+            logger.exception("Natural-language theater config update failed for %s", theater_id)
+            raise HTTPException(
+                status_code=502,
+                detail="Could not generate a valid theater configuration update. No credits were charged. Please try again.",
+            ) from error
+
+        if not result.changed:
+            return {
+                "status": "unchanged",
+                "theater_id": theater_id,
+                "changed": False,
+                "summary": result.summary,
+                "changes": [],
+                "config_yaml": result.config_yaml,
+                "credits_charged": 0.0,
+                "credits": float(user["credits"]),
+            }
+
+        object_registry.live_agent_manager.stop_session(theater_id)
+        await asyncio.to_thread(_apply_theater_config_yaml, theater_id, result.config_yaml)
+        saved = await _export_canvas_theater_async(theater_id)
+        if not saved:
+            await asyncio.to_thread(_apply_theater_config_yaml, theater_id, current_yaml)
+            raise HTTPException(
+                status_code=503,
+                detail="Could not save the updated theater configuration. No credits were charged. Please try again.",
+            )
+
+        try:
+            updated = await asyncio.to_thread(
+                object_registry.db.record_user_usage,
+                owner_id,
+                credit_cost=cost,
+                idempotency_key=f"theater:nl_config:{theater_id}:{uuid.uuid4().hex}",
+            )
+        except Exception as error:
+            logger.exception("Natural-language theater config billing failed for %s", theater_id)
+            raise HTTPException(
+                status_code=503,
+                detail="Configuration saved, but credit settlement failed. Please refresh your balance.",
+            ) from error
+
+        auth_session_cache.invalidate_user(owner_id)
+        return {
+            "status": "saved",
+            "theater_id": theater_id,
+            "changed": True,
+            "summary": result.summary,
+            "changes": [change.model_dump(mode="json") for change in result.changes],
+            "config_yaml": result.config_yaml,
+            "credits_charged": cost,
+            "credits": float(updated["credits"]),
+        }
+
 
 @app.post("/api/theaters/format-yaml")
 async def format_yaml_endpoint(req: SaveTheaterConfigRequest):

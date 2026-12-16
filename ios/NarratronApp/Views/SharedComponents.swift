@@ -701,3 +701,202 @@ struct BlockedUsersSheet: View {
         }
     }
 }
+
+/// Natural-language theater.yaml configuration assistant for theater owners.
+struct TheaterConfigAssistantSheet: View {
+    @Bindable var store: TheaterRemoteStore
+    let onCreditsUpdated: (Double) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var promptText = ""
+    @State private var isUpdating = false
+    @State private var errorMessage: String?
+    @State private var lastResult: TheaterConfigUpdateResponse?
+    @State private var showRawYAML = false
+
+    private let examplePrompts: [String] = [
+        "Switch visuals to gothic watercolor and cycle every 12 seconds",
+        "Enable character voicing and narration voicing",
+        "Turn off AI image generation and make the narrator more serious",
+    ]
+
+    private var trimmedPrompt: String {
+        promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Describe the settings you want to change")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(NarratronTheme.textPrimary)
+                        Text("Uses AI to update, validate, and save theater.yaml (0.1 credits when changes are saved). Restart the agent to apply.")
+                            .font(.caption)
+                            .foregroundStyle(NarratronTheme.textMuted)
+                    }
+
+                    TextEditor(text: $promptText)
+                        .frame(minHeight: 110)
+                        .padding(8)
+                        .scrollContentBackground(.hidden)
+                        .background(NarratronTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(NarratronTheme.border, lineWidth: 1)
+                        )
+                        .disabled(isUpdating)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Examples")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NarratronTheme.textMuted)
+                        ForEach(examplePrompts, id: \.self) { sample in
+                            Button {
+                                promptText = sample
+                            } label: {
+                                Text(sample)
+                                    .font(.caption)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(NarratronTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(NarratronTheme.border, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(NarratronTheme.textPrimary)
+                            .disabled(isUpdating)
+                        }
+                    }
+
+                    Button {
+                        Task { await submitUpdate() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isUpdating {
+                                ProgressView()
+                                    .tint(.black)
+                            } else {
+                                Image(systemName: "wand.and.stars")
+                            }
+                            Text(isUpdating ? "Updating & Saving…" : "Update & Save Config")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(NarratronTheme.goldAccent)
+                    .foregroundStyle(.black)
+                    .disabled(isUpdating || trimmedPrompt.isEmpty)
+
+                    if let errorMessage {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(NarratronTheme.dangerAccent)
+                            Text(errorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(NarratronTheme.dangerAccent)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .narratronCard(borderColor: NarratronTheme.dangerAccent.opacity(0.45))
+                    }
+
+                    if let result = lastResult {
+                        resultCard(result)
+                    }
+                }
+                .padding(16)
+            }
+            .background(NarratronTheme.backgroundGradient)
+            .navigationTitle("Theater Config")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func resultCard(_ result: TheaterConfigUpdateResponse) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: result.changed ? "checkmark.circle.fill" : "info.circle.fill")
+                    .foregroundStyle(result.changed ? NarratronTheme.collabAccent : NarratronTheme.goldAccent)
+                Text(result.changed ? "Saved to Theater" : "No Changes Needed")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NarratronTheme.textPrimary)
+                Spacer()
+                if result.creditsCharged > 0 {
+                    Text("-\(result.creditsCharged.formatted(.number.precision(.fractionLength(0...2)))) cr")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(NarratronTheme.textMuted)
+                }
+            }
+
+            Text(result.summary)
+                .font(.footnote)
+                .foregroundStyle(NarratronTheme.textPrimary)
+
+            if !result.changes.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(result.changes) { change in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(change.path)
+                                .font(.caption.monospaced().weight(.semibold))
+                                .foregroundStyle(NarratronTheme.goldAccent)
+                            Text("\(change.oldValue?.displayString ?? "unset") → \(change.newValue?.displayString ?? "removed")")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(NarratronTheme.textMuted)
+                                .lineLimit(3)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(NarratronTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+
+            DisclosureGroup("View Saved YAML", isExpanded: $showRawYAML) {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    Text(result.configYAML)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(NarratronTheme.textMuted)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .tint(NarratronTheme.goldAccent)
+        }
+        .narratronCard(
+            borderColor: (result.changed ? NarratronTheme.collabAccent : NarratronTheme.goldAccent).opacity(0.45)
+        )
+    }
+
+    private func submitUpdate() async {
+        guard !trimmedPrompt.isEmpty, !isUpdating else { return }
+        isUpdating = true
+        errorMessage = nil
+        defer { isUpdating = false }
+        do {
+            if let response = try await store.updateTheaterConfig(prompt: trimmedPrompt) {
+                lastResult = response
+                if response.changed {
+                    promptText = ""
+                    onCreditsUpdated(response.credits)
+                }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

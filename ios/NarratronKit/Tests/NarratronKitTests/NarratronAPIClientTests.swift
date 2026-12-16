@@ -346,6 +346,52 @@ struct NarratronAPIClientTests {
         #expect(abs(expiration.timeIntervalSince1970 - 1_795_889_130.123) < 0.01)
     }
 
+    @Test("Natural-language theater config update posts prompt and decodes diff and credits")
+    func updatesTheaterConfigNaturalLanguage() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        await client.setToken("tok_owner")
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(request.httpMethod == "POST")
+            #expect(url.path == "/api/theaters/my_stage/config/natural-language")
+            #expect(request.timeoutInterval == 45)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok_owner")
+            let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            #expect(body == ["prompt": "Switch visuals to gothic ink"])
+            let payload = """
+            {
+              "status": "saved",
+              "theater_id": "my_stage",
+              "changed": true,
+              "summary": "Updated visuals.style to gothic ink.",
+              "changes": [
+                {"path": "visuals.style", "old_value": "charming", "new_value": "gothic ink"}
+              ],
+              "config_yaml": "visuals:\\n  style: gothic ink\\n",
+              "credits_charged": 0.1,
+              "credits": 4.9
+            }
+            """
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(payload.utf8), response)
+        }
+
+        let result = try await client.updateTheaterConfigNaturalLanguage(
+            theaterID: "my_stage",
+            prompt: "Switch visuals to gothic ink"
+        )
+        #expect(result.status == "saved")
+        #expect(result.changed)
+        #expect(result.summary == "Updated visuals.style to gothic ink.")
+        #expect(result.changes.count == 1)
+        #expect(result.changes[0].path == "visuals.style")
+        #expect(result.changes[0].oldValue?.displayString == "charming")
+        #expect(result.changes[0].newValue?.displayString == "gothic ink")
+        #expect(result.creditsCharged == 0.1)
+        #expect(result.credits == 4.9)
+    }
+
     @MainActor
     @Test("Content and feedback reports submit with join key and Party tab stays visible to viewers")
     func submitsTheaterReportsAndExposesPartyTab() async throws {
