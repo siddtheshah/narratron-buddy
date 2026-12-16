@@ -179,6 +179,27 @@ CREATE INDEX IF NOT EXISTS payment_transactions_user_id_idx ON payment_transacti
 CREATE UNIQUE INDEX IF NOT EXISTS payment_transactions_stripe_session_unique
     ON payment_transactions(stripe_session_id) WHERE stripe_session_id IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS app_store_account_tokens (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE
+);
+
+-- Keep the transaction key after account deletion to prevent redelivery.
+CREATE TABLE IF NOT EXISTS app_store_credit_transactions (
+    environment TEXT NOT NULL CHECK (environment IN ('Production', 'Sandbox')),
+    transaction_id TEXT NOT NULL,
+    user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    product_id TEXT NOT NULL,
+    credits DOUBLE PRECISION NOT NULL CHECK (credits > 0),
+    credits_applied DOUBLE PRECISION NOT NULL,
+    purchased_at BIGINT,
+    price_milliunits BIGINT,
+    currency TEXT,
+    refund_event_at BIGINT,
+    PRIMARY KEY (environment, transaction_id)
+);
+CREATE INDEX IF NOT EXISTS app_store_credit_transactions_user_idx ON app_store_credit_transactions(user_id);
+
 CREATE TABLE IF NOT EXISTS usage_events (
     idempotency_key TEXT PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

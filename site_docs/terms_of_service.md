@@ -37,7 +37,7 @@ Features may vary across web, mobile web, and iOS/iPadOS clients, and we may add
 ### Credit Packages & Payment Processing
 
 - **No Free Starter Credits**: New Narratron accounts start with **0.0 credits**. You can explore documentation, use free indexed help, view demos, join shared theaters as a spectator, and store theaters within the free storage allowance without credits, but live AI generation, narration, personalized AI help, and excess theater storage require credits.
-- **One-Time USD Purchases via Stripe**: Credits are offered as one-time prepaid purchases denominated in U.S. dollars (USD) and processed by **Stripe** (via hosted Stripe Checkout on the web and via browser checkout handoff from the iOS/iPadOS app in supported storefronts, or direct Stripe card payment where enabled; Narratron does not currently offer recurring subscriptions or Apple StoreKit In-App Purchases):
+- **One-Time Purchases**. Stripe processes web purchases in U.S. dollars (USD). In the iOS and iPadOS app, where available, Apple processes consumable credit packs at the price shown by the App Store. Both fund the same Narratron account balance. Purchased credits have no expiration. The USD web prices are listed below.
 - **Starter Pack**: 100 credits for $5.00 USD
 - **Pro Pack**: 400 credits for $18.00 USD
 - **Ultra Pack**: 1,000 credits for $40.00 USD
@@ -58,7 +58,7 @@ Features may vary across web, mobile web, and iOS/iPadOS clients, and we may add
 
 ### Refunds, Chargebacks & Forfeiture
 
-- **All Sales Final**: Except where required by applicable law or in the case of a verified billing error by Narratron LLC, all credit purchases are final and **non-refundable**.
+- **Refunds**. Apple handles App Store refund requests. For web purchases, sales are final except where applicable law requires a refund or Narratron LLC verifies a billing error. When Apple issues a refund, Narratron deducts the refunded portion of the pack from the purchasing account, even if the credits have already been used or gifted. This may leave a negative balance. Apple refund reversals restore those credits.
 - **Chargebacks & Payment Disputes**: If you believe an unauthorized or erroneous charge occurred, contact [narratron.app@gmail.com](mailto:narratron.app@gmail.com) first so we can investigate. Initiating fraudulent, abusive, or unwarranted chargebacks or payment reversals may result in immediate revocation of credited balances and suspension or permanent banning of your account.
 - **Forfeiture on Deletion or Termination**: Any unused credits remaining in your account are **forfeited without refund or cash payout** if you voluntarily delete your account or if your account is suspended or terminated for violating these Terms, except as required by applicable law.
 

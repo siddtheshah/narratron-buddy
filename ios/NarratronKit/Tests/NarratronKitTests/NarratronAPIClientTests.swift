@@ -17,6 +17,41 @@ final class StubHTTPTransport: HTTPTransport, @unchecked Sendable {
 
 @Suite("NarratronAPIClient")
 struct NarratronAPIClientTests {
+    @Test("App Store catalog and redemption use the authenticated Apple payment endpoints")
+    func appStoreCreditDelivery() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        let token = UUID()
+        await client.setToken("narratron-session")
+        transport.handler = { request in
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer narratron-session")
+            let url = try #require(request.url)
+            let body: String
+            if request.httpMethod == "GET" {
+                #expect(url.path == "/api/payments/app-store/catalog")
+                body = """
+                    {"app_account_token":"\(token)","products":[{"product_id":"credits.starter","credits":100}]}
+                    """
+            } else {
+                #expect(url.path == "/api/payments/app-store/redeem")
+                let data = try #require(request.httpBody)
+                let fields = try JSONDecoder().decode([String: String].self, from: data)
+                #expect(fields == ["environment": "Sandbox", "signed_transaction": "apple-jws"])
+                body = #"{"status":"credited","balance":103.5}"#
+            }
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(body.utf8), response)
+        }
+
+        let catalog = try await client.fetchAppStoreCreditCatalog()
+        #expect(catalog.appAccountToken == token)
+        #expect(catalog.products.first?.productID == "credits.starter")
+        #expect(catalog.products.first?.credits == 100)
+        let delivery = try await client.redeemAppStoreCredits(signedTransaction: "apple-jws", environment: .sandbox)
+        #expect(delivery.status == .credited)
+        #expect(delivery.balance == 103.5)
+    }
+
     @Test("Login sends native client header, persists token, and attaches Bearer auth")
     func loginPersistsBearerToken() async throws {
         let store = InMemoryTokenStore()

@@ -38,6 +38,9 @@ def _translate_pg_to_sqlite(sql: str) -> str:
     # Remove PostgreSQL-specific cast syntax like ::TEXT or ::DOUBLE PRECISION
     s = re.sub(r"::\w+(?:\s+\w+)?", "", s)
 
+    # The local manager serializes transactions on its SQLite connection.
+    s = re.sub(r"\s+FOR\s+UPDATE\s*$", "", s, flags=re.IGNORECASE)
+
     # Translate ON CONFLICT (col) DO NOTHING -> ON CONFLICT DO NOTHING
     s = re.sub(r"\bON\s+CONFLICT\s*\([^)]+\)\s*DO\s+NOTHING\b", "ON CONFLICT DO NOTHING", s, flags=re.IGNORECASE)
 

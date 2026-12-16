@@ -10,8 +10,9 @@ import threading
 import time
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass
 from queue import Empty, Queue
-from typing import Any, Dict, Iterable, List, Optional, TypedDict, Union
+from typing import Any, Dict, Iterable, List, Literal, Optional, TypedDict, Union
 import logging
 import re
 from dotenv import load_dotenv
@@ -93,6 +94,24 @@ class TheaterOwnershipRecord(TypedDict):
     deletion_reason: str | None
 
 
+@dataclass(frozen=True)
+class AppStoreCreditEvent:
+    environment: str
+    transaction_id: str
+    product_id: str
+    credits: float
+    purchased_at: int | None
+    price_milliunits: int | None
+    currency: str | None
+    refund_milli_percent: int = 0
+    refund_event_at: int | None = None
+
+
+class AppStoreCreditResult(TypedDict):
+    balance: float
+    status: Literal["credited", "refunded"]
+
+
 class BlockedUserRecord(TypedDict):
     user_id: int
     username: str
@@ -120,6 +139,10 @@ class _DictCursor:
         self._operation_timeout = operation_timeout
         self._timeout_callback = timeout_callback
         self._sql_adapter = sql_adapter
+
+    def pin_to_transaction(self) -> None:
+        """Keep subsequent reads on this connection, including after a timeout."""
+        self._retry_cursor_factory = None
 
     def execute(self, sql, params=()):
         try:
@@ -1319,9 +1342,8 @@ class _DatabaseManagerBase:
         token = secrets.token_urlsafe(32)
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT 1 FROM users WHERE id = ?", (sender_user_id,))
-            if not cursor.fetchone():
-                raise ValueError("User not found.")
+            cursor.pin_to_transaction()
+            self._check_credit_gift_sender(cursor, sender_user_id)
             cursor.execute(
                 "INSERT INTO credit_referrals "
                 "(token, sender_user_id, credits, created_at, expires_at, status) "
@@ -1356,6 +1378,7 @@ class _DatabaseManagerBase:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         with self._get_connection() as conn:
             cursor = conn.cursor()
+            cursor.pin_to_transaction()
             cursor.execute(
                 "SELECT sender_user_id, credits, expires_at, status, claimed_by_user_id "
                 "FROM credit_referrals WHERE token = ?",
@@ -1373,7 +1396,9 @@ class _DatabaseManagerBase:
             if gift["sender_user_id"] == recipient_user_id:
                 raise ValueError("You cannot claim your own gift.")
 
-            # Claim the row first.  In the same transaction this serializes
+            sender_user_id = int(gift["sender_user_id"])
+            self._check_credit_gift_sender(cursor, sender_user_id)
+            # Claim the referral before moving credits.  This serializes
             # competing claim attempts; any later failure rolls it back.
             cursor.execute(
                 "UPDATE credit_referrals SET claimed_by_user_id = ?, claimed_at = ?, status = 'claimed' "
@@ -1391,7 +1416,6 @@ class _DatabaseManagerBase:
             cursor.execute("UPDATE users SET credits = credits + ? WHERE id = ?", (gift["credits"], recipient_user_id))
             if cursor.rowcount != 1:
                 raise ValueError("Recipient account not found.")
-            sender_user_id = int(gift["sender_user_id"])
             cursor.execute(
                 "INSERT INTO friendships (user_low, user_high, requester_id, status) "
                 "VALUES (?, ?, ?, 'accepted') "
@@ -1403,6 +1427,20 @@ class _DatabaseManagerBase:
                 "expires_at": gift["expires_at"],
                 "sender_user_id": gift["sender_user_id"],
             }
+
+    @staticmethod
+    def _check_credit_gift_sender(cursor: _DictCursor, user_id: int) -> None:
+        # Use the same user lock as App Store delivery so a sandbox grant
+        # cannot race the transfer of credits through an existing gift link.
+        cursor.execute("SELECT 1 FROM users WHERE id = ? FOR UPDATE", (user_id,))
+        if cursor.fetchone() is None:
+            raise ValueError("User not found.")
+        cursor.execute(
+            "SELECT 1 FROM app_store_credit_transactions WHERE user_id = ? AND environment = 'Sandbox' LIMIT 1",
+            (user_id,),
+        )
+        if cursor.fetchone() is not None:
+            raise ValueError("Accounts used for App Store sandbox purchases cannot send credit gifts.")
 
     def create_auth_session(self, user_id: int, days_valid: int = 7) -> str:
         """Create a new session token for a user."""
@@ -1800,6 +1838,79 @@ class _DatabaseManagerBase:
                     "credits_added": credits_amount if credited else 0.0,
                     "amount_usd": usd_amount, "created_at": created_at,
                     "already_credited": not credited}
+
+    def get_or_create_app_store_account_token(self, user_id: int) -> uuid.UUID | None:
+        """Get a stable, opaque App Store account token, including for existing users."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.pin_to_transaction()
+            cursor.execute(
+                "INSERT INTO app_store_account_tokens (user_id, token) "
+                "SELECT id, ? FROM users WHERE id = ? ON CONFLICT (user_id) DO NOTHING",
+                (str(uuid.uuid4()), user_id),
+            )
+            cursor.execute("SELECT token FROM app_store_account_tokens WHERE user_id = ?", (user_id,))
+            row = cursor.fetchone()
+            return uuid.UUID(row["token"]) if row is not None else None
+
+    def get_app_store_purchase_owner(self, token: uuid.UUID) -> int | None:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT user_id FROM app_store_account_tokens WHERE token = ?", (str(token),))
+            row = cursor.fetchone()
+            return row["user_id"] if row is not None else None
+
+    def apply_app_store_credit_event(
+        self, user_id: int, event: AppStoreCreditEvent,
+    ) -> AppStoreCreditResult | None:
+        """Apply the latest refund state and adjust credits atomically with the purchase record."""
+        key = (event.environment, event.transaction_id)
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.pin_to_transaction()
+            # Serialize balance changes with each other and with account deletion.
+            cursor.execute("SELECT credits FROM users WHERE id = ? FOR UPDATE", (user_id,))
+            user = cursor.fetchone()
+            if user is None:
+                return None
+            balance = user["credits"]
+            cursor.execute(
+                "INSERT INTO app_store_credit_transactions "
+                "(environment, transaction_id, user_id, product_id, credits, credits_applied, "
+                "purchased_at, price_milliunits, currency) "
+                "VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?) ON CONFLICT (environment, transaction_id) DO NOTHING",
+                (*key, user_id, event.product_id, event.credits, event.purchased_at, event.price_milliunits, event.currency),
+            )
+            inserted = cursor.rowcount == 1
+            cursor.execute(
+                "SELECT user_id, product_id, credits, credits_applied, refund_event_at "
+                "FROM app_store_credit_transactions WHERE environment = ? AND transaction_id = ?",
+                key,
+            )
+            purchase = cursor.fetchone()
+            if purchase["user_id"] != user_id or purchase["product_id"] != event.product_id:
+                return None
+
+            net_credits = purchase["credits_applied"]
+            last_refund = purchase["refund_event_at"]
+            newer_refund = event.refund_event_at is not None and (
+                last_refund is None or event.refund_event_at > last_refund
+            )
+            if inserted or newer_refund:
+                net_credits = purchase["credits"] * (100_000 - event.refund_milli_percent) / 100_000
+                delta = net_credits - purchase["credits_applied"]
+                cursor.execute(
+                    "UPDATE app_store_credit_transactions SET credits_applied = ?, refund_event_at = ? "
+                    "WHERE environment = ? AND transaction_id = ?",
+                    (net_credits, event.refund_event_at, *key),
+                )
+                if delta:
+                    cursor.execute(
+                        "UPDATE users SET credits = credits + ? WHERE id = ?",
+                        (delta, user_id),
+                    )
+                    balance += delta
+            return {"balance": balance, "status": "credited" if net_credits > 0 else "refunded"}
 
     def record_user_usage(
         self,
