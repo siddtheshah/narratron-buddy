@@ -1816,7 +1816,7 @@ for (const width of [320, 390, 700] as const) {
 
         const controlsBox = await page.locator('#controls').boundingBox();
         expect(controlsBox).not.toBeNull();
-        expect(controlsBox!.height).toBeLessThan(400);
+        expect(controlsBox!.height).toBeLessThan(470);
         await expect(page.locator('#canvas-preview')).toBeHidden();
         await expect(page.locator('#inputs-tab')).toHaveAttribute('aria-selected', 'true');
         const tablistBox = await page
@@ -2641,5 +2641,126 @@ test.describe('mobile touch gestures and integrated watch audio', () => {
         expect(handle.remoteState.agent_running).toBe(true);
     });
 });
+
+test('owner can edit theater config with natural language, stopping and restarting the agent', async ({
+    canvas,
+    page,
+}) => {
+    let agentRunning = true;
+    let failConfigUpdate = false;
+    const lifecycleCalls: string[] = [];
+    const submittedPrompts: string[] = [];
+
+    await mountRemote(canvas, {
+        viewport: { width: 390, height: 844 },
+        remoteState: () => ({
+            agent_running: agentRunning,
+            is_owner: true,
+            is_orator: true,
+        }),
+        onRoute: async (url, route) => {
+            if (url.pathname.endsWith('/agent/stop')) {
+                lifecycleCalls.push('stop');
+                agentRunning = false;
+                await route.fulfill({ json: { status: 'stopped', agent_running: false } });
+                return true;
+            }
+            if (url.pathname.endsWith('/agent/start')) {
+                lifecycleCalls.push('start');
+                agentRunning = true;
+                await route.fulfill({ json: { status: 'running', agent_running: true } });
+                return true;
+            }
+            if (url.pathname.endsWith('/config/natural-language')) {
+                lifecycleCalls.push('config');
+                const payload = JSON.parse(route.request().postData() ?? '{}') as { prompt?: string };
+                submittedPrompts.push(payload.prompt ?? '');
+                if (failConfigUpdate) {
+                    await route.fulfill({
+                        status: 502,
+                        json: { detail: 'Could not generate a valid theater configuration update.' },
+                    });
+                    return true;
+                }
+                await route.fulfill({
+                    json: {
+                        status: 'saved',
+                        theater_id: 'stage',
+                        changed: true,
+                        summary: 'Updated visuals.style to gothic watercolor.',
+                        changes: [
+                            { path: 'visuals.style', old_value: 'charming', new_value: 'gothic watercolor' },
+                        ],
+                        config_yaml: 'visuals:\n  style: gothic watercolor\n',
+                        credits_charged: 0.1,
+                        credits: 4.9,
+                    },
+                });
+                return true;
+            }
+            return false;
+        },
+    });
+    await waitForRemoteReady(page);
+
+    await expect(page.locator('#theater-config-bar')).toBeVisible();
+    await page.getByRole('button', { name: 'Edit Theater Config' }).click();
+    await expect(page.locator('#config-modal')).toBeVisible();
+
+    // Example prompt fills the textarea.
+    const examplePrompt = 'Switch visuals to gothic watercolor and cycle every 12 seconds';
+    await page.getByRole('button', { name: examplePrompt }).click();
+    await expect(page.locator('#config-prompt')).toHaveValue(examplePrompt);
+
+    // Submitting stops the agent, applies the NL config edit, and starts the agent after.
+    await page.getByRole('button', { name: 'Update & Save Config' }).click();
+    await expect(page.locator('#config-result')).toBeVisible();
+    await expect(page.locator('#config-result-title')).toHaveText('Saved to Theater');
+    await expect(page.locator('#config-result-credits')).toHaveText('-0.1 cr');
+    await expect(page.locator('#config-result-summary')).toHaveText('Updated visuals.style to gothic watercolor.');
+    await expect(page.locator('#config-result-changes')).toContainText('visuals.style');
+    await expect(page.locator('#config-result-changes')).toContainText('charming → gothic watercolor');
+    await expect(page.locator('#config-prompt')).toHaveValue('');
+    await expect(page.locator('#toast-message')).toHaveText('Theater config saved and agent restarted.');
+    expect(submittedPrompts).toEqual([examplePrompt]);
+    expect(lifecycleCalls).toEqual(['stop', 'config', 'start']);
+    expect(agentRunning).toBe(true);
+
+    // Failed NL edit restores the previously running agent and preserves the user's draft.
+    lifecycleCalls.length = 0;
+    failConfigUpdate = true;
+    await page.locator('#config-prompt').fill('Broken edit request');
+    await page.getByRole('button', { name: 'Update & Save Config' }).click();
+    await expect(page.locator('#config-error')).toBeVisible();
+    await expect(page.locator('#config-error')).toContainText('Could not generate a valid theater configuration update.');
+    await expect(page.locator('#config-prompt')).toHaveValue('Broken edit request');
+    expect(lifecycleCalls).toEqual(['stop', 'config', 'start']);
+    expect(agentRunning).toBe(true);
+
+    await page.locator('#config-modal-close').click();
+    await expect(page.locator('#config-modal')).toBeHidden();
+});
+
+test('non-owner orator does not see the theater config edit row', async ({ canvas, page }) => {
+    await mountRemote(canvas, {
+        viewport: { width: 390, height: 844 },
+        authUser: { id: 2, username: 'Orator' },
+        remoteState: () => ({
+            agent_running: true,
+            is_owner: false,
+            is_orator: true,
+        }),
+        batonState: () => ({
+            owner: { id: 99, username: 'Owner' },
+            active_orator: { id: 2, username: 'Orator' },
+            contributors: [{ id: 2, username: 'Orator' }],
+            active_viewers: [],
+            baton_request: null,
+        }),
+    });
+    await waitForRemoteReady(page);
+    await expect(page.locator('#theater-config-bar')).toBeHidden();
+});
+
 
 

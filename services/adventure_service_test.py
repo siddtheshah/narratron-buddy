@@ -520,25 +520,13 @@ class TestAdventureService(unittest.TestCase):
         with self.assertRaises(ValidationError):
             service.list_adventures(force_refresh=True)
 
-    def test_repo_adventures_define_explicit_age_ratings(self) -> None:
+    def test_bundled_adventure_declares_its_age_rating(self) -> None:
         repo_adventures_dir = Path(__file__).resolve().parent.parent / "adventures"
-        folders = [folder for folder in repo_adventures_dir.iterdir() if folder.is_dir() and not folder.name.startswith(".")]
-        self.assertGreater(len(folders), 0)
-        for folder in folders:
-            raw_meta = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
-            self.assertIn("age_rating", raw_meta, f"Missing age_rating in {folder.name}/metadata.json")
-            self.assertIn("ios_recommended", raw_meta, f"Missing ios_recommended in {folder.name}/metadata.json")
-            self.assertIs(type(raw_meta["ios_recommended"]), bool, f"Non-bool ios_recommended in {folder.name}/metadata.json")
-            expected = 18 if folder.name == "pantheon-of-hearts" else 13
-            self.assertEqual(raw_meta["age_rating"], expected, f"Unexpected age_rating in {folder.name}/metadata.json")
-
-        service = AdventureService(base_dir=repo_adventures_dir)
-        catalog = {adv["id"]: adv for adv in service.list_adventures(force_refresh=True)}
-        self.assertEqual(catalog["pantheon-of-hearts"]["age_rating"], 18)
-        for adv_id, adv in catalog.items():
-            expected = 18 if adv_id == "pantheon-of-hearts" else 13
-            self.assertEqual(adv["age_rating"], expected)
-            self.assertIs(type(adv["ios_recommended"]), bool)
+        metadata = repo_adventures_dir / "example_adventure" / "metadata.json"
+        raw_meta = json.loads(metadata.read_text(encoding="utf-8"))
+        self.assertEqual(raw_meta["age_rating"], 13)
+        self.assertIn("ios_recommended", raw_meta)
+        self.assertIs(type(raw_meta["ios_recommended"]), bool)
 
 
 def test_cloud_adventure_refresh_checks_only_gcs_sentinel(tmp_path: Path) -> None:

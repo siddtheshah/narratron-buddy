@@ -44,9 +44,69 @@ For TestFlight and App Store submission, see the [App Store review checklist](Ap
 5. **Binding the iPhone Action Button**:
    - On iPhone 15 Pro / 16+, open **Settings → Action Button → Shortcut → Narratron → Toggle Narratron Microphone**.
 
-## Credit purchases
+## App Store credit purchases
 
-The theater lobby shows the account balance and offers **Buy Credits** on the U.S. App Store storefront. Selecting a pack opens Stripe Checkout in the default browser. Stripe displays Apple Pay on eligible devices when it is enabled in Checkout. After paying, tap **Open Narratron** to return and refresh the balance.
+The iOS lobby offers StoreKit consumables that add to the signed-in Narratron
+account balance. The pack sizes are Starter (100), Pro (400), and Ultra (1,000).
+The app reads product IDs and pack sizes from the server and prices from
+StoreKit, so a server configuration change can enable the products.
 
-- Configure `PUBLIC_BASE_URL` to the server's public HTTPS origin, set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, and subscribe `/api/payments/webhook` to `checkout.session.completed` and `checkout.session.async_payment_succeeded`.
-- For a Stripe sandbox, set `STRIPE_STARTER_PRICE_ID`, `STRIPE_PRO_PRICE_ID`, and `STRIPE_ULTRA_PRICE_ID` to one-time USD Prices matching the amounts in `api_server/payments.py`. Exercise the browser handoff on a physical iPhone with Apple Pay set up. A Debug build connected to `--testing_use_local` instead simulates purchases for testing the lobby and balance update.
+### Configure the Apple account
+
+1. Select the business team for both iOS targets in Xcode. If the existing app
+   is eligible for transfer, follow Apple's
+   [app transfer instructions](https://developer.apple.com/help/app-store-connect/transfer-an-app/overview-of-app-transfer)
+   and use its existing bundle ID. For a new app record, set the project-level
+   `NARRATRON_BUNDLE_IDENTIFIER` to the main app's ID. The widget uses the same
+   ID with `.widgets` appended.
+2. Complete the Paid Apps Agreement, banking, and tax setup. In App Store
+   Connect, create three
+   [consumables](https://developer.apple.com/help/app-store-connect/manage-in-app-purchases/create-consumable-or-non-consumable-in-app-purchases)
+   for the app, and set their prices, availability, localized details, and
+   review screenshots. Keep the product-to-pack mapping stable for fulfillment
+   and refunds.
+3. The upload script accepts the business team's ID and an optional new bundle
+   ID, for example `APPLE_TEAM_ID=TEAM_ID APPLE_BUNDLE_ID=app.example.narratron ios/upload-app-store.sh`.
+
+### Configure the server
+
+Apply the database schema migration first with
+`uv run python scripts/migrate_cloud_sql_schema.py` using the existing Cloud SQL
+owner configuration. Local databases apply the schema on startup. Then set these
+variables on the application server and redeploy.
+
+| Variable | Value |
+| --- | --- |
+| `APP_STORE_IAP_ENVIRONMENT` | `Production` for sales, `Sandbox` for a test deployment with a separate database, or empty to disable StoreKit purchases. |
+| `APP_STORE_IAP_BUNDLE_ID` | The main iOS app's bundle identifier. |
+| `APP_STORE_IAP_APP_ID` | The numeric Apple ID from the App Store Connect app record. Required in production. |
+| `APP_STORE_IAP_STARTER_PRODUCT_ID` | The consumable ID for 100 credits. |
+| `APP_STORE_IAP_PRO_PRODUCT_ID` | The consumable ID for 400 credits. |
+| `APP_STORE_IAP_ULTRA_PRODUCT_ID` | The consumable ID for 1,000 credits. |
+| `APP_STORE_IAP_SANDBOX_USER_IDS` | Optional comma-separated numeric Narratron IDs for controlled TestFlight and App Review accounts on the production server. Obtain the ID from `/api/auth/me` while signed in as the tester. |
+| `APP_STORE_IAP_ROOT_CERTIFICATES` | Optional comma-separated paths to DER trust roots. The default is the bundled [Apple Root CA – G3](https://www.apple.com/certificateauthority/). |
+
+Set [App Store Server Notifications V2](https://developer.apple.com/documentation/storekit/enabling-app-store-server-notifications)
+to `https://<production-host>/api/payments/app-store/notifications` for production
+and `https://<sandbox-host>/api/payments/app-store/sandbox-notifications` for sandbox.
+If TestFlight or App Review uses the production host, point the sandbox URL at
+that host and add only disposable tester/reviewer accounts to the allowlist.
+Accounts with a recorded sandbox purchase cannot send credit gifts, including
+through links they created earlier.
+
+The server verifies the App Store signature with Apple's public root and online
+certificate checks. Refunds deduct the refunded portion from the purchasing
+account, including when the credits have already been spent or gifted. The
+balance can become negative. Apple refund reversals restore the corresponding
+credits.
+
+### Verify and submit
+
+Use a device signed into an Apple Sandbox account with the configured app and
+a Narratron test account. Test a completed purchase, cancellation, pending
+approval, reconnect after delivery fails, sign-in on another device, and a
+sandbox refund. Keep Xcode's local StoreKit configuration off for this test so
+transactions are signed by the App Store. Use the same configuration for
+TestFlight. Submit the first credit packs together with the new app version and
+give App Review the allowlisted Narratron demo login and the **Lobby → Buy
+Credits** walkthrough.

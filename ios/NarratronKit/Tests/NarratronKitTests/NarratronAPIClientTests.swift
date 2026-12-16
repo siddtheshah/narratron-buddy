@@ -17,6 +17,41 @@ final class StubHTTPTransport: HTTPTransport, @unchecked Sendable {
 
 @Suite("NarratronAPIClient")
 struct NarratronAPIClientTests {
+    @Test("App Store catalog and redemption use the authenticated Apple payment endpoints")
+    func appStoreCreditDelivery() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        let token = UUID()
+        await client.setToken("narratron-session")
+        transport.handler = { request in
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer narratron-session")
+            let url = try #require(request.url)
+            let body: String
+            if request.httpMethod == "GET" {
+                #expect(url.path == "/api/payments/app-store/catalog")
+                body = """
+                    {"app_account_token":"\(token)","products":[{"product_id":"credits.starter","credits":100}]}
+                    """
+            } else {
+                #expect(url.path == "/api/payments/app-store/redeem")
+                let data = try #require(request.httpBody)
+                let fields = try JSONDecoder().decode([String: String].self, from: data)
+                #expect(fields == ["environment": "Sandbox", "signed_transaction": "apple-jws"])
+                body = #"{"status":"credited","balance":103.5}"#
+            }
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(body.utf8), response)
+        }
+
+        let catalog = try await client.fetchAppStoreCreditCatalog()
+        #expect(catalog.appAccountToken == token)
+        #expect(catalog.products.first?.productID == "credits.starter")
+        #expect(catalog.products.first?.credits == 100)
+        let delivery = try await client.redeemAppStoreCredits(signedTransaction: "apple-jws", environment: .sandbox)
+        #expect(delivery.status == .credited)
+        #expect(delivery.balance == 103.5)
+    }
+
     @Test("Login sends native client header, persists token, and attaches Bearer auth")
     func loginPersistsBearerToken() async throws {
         let store = InMemoryTokenStore()
@@ -344,6 +379,201 @@ struct NarratronAPIClientTests {
         let baton = try decoder.decode(BatonRequest.self, from: Data(#"{"target_user_id":7,"expires_at":"2026-11-28T18:05:30.123456+00:00"}"#.utf8))
         let expiration = try #require(baton.expirationDate)
         #expect(abs(expiration.timeIntervalSince1970 - 1_795_889_130.123) < 0.01)
+    }
+
+    @Test("Natural-language theater config update posts prompt and decodes diff and credits")
+    func updatesTheaterConfigNaturalLanguage() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        await client.setToken("tok_owner")
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(request.httpMethod == "POST")
+            #expect(url.path == "/api/theaters/my_stage/config/natural-language")
+            #expect(request.timeoutInterval == 45)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok_owner")
+            let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            #expect(body == ["prompt": "Switch visuals to gothic ink"])
+            let payload = """
+            {
+              "status": "saved",
+              "theater_id": "my_stage",
+              "changed": true,
+              "summary": "Updated visuals.style to gothic ink.",
+              "changes": [
+                {"path": "visuals.style", "old_value": "charming", "new_value": "gothic ink"}
+              ],
+              "config_yaml": "visuals:\\n  style: gothic ink\\n",
+              "credits_charged": 0.1,
+              "credits": 4.9
+            }
+            """
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(payload.utf8), response)
+        }
+
+        let result = try await client.updateTheaterConfigNaturalLanguage(
+            theaterID: "my_stage",
+            prompt: "Switch visuals to gothic ink"
+        )
+        #expect(result.status == "saved")
+        #expect(result.changed)
+        #expect(result.summary == "Updated visuals.style to gothic ink.")
+        #expect(result.changes.count == 1)
+        #expect(result.changes[0].path == "visuals.style")
+        #expect(result.changes[0].oldValue?.displayString == "charming")
+        #expect(result.changes[0].newValue?.displayString == "gothic ink")
+        #expect(result.creditsCharged == 0.1)
+        #expect(result.credits == 4.9)
+    }
+
+    @MainActor
+    @Test("Natural-language theater config edit stops the agent before editing and starts it after")
+    func updateTheaterConfigStopsAndRestartsAgent() async throws {
+        let suite = "narratron-config-restart-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let consentStore = AIDataSharingConsentStore(userDefaults: defaults)
+        consentStore.setActiveAccount(userID: 1, environment: .production)
+        consentStore.grantConsent()
+
+        final class SequenceTransport: HTTPTransport, @unchecked Sendable {
+            var paths: [String] = []
+            var handler: (@Sendable (URLRequest) throws -> (Data, URLResponse))?
+
+            func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+                if let path = request.url?.path {
+                    paths.append(path)
+                }
+                return try handler!(request)
+            }
+        }
+
+        let transport = SequenceTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        await client.setToken("tok_owner")
+
+        let store = TheaterRemoteStore(
+            theaterID: "my_stage",
+            joinKey: "",
+            currentUser: AuthUser(id: 1, username: "owner"),
+            apiClient: client,
+            aiConsentStore: consentStore
+        )
+        store.status = RemoteStatus(theaterID: "my_stage", agentRunning: true, isOwner: true, isOrator: true)
+
+        transport.handler = { request in
+            let url = try #require(request.url)
+            let body: String
+            switch url.path {
+            case "/api/theaters/my_stage/agent/stop":
+                body = #"{"status":"stopped","agent_running":false}"#
+            case "/api/theaters/my_stage/config/natural-language":
+                body = """
+                {
+                  "status": "saved",
+                  "theater_id": "my_stage",
+                  "changed": true,
+                  "summary": "Updated visuals.style to gothic ink.",
+                  "changes": [
+                    {"path": "visuals.style", "old_value": "charming", "new_value": "gothic ink"}
+                  ],
+                  "config_yaml": "visuals:\\n  style: gothic ink\\n",
+                  "credits_charged": 0.1,
+                  "credits": 4.9
+                }
+                """
+            case "/api/theaters/my_stage/agent/start":
+                body = #"{"status":"running","agent_running":true}"#
+            case "/api/theaters/my_stage/remote":
+                body = #"{"theater_id":"my_stage","agent_running":true,"is_owner":true,"is_orator":true}"#
+            case "/api/theaters/my_stage/baton":
+                body = #"{"owner":{"id":1,"username":"owner"},"active_orator":{"id":1,"username":"owner"}}"#
+            default:
+                body = #"{"status":"ok"}"#
+            }
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(body.utf8), response)
+        }
+
+        let response = try await store.updateTheaterConfig(prompt: "Switch visuals to gothic ink")
+        #expect(response?.changed == true)
+        let lifecyclePaths = transport.paths.filter {
+            $0.hasSuffix("/agent/stop") || $0.hasSuffix("/config/natural-language") || $0.hasSuffix("/agent/start")
+        }
+        #expect(lifecyclePaths == [
+            "/api/theaters/my_stage/agent/stop",
+            "/api/theaters/my_stage/config/natural-language",
+            "/api/theaters/my_stage/agent/start",
+        ])
+        #expect(store.toast?.kind == .info)
+        #expect(store.toast?.message == "Theater config saved and agent restarted.")
+        #expect(store.status?.agentRunning == true)
+
+        // If NL edit fails while agent was running, the store attempts to start the agent back up.
+        transport.paths.removeAll()
+        transport.handler = { request in
+            let url = try #require(request.url)
+            if url.path == "/api/theaters/my_stage/config/natural-language" {
+                let response = try #require(HTTPURLResponse(url: url, statusCode: 502, httpVersion: nil, headerFields: nil))
+                return (Data(#"{"detail":"Could not apply update."}"#.utf8), response)
+            }
+            let body = url.path == "/api/theaters/my_stage/remote"
+                ? #"{"theater_id":"my_stage","agent_running":true,"is_owner":true,"is_orator":true}"#
+                : #"{"status":"ok"}"#
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(body.utf8), response)
+        }
+
+        await #expect(throws: NarratronAPIError.self) {
+            _ = try await store.updateTheaterConfig(prompt: "Invalid edit")
+        }
+        let recoveryPaths = transport.paths.filter {
+            $0.hasSuffix("/agent/stop") || $0.hasSuffix("/config/natural-language") || $0.hasSuffix("/agent/start")
+        }
+        #expect(recoveryPaths == [
+            "/api/theaters/my_stage/agent/stop",
+            "/api/theaters/my_stage/config/natural-language",
+            "/api/theaters/my_stage/agent/start",
+        ])
+
+        // If /agent/start fails after config is saved, the saved response is still returned with an error toast.
+        transport.paths.removeAll()
+        transport.handler = { request in
+            let url = try #require(request.url)
+            if url.path == "/api/theaters/my_stage/agent/start" {
+                let response = try #require(HTTPURLResponse(url: url, statusCode: 402, httpVersion: nil, headerFields: nil))
+                return (Data(#"{"detail":"Insufficient credits."}"#.utf8), response)
+            }
+            let body: String
+            switch url.path {
+            case "/api/theaters/my_stage/config/natural-language":
+                body = """
+                {
+                  "status": "saved",
+                  "theater_id": "my_stage",
+                  "changed": true,
+                  "summary": "Updated style.",
+                  "changes": [],
+                  "config_yaml": "visuals:\\n  style: ink\\n",
+                  "credits_charged": 0.1,
+                  "credits": 0.0
+                }
+                """
+            case "/api/theaters/my_stage/remote":
+                body = #"{"theater_id":"my_stage","agent_running":false,"is_owner":true,"is_orator":true}"#
+            default:
+                body = #"{"status":"ok"}"#
+            }
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(body.utf8), response)
+        }
+
+        let partial = try await store.updateTheaterConfig(prompt: "Use ink")
+        #expect(partial?.changed == true)
+        #expect(store.toast?.kind == .error)
+        #expect(store.toast?.message.contains("Theater config saved, but could not start agent") == true)
     }
 
     @MainActor

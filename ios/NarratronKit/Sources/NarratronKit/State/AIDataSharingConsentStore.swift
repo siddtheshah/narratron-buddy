@@ -124,6 +124,7 @@ public enum AIDataSharingAction: Equatable, Identifiable, Sendable {
     case liveVoice
     case backgroundVoice
     case typedDirection
+    case configUpdate
     case chatSuggestion
     case generateMedia(OratorActionKind)
 
@@ -133,6 +134,7 @@ public enum AIDataSharingAction: Equatable, Identifiable, Sendable {
         case .liveVoice: return "live_voice"
         case .backgroundVoice: return "background_voice"
         case .typedDirection: return "typed_direction"
+        case .configUpdate: return "config_update"
         case .chatSuggestion: return "chat_suggestion"
         case .generateMedia(let kind): return "generate_media_\(kind.rawValue)"
         }
@@ -148,6 +150,8 @@ public enum AIDataSharingAction: Equatable, Identifiable, Sendable {
             return "Before arming background voice streaming, review how Narratron shares microphone audio with third-party AI providers and choose whether to allow it."
         case .typedDirection:
             return "Before sending typed directions to the AI narrator, review how Narratron shares text prompts with third-party AI providers and choose whether to allow it."
+        case .configUpdate:
+            return "Before updating theater configuration with natural language, review how Narratron shares your prompt and theater settings with third-party AI providers and choose whether to allow it."
         case .chatSuggestion:
             return "Before submitting an AI suggestion from chat, review how Narratron shares audience suggestions with third-party AI providers and choose whether to allow it."
         case .generateMedia:

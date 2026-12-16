@@ -151,6 +151,23 @@ interface ErrorDetailResponse {
     readonly detail?: unknown;
 }
 
+interface TheaterConfigChange {
+    readonly path: string;
+    readonly old_value?: unknown;
+    readonly new_value?: unknown;
+}
+
+interface TheaterConfigUpdateResponse {
+    readonly status: string;
+    readonly theater_id: string;
+    readonly changed: boolean;
+    readonly summary: string;
+    readonly changes?: readonly TheaterConfigChange[];
+    readonly config_yaml?: string;
+    readonly credits_charged?: number;
+    readonly credits?: number;
+}
+
 interface CanvasStateSocketPayload extends RemoteSpeechItem {
     readonly type?: string;
     readonly domains?: readonly string[];
@@ -177,6 +194,17 @@ interface RemoteAudioWindow extends Window {
     AudioEncoder?: typeof globalThis.AudioEncoder;
     AudioData?: typeof globalThis.AudioData;
     __avatarPlayback?: AvatarPlayback | null;
+}
+
+function formatConfigValue(value: unknown, emptyFallback: string): string {
+    if (value === null || value === undefined) return emptyFallback;
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    try {
+        return JSON.stringify(value);
+    } catch {
+        return String(value);
+    }
 }
 
 function getErrorMessage(error: unknown, fallback = 'Request failed.'): string {
@@ -210,6 +238,25 @@ export function initializeRemote(): RemoteController {
     const commandModalClose = document.getElementById('command-modal-close');
     const commandCancelBtn = document.getElementById('command-cancel-btn');
     const commandModalBackdrop = document.getElementById('command-modal-backdrop');
+    const theaterConfigBar = document.getElementById('theater-config-bar');
+    const configEditBtn = document.getElementById('config-edit-btn') as HTMLButtonElement | null;
+    const configModal = document.getElementById('config-modal');
+    const configModalClose = document.getElementById('config-modal-close') as HTMLButtonElement | null;
+    const configCancelBtn = document.getElementById('config-cancel-btn') as HTMLButtonElement | null;
+    const configModalBackdrop = document.getElementById('config-modal-backdrop');
+    const configForm = document.getElementById('config-form') as HTMLFormElement | null;
+    const configPrompt = document.getElementById('config-prompt') as HTMLTextAreaElement | null;
+    const configSubmitBtn = document.getElementById('config-submit-btn') as HTMLButtonElement | null;
+    const configError = document.getElementById('config-error');
+    const configResult = document.getElementById('config-result');
+    const configResultTitle = document.getElementById('config-result-title');
+    const configResultCredits = document.getElementById('config-result-credits');
+    const configResultSummary = document.getElementById('config-result-summary');
+    const configResultChanges = document.getElementById('config-result-changes');
+    const configResultYamlDetails = document.getElementById('config-result-yaml-details') as HTMLDetailsElement | null;
+    const configResultYaml = document.getElementById('config-result-yaml');
+    const configExampleButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-config-example]')];
+    let configUpdating = false;
     const canvasLink = requireElement<HTMLAnchorElement>(document.getElementById('canvas-link'), 'canvas-link');
     const previewImage = requireElement<HTMLImageElement>(document.getElementById('preview-image'), 'preview-image');
     const previewStatus = requireElement<HTMLElement>(document.getElementById('preview-status'), 'preview-status');
@@ -1207,6 +1254,10 @@ export function initializeRemote(): RemoteController {
                 dismissToast();
                 return;
             }
+            if (configModal && !configModal.hidden) {
+                closeConfigModal();
+                return;
+            }
             if (commandModal && !commandModal.hidden) {
                 closeCommandModal();
             }
@@ -1233,8 +1284,16 @@ export function initializeRemote(): RemoteController {
         }
         renderPreviewTab();
         const isOwner = Boolean(currentUser && currentBatonState?.owner && currentUser.id === currentBatonState.owner.id);
+        const isTheaterOwner = Boolean(state?.is_owner || isOwner);
         const isActiveOrator = Boolean(currentUser && currentBatonState?.active_orator && currentUser.id === currentBatonState.active_orator.id);
         const isNowOrator = !currentBatonState || Boolean(isActiveOrator || (isOwner && !currentBatonState.active_orator));
+
+        if (theaterConfigBar) {
+            theaterConfigBar.hidden = !isTheaterOwner;
+        }
+        if (!isTheaterOwner && !configUpdating && configModal && !configModal.hidden) {
+            closeConfigModal();
+        }
 
         controls.disabled = !state || busy || !isNowOrator;
         const canBrowseMusic = Boolean(state && isNowOrator && isOratorUser());
@@ -1306,6 +1365,7 @@ export function initializeRemote(): RemoteController {
     async function request<TResponse>(
         path: string,
         body?: Readonly<Record<string, string | boolean>>,
+        timeoutMs = 10000,
     ): Promise<TResponse> {
         const response = await fetch(path, {
             method: body === undefined ? 'GET' : 'POST',
@@ -1313,7 +1373,7 @@ export function initializeRemote(): RemoteController {
             cache: 'no-store',
             headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
             body: body === undefined ? undefined : JSON.stringify(body),
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(timeoutMs),
         });
         if (!response.ok) {
             const data = (await response.json().catch(() => ({}))) as ErrorDetailResponse;
@@ -2013,6 +2073,214 @@ export function initializeRemote(): RemoteController {
             if (command.value.trim() === text) command.value = '';
             closeCommandModal();
         });
+    });
+
+    function setConfigModalBusy(isBusy: boolean): void {
+        if (configPrompt) configPrompt.disabled = isBusy;
+        if (configSubmitBtn) {
+            configSubmitBtn.disabled = isBusy;
+            configSubmitBtn.textContent = isBusy ? 'Updating & Restarting…' : 'Update & Save Config';
+            if (isBusy) {
+                configSubmitBtn.setAttribute('aria-busy', 'true');
+            } else {
+                configSubmitBtn.removeAttribute('aria-busy');
+            }
+        }
+        if (configCancelBtn) configCancelBtn.disabled = isBusy;
+        if (configModalClose) configModalClose.disabled = isBusy;
+        configExampleButtons.forEach((button) => {
+            button.disabled = isBusy;
+        });
+    }
+
+    function showConfigError(text: string | null): void {
+        if (!configError) return;
+        if (!text) {
+            configError.textContent = '';
+            configError.hidden = true;
+            return;
+        }
+        configError.textContent = text;
+        configError.hidden = false;
+    }
+
+    function renderConfigResult(result: TheaterConfigUpdateResponse | null): void {
+        if (!configResult) return;
+        if (!result) {
+            configResult.hidden = true;
+            return;
+        }
+        configResult.dataset.changed = String(Boolean(result.changed));
+        if (configResultTitle) {
+            configResultTitle.textContent = result.changed ? 'Saved to Theater' : 'No Changes Needed';
+        }
+        if (configResultCredits) {
+            if (typeof result.credits_charged === 'number' && result.credits_charged > 0) {
+                const formatted = Number(result.credits_charged.toFixed(2)).toString();
+                configResultCredits.textContent = `-${formatted} cr`;
+                configResultCredits.hidden = false;
+            } else {
+                configResultCredits.textContent = '';
+                configResultCredits.hidden = true;
+            }
+        }
+        if (configResultSummary) {
+            configResultSummary.textContent = result.summary || '';
+        }
+        if (configResultChanges) {
+            configResultChanges.replaceChildren();
+            const changes = result.changes ?? [];
+            if (changes.length > 0) {
+                changes.forEach((change) => {
+                    const item = document.createElement('li');
+                    const pathEl = document.createElement('span');
+                    pathEl.className = 'config-change-path';
+                    pathEl.textContent = change.path;
+                    const diffEl = document.createElement('span');
+                    diffEl.className = 'config-change-diff';
+                    diffEl.textContent = `${formatConfigValue(change.old_value, 'unset')} → ${formatConfigValue(change.new_value, 'removed')}`;
+                    item.append(pathEl, diffEl);
+                    configResultChanges.append(item);
+                });
+                configResultChanges.hidden = false;
+            } else {
+                configResultChanges.hidden = true;
+            }
+        }
+        if (configResultYamlDetails && configResultYaml) {
+            if (result.config_yaml) {
+                configResultYaml.textContent = result.config_yaml;
+                configResultYamlDetails.open = false;
+                configResultYamlDetails.hidden = false;
+            } else {
+                configResultYaml.textContent = '';
+                configResultYamlDetails.hidden = true;
+            }
+        }
+        configResult.hidden = false;
+    }
+
+    function openConfigModal(): void {
+        const isOwner = Boolean(
+            state?.is_owner || (currentUser && currentBatonState?.owner && currentUser.id === currentBatonState.owner.id),
+        );
+        if (!configModal || !isOwner) return;
+        showConfigError(null);
+        configModal.hidden = false;
+        configEditBtn?.setAttribute('aria-expanded', 'true');
+        configPrompt?.focus();
+    }
+
+    function closeConfigModal(): void {
+        if (!configModal || configModal.hidden || configUpdating) return;
+        configModal.hidden = true;
+        configEditBtn?.setAttribute('aria-expanded', 'false');
+        configEditBtn?.focus();
+    }
+
+    async function submitTheaterConfigUpdate(): Promise<void> {
+        if (!state || !configPrompt || busy || configUpdating) return;
+        const prompt = configPrompt.value.trim();
+        if (!prompt) {
+            showConfigError('Describe the configuration change you want to make.');
+            return;
+        }
+        const version = generation;
+        busy = true;
+        configUpdating = true;
+        refreshSequence += 1;
+        window.clearTimeout(pollTimer);
+        showConfigError(null);
+        setConfigModalBusy(true);
+        render();
+
+        const wasAgentRunning = Boolean(state.agent_running);
+        try {
+            if (micTransmitting) {
+                await stopMicrophone('config_update');
+            }
+            try {
+                await request<unknown>(`${basePath()}/agent/stop`, {});
+            } catch {
+                // The NL config endpoint also stops the live session when changes are saved.
+            }
+
+            let response: TheaterConfigUpdateResponse;
+            try {
+                response = await request<TheaterConfigUpdateResponse>(
+                    `${basePath()}/config/natural-language`,
+                    { prompt },
+                    45000,
+                );
+            } catch (error: unknown) {
+                if (wasAgentRunning && version === generation) {
+                    try {
+                        await request<unknown>(`${basePath()}/agent/start`, {});
+                    } catch {
+                        // Best-effort restore of previously running agent.
+                    }
+                }
+                if (version !== generation) return;
+                const detail = isNetworkOrTimeoutError(error)
+                    ? 'Configuration update timed out. Check your theater before trying again.'
+                    : getErrorMessage(error, 'Could not update theater configuration.');
+                showConfigError(detail);
+                showToast(detail, 'error');
+                return;
+            }
+
+            if (version !== generation) return;
+            renderConfigResult(response);
+            if (response.changed) {
+                configPrompt.value = '';
+            }
+
+            if (response.changed || wasAgentRunning) {
+                try {
+                    await request<unknown>(`${basePath()}/agent/start`, {});
+                    if (version !== generation) return;
+                    if (response.changed) {
+                        showToast('Theater config saved and agent restarted.', 'info');
+                    }
+                } catch (startError: unknown) {
+                    if (version !== generation) return;
+                    const startDetail = getErrorMessage(startError, 'Could not start agent.');
+                    const warning = response.changed
+                        ? `Theater config saved, but could not start agent: ${startDetail}`
+                        : `Could not restart agent: ${startDetail}`;
+                    showConfigError(warning);
+                    showToast(warning, 'error');
+                }
+            }
+        } finally {
+            if (version === generation) {
+                await refresh(version);
+                busy = false;
+                configUpdating = false;
+                setConfigModalBusy(false);
+                render();
+            }
+        }
+    }
+
+    configEditBtn?.addEventListener('click', openConfigModal);
+    configModalClose?.addEventListener('click', closeConfigModal);
+    configCancelBtn?.addEventListener('click', closeConfigModal);
+    configModalBackdrop?.addEventListener('click', closeConfigModal);
+    configExampleButtons.forEach((button) => {
+        button.addEventListener('click', () => {
+            if (!configPrompt || configUpdating) return;
+            const sample = button.dataset.configExample ?? '';
+            if (sample) {
+                configPrompt.value = sample;
+                showConfigError(null);
+                configPrompt.focus();
+            }
+        });
+    });
+    configForm?.addEventListener('submit', (event: SubmitEvent) => {
+        event.preventDefault();
+        void submitTheaterConfigUpdate();
     });
 
     let micTransmitting = false;

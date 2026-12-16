@@ -161,6 +161,24 @@ public actor NarratronAPIClient {
 
     // MARK: - Credits
 
+    func fetchAppStoreCreditCatalog() async throws -> AppStoreCreditCatalog {
+        try await send(method: "GET", path: "/api/payments/app-store/catalog")
+    }
+
+    func redeemAppStoreCredits(
+        signedTransaction: String, environment: AppStorePurchaseEnvironment
+    ) async throws -> AppStoreCreditDelivery {
+        struct Body: Encodable {
+            let signed_transaction: String
+            let environment: AppStorePurchaseEnvironment
+        }
+        return try await send(
+            method: "POST",
+            path: "/api/payments/app-store/redeem",
+            body: Body(signed_transaction: signedTransaction, environment: environment)
+        )
+    }
+
     public func listCreditPackages() async throws -> [CreditPackage] {
         try await send(method: "GET", path: "/api/payments/packages")
     }
@@ -324,6 +342,20 @@ public actor NarratronAPIClient {
             path: "/api/orator/command",
             queryItems: [URLQueryItem(name: "theater_id", value: theaterID)],
             bodyData: data
+        )
+    }
+
+    public func updateTheaterConfigNaturalLanguage(
+        theaterID: String,
+        prompt: String
+    ) async throws -> TheaterConfigUpdateResponse {
+        struct Body: Encodable { let prompt: String }
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(
+            method: "POST",
+            path: "/api/theaters/\(encodedID)/config/natural-language",
+            body: Body(prompt: prompt),
+            timeoutInterval: 45
         )
     }
 
@@ -601,10 +633,17 @@ public actor NarratronAPIClient {
         method: String,
         path: String,
         queryItems: [URLQueryItem] = [],
-        body: Body
+        body: Body,
+        timeoutInterval: TimeInterval = 12
     ) async throws -> Response {
         let bodyData = try encoder.encode(body)
-        let data = try await sendRaw(method: method, path: path, queryItems: queryItems, bodyData: bodyData)
+        let data = try await sendRaw(
+            method: method,
+            path: path,
+            queryItems: queryItems,
+            bodyData: bodyData,
+            timeoutInterval: timeoutInterval
+        )
         return try decode(Response.self, from: data)
     }
 
@@ -621,9 +660,17 @@ public actor NarratronAPIClient {
         path: String,
         queryItems: [URLQueryItem] = [],
         bodyData: Data? = nil,
-        contentType: String = "application/json"
+        contentType: String = "application/json",
+        timeoutInterval: TimeInterval = 12
     ) async throws -> Data {
-        let request = makeRequest(method: method, path: path, queryItems: queryItems, bodyData: bodyData, contentType: contentType)
+        let request = makeRequest(
+            method: method,
+            path: path,
+            queryItems: queryItems,
+            bodyData: bodyData,
+            contentType: contentType,
+            timeoutInterval: timeoutInterval
+        )
         let (data, response) = try await perform(request)
         guard let http = response as? HTTPURLResponse else {
             throw NarratronAPIError.invalidResponse
@@ -637,13 +684,14 @@ public actor NarratronAPIClient {
         path: String,
         queryItems: [URLQueryItem],
         bodyData: Data?,
-        contentType: String = "application/json"
+        contentType: String = "application/json",
+        timeoutInterval: TimeInterval = 12
     ) -> URLRequest {
         let url = environment.apiURL(path: path, queryItems: queryItems)
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 12
+        request.timeoutInterval = timeoutInterval
         for (key, value) in authorizedHeaders() {
             request.setValue(value, forHTTPHeaderField: key)
         }

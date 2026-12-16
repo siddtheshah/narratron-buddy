@@ -6,6 +6,7 @@ struct RemoteControlsTabView: View {
     @Bindable var voiceController: LiveVoiceController
     let onOpenMusic: () -> Void
     let onOpenCommand: () -> Void
+    let onOpenConfig: () -> Void
     let onPreviewClip: () -> Void
 
     @State private var micHoldStart: Date?
@@ -21,6 +22,9 @@ struct RemoteControlsTabView: View {
                     storyDirectionBar
                 }
                 voiceControlCard
+                if store.status?.isOwner == true {
+                    theaterConfigCard
+                }
                 clipRecordingCard
             }
             .padding(12)
@@ -290,6 +294,33 @@ struct RemoteControlsTabView: View {
             .padding(.top, 2)
         }
         .narratronCard(borderColor: voiceController.isTransmitting ? NarratronTheme.dangerAccent.opacity(0.55) : NarratronTheme.border)
+    }
+
+    private var theaterConfigCard: some View {
+        HStack {
+            Text("Config")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(NarratronTheme.goldAccent)
+                .frame(width: 72, alignment: .leading)
+            Button {
+                onOpenConfig()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "wand.and.stars")
+                    Text("Edit Theater Config")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(NarratronTheme.goldAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(NarratronTheme.goldAccent.opacity(0.4), lineWidth: 1)
+                )
+                .foregroundStyle(NarratronTheme.goldAccent)
+            }
+        }
+        .narratronCard()
     }
 
     private var clipRecordingCard: some View {

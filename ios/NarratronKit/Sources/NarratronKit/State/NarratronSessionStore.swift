@@ -302,11 +302,16 @@ public final class NarratronSessionStore {
     }
 
     private func updateCreditBalance(from updatedUser: AuthUser) throws {
-        guard let user = currentUser, updatedUser.id == user.id, let credits = updatedUser.credits else {
+        guard updatedUser.id == currentUser?.id, let credits = updatedUser.credits else {
             throw NarratronAPIError.invalidResponse
         }
+        updateCreditBalance(credits)
+    }
+
+    func updateCreditBalance(_ credits: Double) {
+        guard let user = currentUser else { return }
         currentUser = AuthUser(
-            id: user.id, username: user.username, email: user.email, credits: credits,
+            id: user.id, username: user.username, displayName: user.displayName, email: user.email, credits: credits,
             profileColor: user.profileColor, micSensitivity: user.micSensitivity
         )
     }
