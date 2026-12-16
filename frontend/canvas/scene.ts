@@ -277,6 +277,44 @@ export function createCanvasScene(options: CreateCanvasSceneOptions): CanvasScen
     }
   }
 
+  function hideRevealElement(element: HTMLElement): void {
+    element.classList.add('scene-reveal-hidden');
+    element.style.visibility = 'hidden';
+  }
+
+  function showRevealElement(element: HTMLElement): void {
+    element.classList.remove('scene-reveal-hidden');
+    element.style.visibility = '';
+  }
+
+  function buildRevealTargets(span: SceneTextSpan, spanEl: HTMLElement): HTMLElement[] {
+    if (span.effect && span.effect !== 'none') {
+      spanEl.textContent = span.text;
+      applySplittingIfAvailable(spanEl);
+      if (spanEl.classList.contains('splitting')) {
+        const splitTargets = Array.from(
+          spanEl.querySelectorAll<HTMLElement>('.char, .whitespace'),
+        );
+        for (const target of splitTargets) {
+          hideRevealElement(target);
+        }
+        return splitTargets;
+      }
+      spanEl.textContent = '';
+    }
+
+    const targets: HTMLElement[] = [];
+    for (const character of Array.from(span.text)) {
+      const charEl = document.createElement('span');
+      charEl.className = 'scene-reveal-char';
+      charEl.textContent = character;
+      hideRevealElement(charEl);
+      spanEl.appendChild(charEl);
+      targets.push(charEl);
+    }
+    return targets;
+  }
+
   function updateSceneDialogue(
     dialogue: readonly SceneDialogueLine[] | null | undefined,
     narration: string | null | undefined,
@@ -323,53 +361,68 @@ export function createCanvasScene(options: CreateCanvasSceneOptions): CanvasScen
       sceneDialogueOverlay.appendChild(caption);
     }
 
-    void (async () => {
-      for (const item of lines) {
-        if (renderId !== sceneDialogueRenderId) return;
-        const bubble = document.createElement('div');
-        bubble.className = `scene-dialogue-bubble ${item.kind}`;
-        const speaker = document.createElement('span');
-        speaker.className = 'scene-dialogue-speaker';
-        speaker.textContent = item.speaker;
-        speaker.style.color = getDialogueSpeakerColor(item.speaker);
-        const textContainer = document.createElement('span');
-        textContainer.className = 'scene-dialogue-text';
-        bubble.append(speaker, textContainer);
-        sceneDialogueOverlay.appendChild(bubble);
+    // Pre-mount all dialogue bubbles and characters upfront so the overlay,
+    // narration, and wrapped lines stay at their final positions during reveal.
+    interface PendingDialogueReveal {
+      readonly speaker: HTMLElement;
+      readonly targets: readonly HTMLElement[];
+      readonly delay: number;
+    }
 
-        const lineSpans: readonly SceneTextSpan[] =
-          item.spans && item.spans.length > 0
-            ? item.spans
-            : [{ text: item.text, effect: 'none', font: 'default' }];
+    const pendingReveals: PendingDialogueReveal[] = [];
 
-        if (reduceMotion) {
-          for (const span of lineSpans) {
-            const spanEl = createSpanElement(span);
-            spanEl.textContent = span.text;
-            textContainer.appendChild(spanEl);
-          }
-          continue;
-        }
+    for (const item of lines) {
+      const bubble = document.createElement('div');
+      bubble.className = `scene-dialogue-bubble ${item.kind}`;
+      const speaker = document.createElement('span');
+      speaker.className = 'scene-dialogue-speaker';
+      speaker.textContent = item.speaker;
+      speaker.style.color = getDialogueSpeakerColor(item.speaker);
+      const textContainer = document.createElement('span');
+      textContainer.className = 'scene-dialogue-text';
+      bubble.append(speaker, textContainer);
+      sceneDialogueOverlay.appendChild(bubble);
 
-        const wordCount = item.text.trim().split(/\s+/).filter(Boolean).length;
-        const charCount = Math.max(Array.from(item.text).length, 1);
-        const delay = Math.round((wordCount * 1000) / (4.5 * charCount));
+      const lineSpans: readonly SceneTextSpan[] =
+        item.spans && item.spans.length > 0
+          ? item.spans
+          : [{ text: item.text, effect: 'none', font: 'default' }];
 
+      if (reduceMotion) {
         for (const span of lineSpans) {
-          if (renderId !== sceneDialogueRenderId) return;
           const spanEl = createSpanElement(span);
+          spanEl.textContent = span.text;
           textContainer.appendChild(spanEl);
-          const characters = Array.from(span.text);
-          for (const character of characters) {
-            if (renderId !== sceneDialogueRenderId) return;
-            spanEl.textContent += character;
-            await new Promise<void>((resolve) => {
-              window.setTimeout(resolve, delay);
-            });
-          }
-          if (span.effect && span.effect !== 'none') {
-            applySplittingIfAvailable(spanEl);
-          }
+        }
+        continue;
+      }
+
+      hideRevealElement(speaker);
+      const lineTargets: HTMLElement[] = [];
+      for (const span of lineSpans) {
+        const spanEl = createSpanElement(span);
+        textContainer.appendChild(spanEl);
+        lineTargets.push(...buildRevealTargets(span, spanEl));
+      }
+
+      const wordCount = item.text.trim().split(/\s+/).filter(Boolean).length;
+      const charCount = Math.max(Array.from(item.text).length, 1);
+      const delay = Math.round((wordCount * 1000) / (4.5 * charCount));
+      pendingReveals.push({ speaker, targets: lineTargets, delay });
+    }
+
+    if (pendingReveals.length === 0) return;
+
+    void (async () => {
+      for (const line of pendingReveals) {
+        if (renderId !== sceneDialogueRenderId) return;
+        showRevealElement(line.speaker);
+        for (const target of line.targets) {
+          if (renderId !== sceneDialogueRenderId) return;
+          showRevealElement(target);
+          await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, line.delay);
+          });
         }
       }
     })();

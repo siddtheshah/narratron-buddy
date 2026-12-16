@@ -82,6 +82,10 @@
     max-width: 100%;
 }
 
+.scene-reveal-hidden {
+    visibility: hidden;
+}
+
 .narration,
 .scene-narration,
 .scene-description {

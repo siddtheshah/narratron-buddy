@@ -784,3 +784,216 @@ test('canvas plays narration, sound effect, and dialogue strictly in delivered o
     .poll(() => page.evaluate(() => (window as unknown as AudioTrackingWindow).__playedAudio.slice(3).map((a) => a.src)))
     .toEqual(['/speech/gen2-narration.mp3', '/speech/gen2-dialogue.mp3', '/speech/gen2-sfx.mp3']);
 });
+
+test('canvas narration and dialogue text positions remain stable throughout multi-line reveal', async ({
+  canvas,
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+
+  const longSentence =
+    'Hold the northern barricade until the signal lanterns flare across the harbor wall and the ferry clears the outer breakwater stones.';
+  const secondLine = 'The storm is breaking!';
+
+  let stateSocket: WebSocketRoute | null = null;
+  let latestPayload: Record<string, unknown> = {
+    latest: '',
+    time: 1,
+    viewer_collab_enabled: true,
+    narration: '',
+    scene_dialogue: [],
+    committed_scene_speech_generation: 1,
+  };
+
+  await canvas.openCanvas({
+    isOrator: true,
+    apiRoutes: {
+      '/api/latest': async (route) => {
+        await route.fulfill({ json: latestPayload });
+      },
+    },
+    onWebSocket: (ws) => {
+      if (new URL(ws.url()).pathname === '/ws/canvas-state') {
+        stateSocket = ws;
+        ws.send(JSON.stringify({ type: 'state_ready' }));
+      }
+    },
+  });
+
+  await expect.poll(() => stateSocket !== null).toBe(true);
+  // Wait for initial page-load layout transitions (e.g. sidebar) to settle before measuring reveal stability.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const transitions = document
+      .getAnimations()
+      .filter((anim) => anim instanceof CSSTransition);
+    await Promise.all(transitions.map((anim) => anim.finished.catch(() => {})));
+  });
+
+  interface RectSnapshot {
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+  }
+
+  interface RevealGeometrySnapshot {
+    readonly overlay: RectSnapshot;
+    readonly narration: RectSnapshot;
+    readonly bubble1: RectSnapshot;
+    readonly bubble2: RectSnapshot;
+    readonly speaker1: RectSnapshot;
+    readonly speaker2: RectSnapshot;
+    readonly firstChar: RectSnapshot;
+    readonly midChar: RectSnapshot;
+    readonly lastChar: RectSnapshot;
+    readonly speaker1Visibility: string;
+    readonly speaker2Visibility: string;
+    readonly hiddenCharCount: number;
+    readonly totalCharCount: number;
+  }
+
+  const readGeometry = (): Promise<RevealGeometrySnapshot> =>
+    page.evaluate(() => {
+      const toRect = (el: Element): RectSnapshot => {
+        const rect = el.getBoundingClientRect();
+        return {
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+        };
+      };
+      const overlay = document.getElementById('scene-dialogue-overlay')!;
+      const narration = overlay.querySelector('.scene-description')!;
+      const bubbles = overlay.querySelectorAll('.scene-dialogue-bubble');
+      const bubble1 = bubbles[0];
+      const bubble2 = bubbles[1];
+      const speaker1 = bubble1.querySelector('.scene-dialogue-speaker')!;
+      const speaker2 = bubble2.querySelector('.scene-dialogue-speaker')!;
+      const bubble1Chars = bubble1.querySelectorAll('.scene-reveal-char');
+      const allRevealTargets = overlay.querySelectorAll('.scene-reveal-char, .text-span .char, .text-span .whitespace');
+      const hiddenChars = overlay.querySelectorAll('.scene-dialogue-text .scene-reveal-hidden');
+
+      return {
+        overlay: toRect(overlay),
+        narration: toRect(narration),
+        bubble1: toRect(bubble1),
+        bubble2: toRect(bubble2),
+        speaker1: toRect(speaker1),
+        speaker2: toRect(speaker2),
+        firstChar: toRect(bubble1Chars[0]),
+        midChar: toRect(bubble1Chars[Math.floor(bubble1Chars.length / 2)]),
+        lastChar: toRect(bubble1Chars[bubble1Chars.length - 1]),
+        speaker1Visibility: getComputedStyle(speaker1).visibility,
+        speaker2Visibility: getComputedStyle(speaker2).visibility,
+        hiddenCharCount: hiddenChars.length,
+        totalCharCount: allRevealTargets.length,
+      };
+    });
+
+  // Trigger a scene with narration + a long wrapping dialogue line + a second dialogue line with an effect.
+  latestPayload = {
+    ...latestPayload,
+    time: 2,
+    narration: 'Rain lashes the cobblestones as the harbor watch gathers beneath the iron arch.',
+    scene_dialogue: [
+      { speaker: 'Captain', text: longSentence, kind: 'speech' },
+      {
+        speaker: 'Lookout',
+        text: secondLine,
+        kind: 'speech',
+        spans: [{ text: secondLine, effect: 'glow' }],
+      },
+    ],
+    committed_scene_speech_generation: 2,
+  };
+  stateSocket!.send(JSON.stringify({ type: 'state_changed', domains: ['latest'] }));
+
+  // Wait for both bubbles to be pre-mounted immediately when the scene updates.
+  await expect(page.locator('#scene-dialogue-overlay .scene-dialogue-bubble')).toHaveCount(2);
+
+  const initial = await readGeometry();
+  // Verify the long sentence actually wraps across multiple lines and reveal is still in progress.
+  expect(initial.lastChar.top).toBeGreaterThan(initial.firstChar.top + 10);
+  expect(initial.hiddenCharCount).toBeGreaterThan(0);
+  expect(initial.speaker1Visibility).toBe('visible');
+  expect(initial.speaker2Visibility).toBe('hidden');
+
+  // Sample geometry partway through the reveal.
+  await expect
+    .poll(async () => (await readGeometry()).hiddenCharCount, { timeout: 6000 })
+    .toBeLessThan(initial.hiddenCharCount);
+  const midReveal = await readGeometry();
+
+  // Wait until all characters and the second speaker are revealed.
+  await expect
+    .poll(
+      async () => {
+        const snap = await readGeometry();
+        return snap.hiddenCharCount === 0 && snap.speaker2Visibility === 'visible';
+      },
+      { timeout: 10000 },
+    )
+    .toBe(true);
+  const finalSnap = await readGeometry();
+
+  const expectSameRect = (label: string, actual: RectSnapshot, expected: RectSnapshot): void => {
+    expect(Math.abs(actual.left - expected.left), `${label}.left: ${JSON.stringify({ actual, expected })}`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(actual.top - expected.top), `${label}.top: ${JSON.stringify({ actual, expected })}`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(actual.width - expected.width), `${label}.width: ${JSON.stringify({ actual, expected })}`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(actual.height - expected.height), `${label}.height: ${JSON.stringify({ actual, expected })}`).toBeLessThanOrEqual(0.5);
+  };
+
+  for (const [phase, snapshot] of [['midReveal', midReveal], ['finalSnap', finalSnap]] as const) {
+    expectSameRect(`${phase}.overlay`, snapshot.overlay, initial.overlay);
+    expectSameRect(`${phase}.narration`, snapshot.narration, initial.narration);
+    expectSameRect(`${phase}.bubble1`, snapshot.bubble1, initial.bubble1);
+    expectSameRect(`${phase}.bubble2`, snapshot.bubble2, initial.bubble2);
+    expectSameRect(`${phase}.speaker1`, snapshot.speaker1, initial.speaker1);
+    expectSameRect(`${phase}.speaker2`, snapshot.speaker2, initial.speaker2);
+    expectSameRect(`${phase}.firstChar`, snapshot.firstChar, initial.firstChar);
+    expectSameRect(`${phase}.midChar`, snapshot.midChar, initial.midChar);
+    expectSameRect(`${phase}.lastChar`, snapshot.lastChar, initial.lastChar);
+  }
+});
+
+test('reduced motion reveals all scene dialogue immediately without hidden reveal spans', async ({
+  canvas,
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await canvas.mount({
+    html: '<div id="narration-pane"></div>',
+  });
+
+  const outcome = await page.evaluate(async (sceneUrl: string) => {
+    const { createCanvasScene } = await window.__importModule<SceneModule>(sceneUrl);
+    const overlay = document.getElementById('narration-pane') as HTMLElement;
+    const scene = createCanvasScene({
+      narrationPane: { element: overlay, prepare: () => {} },
+    });
+
+    scene.updateSceneDialogue(
+      [
+        { speaker: 'Captain', text: 'First line.', kind: 'speech' },
+        { speaker: 'Lookout', text: 'Second line.', kind: 'thought' },
+      ],
+      'Calm harbor.',
+      null,
+      1,
+    );
+
+    return {
+      bubbleCount: overlay.querySelectorAll('.scene-dialogue-bubble').length,
+      hiddenCount: overlay.querySelectorAll('.scene-reveal-hidden').length,
+      fullText: Array.from(overlay.querySelectorAll('.scene-dialogue-text')).map(
+        (el) => el.textContent,
+      ),
+    };
+  }, SCENE_MODULE_URL);
+
+  expect(outcome.bubbleCount).toBe(2);
+  expect(outcome.hiddenCount).toBe(0);
+  expect(outcome.fullText).toEqual(['First line.', 'Second line.']);
+});
