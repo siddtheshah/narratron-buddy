@@ -21,8 +21,11 @@ from providers.gemini_decision_provider import (
     GeminiDecisionProvider,
 )
 from providers.registry import (
+    DEFAULT_DECISION_PROVIDER_ID,
+    get_configured_decision_provider,
     get_decision_provider,
     list_decision_provider_specs,
+    resolve_decision_provider_config,
 )
 
 
@@ -282,3 +285,27 @@ def test_registry_resolves_gemini_decision_2() -> None:
         specs = list_decision_provider_specs()
         gemini_spec = next(item for item in specs if item["id"] == "gemini-decisions")
         assert gemini_spec["status"] == "unconfigured"
+
+
+def test_configured_decision_provider_reads_central_decisions_section() -> None:
+    assert resolve_decision_provider_config({}) == (DEFAULT_DECISION_PROVIDER_ID, {})
+    assert resolve_decision_provider_config({"decisions": {"provider": "gemini-decisions", "model": ""}}) == (
+        "gemini-decisions",
+        {},
+    )
+    assert resolve_decision_provider_config(
+        {"decisions": {"provider": "gemini-decisions", "model": "gemini-decision-1"}}
+    ) == ("gemini-decisions", {"model": "gemini-decision-1"})
+
+    with patch.dict("os.environ", {"GEMINI_API_KEY": "test-gem-key"}, clear=True):
+        provider = get_configured_decision_provider(
+            {"decisions": {"provider": "gemini-decisions", "model": "gemini-decision-1"}}
+        )
+        assert provider.id == "gemini-decisions"
+        assert provider.model == "gemini-decision-1"
+
+    with pytest.raises(DecisionProviderError, match="decisions config must be a mapping"):
+        resolve_decision_provider_config({"decisions": "gemini-decisions"})
+
+    with pytest.raises(DecisionProviderError, match="decisions.options config must be a mapping"):
+        resolve_decision_provider_config({"decisions": {"provider": "gemini-decisions", "options": "bad"}})

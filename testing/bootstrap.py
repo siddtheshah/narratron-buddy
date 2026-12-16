@@ -64,7 +64,7 @@ def initialize_test_registry() -> None:
         patch("services.game_service.get_games_root", return_value=root / "games"),
         patch("services.avatar_service.get_avatars_root", return_value=root / "avatars"),
         patch("services.music_catalog.get_music_catalog_root", return_value=root / "music_catalog"),
-        patch("services.music_catalog.get_decision_provider", return_value=decision_provider),
+        patch("providers.registry.get_decision_provider", return_value=decision_provider),
         patch("services.sound_effects_catalog.get_sound_effects_catalog_root", return_value=root / "sound_effects_catalog"),
         patch("services.sound_effects_catalog.get_text_response_provider", return_value=provider),
         patch("providers.registry.get_text_response_provider", return_value=provider),

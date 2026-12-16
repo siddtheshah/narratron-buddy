@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from functools import partial
 from typing import Any, Callable
 
@@ -589,8 +590,63 @@ def list_decision_provider_specs() -> list[dict[str, JsonValue]]:
     return specs
 
 
+DEFAULT_DECISION_PROVIDER_ID = "openai-decisions"
+
+
+def resolve_decision_provider_config(
+    app_config: Mapping[str, JsonValue] | None = None,
+) -> tuple[str, dict[str, JsonValue]]:
+    """Return the centrally configured (provider_id, options) from app.yaml."""
+    resolved_config: Mapping[str, JsonValue]
+    if app_config is None:
+        from utils.config_loader import get_app_config
+
+        resolved_config = get_app_config()
+    else:
+        resolved_config = app_config
+
+    decisions_raw = resolved_config.get("decisions")
+    if decisions_raw is None:
+        decisions_section: dict[str, JsonValue] = {}
+    elif type(decisions_raw) is dict:
+        decisions_section = decisions_raw
+    else:
+        raise DecisionProviderError("decisions config must be a mapping.")
+
+    provider_raw = decisions_section.get("provider")
+    provider_id = (
+        str(provider_raw).strip()
+        if provider_raw is not None and str(provider_raw).strip()
+        else DEFAULT_DECISION_PROVIDER_ID
+    )
+
+    options_raw = decisions_section.get("options")
+    if options_raw is None:
+        options: dict[str, JsonValue] = {}
+    elif type(options_raw) is dict:
+        options = dict(options_raw)
+    else:
+        raise DecisionProviderError("decisions.options config must be a mapping.")
+
+    model_raw = decisions_section.get("model")
+    if model_raw is not None:
+        model_str = str(model_raw).strip()
+        if model_str:
+            options["model"] = model_str
+
+    return provider_id, options
+
+
+def get_configured_decision_provider(
+    app_config: Mapping[str, JsonValue] | None = None,
+) -> DecisionProvider:
+    """Instantiate the single application-wide DecisionProvider from app.yaml."""
+    provider_id, options = resolve_decision_provider_config(app_config)
+    return get_decision_provider(provider_id, options=options or None)
+
+
 def get_decision_provider(
-    provider_id: str = "openai-decisions",
+    provider_id: str = DEFAULT_DECISION_PROVIDER_ID,
     options: dict[str, JsonValue] | None = None,
 ) -> DecisionProvider:
     options = options or {}

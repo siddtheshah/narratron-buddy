@@ -20,9 +20,9 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from game_engine.game_runtime import GameAction
 
 from providers import (
+    DecisionProvider,
     LiveAgentProvider,
     LiveAgentRunRequest,
-    get_decision_provider,
     get_live_agent_provider,
     get_sound_effects_provider,
     get_speech_provider,
@@ -1567,6 +1567,7 @@ class LiveAgentSessionManager:
         music_catalog: MusicCatalog,
         sound_effects_catalog: SoundEffectsCatalog,
         canvas_state_service: CanvasStateService,
+        decision_provider: DecisionProvider,
         app_name: str = "narratron-combined",
         config: Optional[dict] = None,
     ) -> None:
@@ -1577,6 +1578,9 @@ class LiveAgentSessionManager:
         self.music_catalog = music_catalog
         self.sound_effects_catalog = sound_effects_catalog
         self.canvas_state_service = canvas_state_service
+        if decision_provider is None:
+            raise ValueError("decision_provider is required.")
+        self.decision_provider = decision_provider
         self._sessions: Dict[str, LiveAgentSession] = {}
         self.shared_session_service = InMemorySessionService()
 
@@ -1694,16 +1698,11 @@ class LiveAgentSessionManager:
                 or app_sfx_dict.get("provider")
                 or "fal-sonilo-v1-1-sfx"
             )
-            decision_provider_id = str(
-                sound_dict.get("decision_provider")
-                or app_sfx_dict.get("decision_provider")
-                or "openai-decisions"
-            )
             duration_raw = sound_dict.get("duration_seconds", app_sfx_dict.get("duration_seconds", 2.0))
             duration_seconds = float(duration_raw) if duration_raw is not None else 2.0
             canvas_mgr.story.enable_scene_sound_effects(
                 provider=get_sound_effects_provider(provider_id),
-                decision_provider=get_decision_provider(decision_provider_id),
+                decision_provider=self.decision_provider,
                 sound_effects_catalog=self.sound_effects_catalog,
                 duration_seconds=duration_seconds,
             )
@@ -1711,6 +1710,7 @@ class LiveAgentSessionManager:
         tool_bundle = create_tool_bundle_for_session(
             theater,
             canvas_manager=canvas_mgr,
+            decision_provider=self.decision_provider,
             music_catalog=self.music_catalog,
             sound_effects_catalog=self.sound_effects_catalog,
         )

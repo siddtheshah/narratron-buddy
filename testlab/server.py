@@ -591,20 +591,16 @@ def create_story_planner_session(body: dict[str, Any]):
     canvas_state_service = CanvasStateService(theater_manager)
     canvas_manager = canvas_state_service.get(f"testlab_{run_id}")
     theater = theater_manager.theater(f"testlab_{run_id}")
+    import object_registry
+
+    decision_provider = object_registry.decision_provider
     reference_manager = ReferenceManager(
         theater=theater,
         canvas_manager=canvas_manager,
         story_state=canvas_manager.story,
+        decision_provider=decision_provider,
     )
     text_provider = get_text_response_provider("gemini-3", options={"model": model})
-    decision_provider_id = str(theater.config().get("story_planning", {}).get("decision_provider") or "openai-decisions")
-    try:
-        from providers.registry import get_decision_provider
-        decision_provider = get_decision_provider(decision_provider_id)
-    except Exception as exc:
-        logger.warning("[TestlabServer] Could not initialize decision provider %s: %s", decision_provider_id, exc)
-        from providers.text_response_decision_provider import TextResponseDecisionProvider
-        decision_provider = TextResponseDecisionProvider(text_provider)
     tools = StoryTool(
         theater, lore_library=LoreLibrary(theater),
         canvas_manager=canvas_manager,

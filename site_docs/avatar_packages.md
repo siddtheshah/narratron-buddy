@@ -66,9 +66,6 @@ Add an `avatar` section to `theater.yaml`:
 avatar:
   enabled: true
   package: light-cube
-  # Optional: override the decision provider used to select avatar actions.
-  # Defaults to story_planning.decision_provider (or "openai-decisions").
-  # decision_provider: openai-decisions
 ```
 
 - `enabled` (`boolean`, default `false`): mounts the avatar on the canvas and
@@ -76,9 +73,9 @@ avatar:
   exists and is valid.
 - `package` (`string`): folder name under `avatars/` matching
   `^[a-z0-9][a-z0-9_-]*$`.
-- `decision_provider` (`string`, optional): provider ID used to pick an avatar
-  action when Narratron sends a thought/chat message. If omitted, reuses
-  `story_planning.decision_provider` (default `"openai-decisions"`).
+
+Avatar action selection uses the application-wide decision provider configured
+under `decisions.provider` in `app.yaml`.
 
 ## Minimal package
 

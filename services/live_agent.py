@@ -37,7 +37,6 @@ from providers import (
     get_text_response_provider,
     DecisionProvider,
     DecisionProviderError,
-    get_decision_provider,
     get_video_provider,
     get_music_provider,
     get_sound_effects_provider,
@@ -45,7 +44,6 @@ from providers import (
 )
 # Preserve the model import used by existing Live smoke clients.
 from providers.gemini_live_agent_provider import DeveloperLiveGemini as DeveloperLiveGemini
-from providers.text_response_decision_provider import TextResponseDecisionProvider
 from utils.config_loader import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -286,8 +284,11 @@ def create_tool_bundle_for_session(
     music_catalog: MusicCatalog,
     sound_effects_catalog: SoundEffectsCatalog,
     canvas_manager: CanvasStateManager,
+    decision_provider: DecisionProvider,
 ) -> ToolBundle:
     """Build tools bound to one theater's canvas state."""
+    if decision_provider is None:
+        raise ValueError("decision_provider is required.")
     config = theater.config()
     story_planning_config = config.get("story_planning", {})
     adventure_mode = bool(story_planning_config.get("adventure_mode", False))
@@ -330,6 +331,7 @@ def create_tool_bundle_for_session(
         speech_provider=speech_provider,
         character_image_style=reference_image_style,
         scene_image_style=reference_image_style,
+        decision_provider=decision_provider,
     )
 
     # Initialize tools reusing intermediate components across them
@@ -339,27 +341,11 @@ def create_tool_bundle_for_session(
         canvas_manager=canvas_manager,
         adventure_mode=adventure_mode,
         reference_manager=reference_manager,
+        decision_provider=decision_provider,
     )
     tools.append(image_tools.show_image)
 
-    def _build_decision_provider(provider_id: str) -> DecisionProvider:
-        try:
-            return get_decision_provider(provider_id)
-        except Exception as exc:
-            logger.warning("[LiveAgent] Could not initialize decision provider %s: %s", provider_id, exc)
-            return TextResponseDecisionProvider(story_planning_text_provider)
-
-    story_decision_provider_id = str(story_planning_config.get("decision_provider") or "openai-decisions")
-    decision_provider = _build_decision_provider(story_decision_provider_id)
-    avatar_config = config.get("avatar")
-    avatar_config_map = avatar_config if type(avatar_config) is dict else {}
-    avatar_decision_provider_id = str(avatar_config_map.get("decision_provider") or "").strip()
-    chat_decision_provider = (
-        _build_decision_provider(avatar_decision_provider_id)
-        if avatar_decision_provider_id and avatar_decision_provider_id != story_decision_provider_id
-        else decision_provider
-    )
-    chat_tools = ChatTools(theater, canvas_manager, decision_provider=chat_decision_provider)
+    chat_tools = ChatTools(theater, canvas_manager, decision_provider=decision_provider)
     tools.append(chat_tools.send_chat_message)
 
     user_help_config = config.get("user_help", {})
@@ -430,7 +416,6 @@ def create_tool_bundle_for_session(
         if sound_config.get("enabled", False):
             try:
                 sound_provider = get_sound_effects_provider(str(sound_config.get("provider") or "fal-sonilo-v1-1-sfx"))
-                sound_decisions = get_decision_provider(str(sound_config.get("decision_provider") or "openai-decisions"))
             except (SoundEffectsProviderError, DecisionProviderError, ValueError) as exc:
                 logger.warning("Sound effects tools unavailable: %s", exc)
             else:
@@ -438,7 +423,7 @@ def create_tool_bundle_for_session(
                     theater,
                     canvas_manager,
                     provider=sound_provider,
-                    decision_provider=sound_decisions,
+                    decision_provider=decision_provider,
                     sound_effects_catalog=sound_effects_catalog,
                 )
                 tools.extend([sound_tools.sound_effect_tool, sound_tools.stop_sound_effects])
@@ -493,6 +478,7 @@ def create_tool_bundle_for_session(
         video_provider=get_video_provider(
             str(animation_config.get("video_provider", "fal-minimax-h3-turbo"))
         ) if animation_generation_enabled else None,
+        decision_provider=decision_provider,
         reference_manager=reference_manager,
     )
     tools.extend([

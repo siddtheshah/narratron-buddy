@@ -38,16 +38,23 @@ animation:
     text_model: "gemini-3.5-flash-lite"
     video_duration_seconds: 5
 
+# Application-wide decision provider used for structured decisions across all
+# subsystems (story planning, avatar reactions, music/SFX catalog matching,
+# scene SFX gating, image safety reduction, animation planning, text
+# beautification, and reference classification).
+decisions:
+    provider: "openai-decisions"
+    # Optional model override for the selected provider (empty uses provider default).
+    model: ""
+
 music:
     provider: "lyria"
-    decision_provider: "openai-decisions"
     catalog_match_threshold: 0.86
     catalog_candidate_count: 5
 
 sound_effects:
     provider: "fal-sonilo-v1-1-sfx"
     duration_seconds: 2
-    decision_provider: "openai-decisions"
     catalog_match_threshold: 0.86
     catalog_candidate_count: 5
 

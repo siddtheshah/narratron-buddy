@@ -25,7 +25,7 @@ from google.cloud import storage
 from components.canvas.canvas_state_service import CanvasStateService
 from components.theater_manager import TheaterManager
 from pricing.pricing_controller import PricingController
-from providers.registry import get_text_response_provider
+from providers.registry import get_configured_decision_provider, get_text_response_provider
 from services.adventure_service import AdventureService, CACHE_CHECK_INTERVAL_SECONDS, ensure_adventures_root
 from services.avatar_service import AvatarService, ensure_avatars_root
 from services.game_service import GameService, ensure_games_root
@@ -207,10 +207,12 @@ db = (
         checkout_timeout=FLAGS.database_pool_checkout_timeout_seconds,
     )
 )
+decision_provider = get_configured_decision_provider(config)
 text_beautifier = TextBeautifier(
     text_provider=get_text_response_provider(
         "gemini-2-5", options={"model": config.get("text_beautifier_model", "gemini-3.5-flash-lite")},
     ),
+    decision_provider=decision_provider,
 )
 stamp_storage = StampStorage(ensure_stamps_root())
 user_stamp_resolver = UserStampResolver(db, stamp_storage)
@@ -218,10 +220,12 @@ canvas_states = CanvasStateService(
     theater_manager, text_beautifier=text_beautifier, user_stamp_resolver=user_stamp_resolver.resolve,
 )
 music_catalog = MusicCatalog.from_config(
+    decision_provider=decision_provider,
     config=config,
     database_manager=db,
 )
 sound_effects_catalog = SoundEffectsCatalog.from_config(
+    decision_provider=decision_provider,
     config=config,
     database_manager=db,
 )
@@ -233,6 +237,7 @@ live_agent_manager = LiveAgentSessionManager(
     music_catalog=music_catalog,
     sound_effects_catalog=sound_effects_catalog,
     canvas_state_service=canvas_states,
+    decision_provider=decision_provider,
 )
 suggestion_service = SuggestionService(config=config)
 adventure_service = AdventureService(ensure_adventures_root())

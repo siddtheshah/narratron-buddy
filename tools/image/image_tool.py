@@ -109,13 +109,9 @@ class ImageTools(BaseTools):
             if self.reference_manager is not None and self.reference_manager.decision_provider is not None:
                 self._decision_provider = self.reference_manager.decision_provider
             else:
-                provider_id = self.visuals_config.get("decision_provider")
-                from providers.registry import get_decision_provider
+                from providers.registry import get_configured_decision_provider
 
-                if provider_id:
-                    self._decision_provider = get_decision_provider(str(provider_id))
-                else:
-                    self._decision_provider = get_decision_provider()
+                self._decision_provider = get_configured_decision_provider(self.config)
         return self._decision_provider
 
     @decision_provider.setter

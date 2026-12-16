@@ -233,9 +233,12 @@ class TestSoundEffectsCatalog(unittest.TestCase):
     def test_from_config_passes_decision_provider(self) -> None:
         mock_db = MagicMock(spec=DatabaseManager)
         mock_decision_provider = MagicMock(spec=DecisionProvider)
-        with patch(
-            "services.sound_effects_catalog.get_text_response_provider",
-            return_value=MagicMock(spec=TextResponseProvider),
+        with (
+            patch(
+                "services.sound_effects_catalog.get_text_response_provider",
+                return_value=MagicMock(spec=TextResponseProvider),
+            ),
+            patch("services.sound_effects_catalog.get_configured_decision_provider") as decision_factory,
         ):
             catalog = SoundEffectsCatalog.from_config(
                 config={},
@@ -243,6 +246,31 @@ class TestSoundEffectsCatalog(unittest.TestCase):
                 directory=self.catalog_dir,
                 decision_provider=mock_decision_provider,
             )
+        decision_factory.assert_not_called()
+        self.assertIs(catalog.decision_provider, mock_decision_provider)
+
+    def test_from_config_resolves_central_decision_provider(self) -> None:
+        mock_db = MagicMock(spec=DatabaseManager)
+        mock_decision_provider = MagicMock(spec=DecisionProvider)
+        config: SoundEffectsCatalogAppConfig = {
+            "decisions": {"provider": "gemini-decisions", "model": "gemini-decision-2"},
+        }
+        with (
+            patch(
+                "services.sound_effects_catalog.get_text_response_provider",
+                return_value=MagicMock(spec=TextResponseProvider),
+            ),
+            patch(
+                "services.sound_effects_catalog.get_configured_decision_provider",
+                return_value=mock_decision_provider,
+            ) as decision_factory,
+        ):
+            catalog = SoundEffectsCatalog.from_config(
+                config=config,
+                database_manager=mock_db,
+                directory=self.catalog_dir,
+            )
+        decision_factory.assert_called_once_with(config)
         self.assertIs(catalog.decision_provider, mock_decision_provider)
 
     def test_add_copies_file_and_indexes_terms(self) -> None:

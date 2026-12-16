@@ -250,6 +250,16 @@ class TestConfigLoader(BaseTestCase):
             "enabled": True, "provider": "fal-sonilo-v1-1-sfx", "duration_seconds": 2,
         })
 
+    def test_decisions_are_operational_app_settings(self) -> None:
+        merged = apply_app_config(
+            {"decisions": {"provider": "other-decisions", "model": "custom"}},
+            {"decisions": {"provider": "gemini-decisions", "model": "gemini-decision-2"}},
+        )
+        self.assertEqual(merged["decisions"], {
+            "provider": "gemini-decisions",
+            "model": "gemini-decision-2",
+        })
+
     def test_app_config_top_level_accent_augmentation_overrides_speech_fields(self):
         config = get_theater_default_config()
         app_override = {

@@ -120,12 +120,6 @@ class AnimationProvider:
 
     @property
     def decision_provider(self) -> DecisionProvider | None:
-        if self._decision_provider is None:
-            provider_id = self.animation_config.get("decision_provider")
-            if provider_id:
-                from providers.registry import get_decision_provider
-
-                self._decision_provider = get_decision_provider(str(provider_id))
         return self._decision_provider
 
     @decision_provider.setter

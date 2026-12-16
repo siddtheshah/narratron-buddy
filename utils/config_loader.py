@@ -87,6 +87,9 @@ def apply_app_config(
     if "animation" in app_config:
         deep_merge(config.setdefault("animation", {}), app_config["animation"])
 
+    if "decisions" in app_config:
+        deep_merge(config.setdefault("decisions", {}), app_config["decisions"])
+
     if "music" in app_config:
         deep_merge(config.setdefault("music", {}), app_config["music"])
 

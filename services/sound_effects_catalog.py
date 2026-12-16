@@ -14,16 +14,19 @@ from pathlib import Path
 from typing import NotRequired, Protocol, TypedDict
 
 from absl import flags
+from pydantic import JsonValue
 
 from providers import (
     ChoiceQuestion,
     DecisionProvider,
+    DecisionProviderError,
     DecisionRequest,
     PredicateQuestion,
     ScoreQuestion,
     TextResponseProvider,
     TextResponseProviderError,
     TextResponseRequest,
+    get_configured_decision_provider,
     get_text_response_provider,
 )
 
@@ -85,6 +88,7 @@ class SoundEffectsCatalogAppConfig(TypedDict, total=False):
     """Top-level configuration mapping accepted by :meth:`SoundEffectsCatalog.from_config`."""
 
     sound_effects: SoundEffectsCatalogSectionConfig
+    decisions: Mapping[str, JsonValue]
 
 
 class SoundEffectsCatalogStore(Protocol):
@@ -180,13 +184,20 @@ class SoundEffectsCatalog:
         except TextResponseProviderError as exc:
             logger.warning("[SoundEffectsCatalog] Could not initialize reranker provider: %s", exc)
 
+        resolved_decision_provider = decision_provider
+        if resolved_decision_provider is None:
+            try:
+                resolved_decision_provider = get_configured_decision_provider(config or {})
+            except DecisionProviderError as exc:
+                logger.warning("[SoundEffectsCatalog] Could not initialize decision provider: %s", exc)
+
         return cls(
             directory=directory or get_sound_effects_catalog_root(),
             database_manager=database_manager,
             match_threshold=float(sfx_config.get("catalog_match_threshold", 0.86)),
             candidate_count=int(sfx_config.get("catalog_candidate_count", 5)),
             reranker_provider=reranker_provider,
-            decision_provider=decision_provider,
+            decision_provider=resolved_decision_provider,
         )
 
     def find_match(self, prompt: str) -> SoundEffectsCatalogMatch | None:

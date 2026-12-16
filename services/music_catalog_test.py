@@ -120,20 +120,22 @@ class TestMusicCatalog(unittest.TestCase):
             "music": {
                 "catalog_match_threshold": 0.75,
                 "catalog_candidate_count": 8,
-                "decision_provider": "openai-decisions",
-                "decision_model": "gpt-6-luna",
-            }
+            },
+            "decisions": {
+                "provider": "gemini-decisions",
+                "model": "gemini-decision-2",
+            },
         }
         mock_db = MagicMock(spec=DatabaseManager)
 
         provider = MagicMock(spec=DecisionProvider)
-        with patch("services.music_catalog.get_decision_provider", return_value=provider) as factory:
+        with patch("services.music_catalog.get_configured_decision_provider", return_value=provider) as factory:
             catalog = MusicCatalog.from_config(
                 config=config,
                 database_manager=mock_db,
                 directory=self.catalog_dir,
             )
-        factory.assert_called_once_with("openai-decisions", options={"model": "gpt-6-luna"})
+        factory.assert_called_once_with(config)
         self.assertEqual(catalog.directory, self.catalog_dir)
         self.assertEqual(catalog.match_threshold, 0.75)
         self.assertEqual(catalog.candidate_count, 8)
@@ -145,7 +147,7 @@ class TestMusicCatalog(unittest.TestCase):
         provider = MagicMock(spec=DecisionProvider)
         with (
             patch("services.music_catalog.get_music_catalog_root", return_value=self.catalog_dir) as get_root,
-            patch("services.music_catalog.get_decision_provider", return_value=provider) as factory,
+            patch("services.music_catalog.get_configured_decision_provider", return_value=provider) as factory,
         ):
             catalog = MusicCatalog.from_config(
                 config={},
@@ -154,12 +156,12 @@ class TestMusicCatalog(unittest.TestCase):
         self.assertEqual(catalog.directory, self.catalog_dir)
         self.assertIs(catalog.decision_provider, provider)
         get_root.assert_called_once_with()
-        factory.assert_called_once_with("openai-decisions", options=None)
+        factory.assert_called_once_with({})
 
     def test_from_config_handles_unavailable_decision_provider(self) -> None:
         mock_db = MagicMock(spec=DatabaseManager)
         with patch(
-            "services.music_catalog.get_decision_provider",
+            "services.music_catalog.get_configured_decision_provider",
             side_effect=DecisionProviderError("missing key"),
         ):
             catalog = MusicCatalog.from_config(
@@ -176,7 +178,7 @@ class TestMusicCatalog(unittest.TestCase):
     def test_from_config_passes_decision_provider(self) -> None:
         mock_db = MagicMock(spec=DatabaseManager)
         mock_decision_provider = MagicMock(spec=DecisionProvider)
-        with patch("services.music_catalog.get_decision_provider") as factory:
+        with patch("services.music_catalog.get_configured_decision_provider") as factory:
             catalog = MusicCatalog.from_config(
                 config={},
                 database_manager=mock_db,

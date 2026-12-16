@@ -255,8 +255,16 @@ def sample_adventure(
             },
         )
 
+    import object_registry
+    from providers.text_response_decision_provider import TextResponseDecisionProvider
+
     offline_lab_text_providers.model = "test"
     offline_lab_text_providers.generate.side_effect = generate
+    monkeypatch.setattr(
+        object_registry,
+        "decision_provider",
+        TextResponseDecisionProvider(offline_lab_text_providers),
+    )
     monkeypatch.setattr(StorySession, "run", run)
     adventures_dir = tmp_path / "adventures"
     adventures_dir.mkdir(parents=True, exist_ok=True)

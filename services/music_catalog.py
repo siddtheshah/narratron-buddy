@@ -21,7 +21,7 @@ from providers import (
     DecisionRequest,
     PredicateQuestion,
     ScoreQuestion,
-    get_decision_provider,
+    get_configured_decision_provider,
 )
 
 logger = logging.getLogger(__name__)
@@ -74,14 +74,13 @@ class MusicCatalogSectionConfig(TypedDict, total=False):
 
     catalog_match_threshold: float
     catalog_candidate_count: int
-    decision_provider: str
-    decision_model: str
 
 
 class MusicCatalogAppConfig(TypedDict, total=False):
     """Top-level configuration mapping accepted by :meth:`MusicCatalog.from_config`."""
 
     music: MusicCatalogSectionConfig
+    decisions: Mapping[str, JsonValue]
 
 
 class MusicCatalogStore(Protocol):
@@ -158,11 +157,8 @@ class MusicCatalog:
         music_config: MusicCatalogSectionConfig = (config or {}).get("music", {})
         resolved_decision_provider = decision_provider
         if resolved_decision_provider is None:
-            provider_id = str(music_config.get("decision_provider") or "openai-decisions").strip()
-            model = str(music_config.get("decision_model") or "").strip()
-            options: dict[str, JsonValue] | None = {"model": model} if model else None
             try:
-                resolved_decision_provider = get_decision_provider(provider_id, options=options)
+                resolved_decision_provider = get_configured_decision_provider(config or {})
             except DecisionProviderError as exc:
                 logger.warning("[MusicCatalog] Could not initialize decision provider: %s", exc)
 
