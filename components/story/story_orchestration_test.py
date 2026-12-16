@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Protocol
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from io import BytesIO
 import json
 from pathlib import Path
@@ -93,8 +93,11 @@ class TurnHarness:
             "secondary_lore_document": ChoiceAnswer(name="secondary_lore_document", choice="none"),
             "should_take_game_action": PredicateAnswer(name="should_take_game_action", probability=0.90),
         })
-        tool = StoryTool(self.theater, canvas, provider, references, lore_library=LoreLibrary(self.theater), decision_provider=decisions)
+        # StoryTool can schedule a recovered turn during construction.
+        ready_tool = Future[StoryTool]()
+
         def generate(request: TextResponseRequest) -> TextResponseResult:
+            tool = ready_tool.result(timeout=5)
             schema_props = (
                 request.response_json_schema.get("properties")
                 if request.response_json_schema is not None
@@ -115,6 +118,11 @@ class TurnHarness:
                 ), provider="test", model="test",
             )
         provider.generate.side_effect = generate
+        tool = StoryTool(
+            self.theater, canvas, provider, references,
+            lore_library=LoreLibrary(self.theater), decision_provider=decisions,
+        )
+        ready_tool.set_result(tool)
         self.tools.append(tool)
         return tool
 

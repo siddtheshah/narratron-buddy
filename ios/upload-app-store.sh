@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ "${1:-}" == --help && "$#" == 1 ]]; then
-    printf 'Usage: [APPLE_TEAM_ID=team-id] %s\n' "$0"
+    printf 'Usage: [APPLE_TEAM_ID=team-id] [APPLE_BUNDLE_ID=bundle-id] %s\n' "$0"
     printf 'Archive the Release build and upload it to App Store Connect using your Xcode account.\n'
     exit 0
 fi
@@ -49,12 +49,17 @@ cat > "$export_options" <<'PLIST'
 PLIST
 plutil -insert teamID -string "$team_id" "$export_options"
 
+archive_settings=("DEVELOPMENT_TEAM=$team_id")
+if [[ -n "${APPLE_BUNDLE_ID:-}" ]]; then
+    archive_settings+=("NARRATRON_BUNDLE_IDENTIFIER=$APPLE_BUNDLE_ID")
+fi
+
 # Xcode applies distribution signing during export.
 printf 'Archiving Narratron. Build files and logs: %s\n' "$run_dir"
 xcodebuild archive -project "$project" -scheme Narratron \
     -configuration Release -destination 'generic/platform=iOS' \
     -archivePath "$archive_path" -derivedDataPath "$run_dir/DerivedData" \
-    CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$run_dir/archive.log"
+    CODE_SIGNING_ALLOWED=NO "${archive_settings[@]}" 2>&1 | tee "$run_dir/archive.log"
 
 app_info="$archive_path/Products/Applications/Narratron.app/Info.plist"
 if ! configuration="$(plutil -extract NarratronBuildConfiguration raw -o - "$app_info")" \

@@ -92,6 +92,10 @@ To deliver interactive AI storytelling, cloud hosting, payments, and optional vi
 - **Data Shared**: Your internal Narratron user ID, selected credit package and purchase metadata, and the payment and billing details you submit during checkout.
 - **Policies**: [Stripe Privacy Policy](https://stripe.com/privacy)
 
+### Apple App Store
+
+Apple processes iOS and iPadOS in-app purchases and refunds. Narratron supplies Apple with an opaque account token for purchase delivery and receives signed transaction information, including the product, purchase, and refund details. Narratron uses those details to update the credit balance and reconcile billing. [Apple Privacy Policy](https://www.apple.com/legal/privacy/)
+
 ### TikTok (Optional Draft Export)
 
 - **Used For**: Delivering a recorded 30-second clip to your TikTok Creator Inbox as an unpublished draft if you explicitly choose to connect TikTok.
@@ -143,7 +147,8 @@ To be transparent about how the Service operates:
 - **Moderation Reports, Evidence Snapshots & Feedback**: Theater abuse reports, their immutable archived theater snapshots, and submitted product feedback deliberately survive account and theater deletion—retaining numeric user IDs and archived evidence—for safety enforcement, abuse investigation, and legal compliance.
 - **De-Identified Theater View Logs**: Historical `theater_views` rows remain with your `user_id` cleared, while preserving theater ID, view timestamp, and IP address for aggregate analytics and security history.
 - **Deletion Tombstones & Transient Storage Errors**: Before removing files, Narratron records durable deletion tombstones (`theater_ownership_records`) storing the theater ID, prior numeric owner ID, deletion timestamp, and deletion reason so deleted theater IDs are permanently quarantined and cannot be reclaimed by another account—including if a transient storage error occurs while purging durable files. If you want confirmation or manual follow-up on any storage artifact, contact [narratron.app@gmail.com](mailto:narratron.app@gmail.com).
-- **Third-Party Providers**: Information previously transmitted to Stripe (for billing, tax, and fraud compliance), TikTok, or AI providers (OpenAI, Google, fal.ai) is retained according to each provider's own retention policies.
+- **App Store Transaction Records**. Narratron deletes the App Store account token and removes the link between the Narratron account and its App Store transaction records. Narratron retains transaction identifiers and purchase details for duplicate-delivery prevention and billing reconciliation.
+- **Third-Party Providers**. Apple and Stripe retain payment information according to their own retention policies. TikTok and AI providers (OpenAI, Google, fal.ai) retain information according to their own policies.
 
 ---
 

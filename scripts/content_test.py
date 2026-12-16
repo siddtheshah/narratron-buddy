@@ -83,6 +83,8 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> Con
     content.run_git(repository, "config", "user.name", "Content Tests")
     content.run_git(repository, "config", "user.email", "backup-tests@example.invalid")
     content.run_git(repository, "config", "core.autocrlf", "false")
+    # Background Git maintenance can remove lock files during the content scan.
+    content.run_git(repository, "config", "maintenance.auto", "false")
     content.run_git(repository, "remote", "add", "origin", f"gcs://{content.BUCKET}/git/{kind}")
     content.run_git(repository, "add", "--all")
     content.run_git(repository, "commit", "--quiet", "-m", "Cloud baseline")

@@ -161,6 +161,24 @@ public actor NarratronAPIClient {
 
     // MARK: - Credits
 
+    func fetchAppStoreCreditCatalog() async throws -> AppStoreCreditCatalog {
+        try await send(method: "GET", path: "/api/payments/app-store/catalog")
+    }
+
+    func redeemAppStoreCredits(
+        signedTransaction: String, environment: AppStorePurchaseEnvironment
+    ) async throws -> AppStoreCreditDelivery {
+        struct Body: Encodable {
+            let signed_transaction: String
+            let environment: AppStorePurchaseEnvironment
+        }
+        return try await send(
+            method: "POST",
+            path: "/api/payments/app-store/redeem",
+            body: Body(signed_transaction: signedTransaction, environment: environment)
+        )
+    }
+
     public func listCreditPackages() async throws -> [CreditPackage] {
         try await send(method: "GET", path: "/api/payments/packages")
     }

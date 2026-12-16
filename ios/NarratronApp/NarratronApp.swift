@@ -6,13 +6,21 @@ import UIKit
 @main
 struct NarratronApp: App {
     @UIApplicationDelegateAdaptor(NarratronAppDelegate.self) private var appDelegate
-    @State private var sessionStore = NarratronSessionStore()
+    @State private var sessionStore: NarratronSessionStore
+    @State private var storeKitCredits: StoreKitCreditStore
     @State private var pendingTheaterRoute: TheaterRoute?
+
+    init() {
+        let session = NarratronSessionStore()
+        _sessionStore = State(initialValue: session)
+        _storeKitCredits = State(initialValue: StoreKitCreditStore(sessionStore: session))
+    }
 
     var body: some Scene {
         WindowGroup {
             RootContentView(
                 sessionStore: sessionStore,
+                storeKitCredits: storeKitCredits,
                 pendingTheaterRoute: $pendingTheaterRoute
             )
             .preferredColorScheme(.dark)
@@ -65,6 +73,7 @@ public struct TheaterRoute: Hashable, Identifiable, Sendable {
 struct RootContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var sessionStore: NarratronSessionStore
+    let storeKitCredits: StoreKitCreditStore
     @Binding var pendingTheaterRoute: TheaterRoute?
 
     var body: some View {
@@ -83,6 +92,7 @@ struct RootContentView: View {
             } else if sessionStore.isAuthenticated {
                 TheaterLobbyView(
                     sessionStore: sessionStore,
+                    storeKitCredits: storeKitCredits,
                     pendingTheaterRoute: $pendingTheaterRoute
                 )
             } else {
@@ -92,12 +102,17 @@ struct RootContentView: View {
         .task {
             await sessionStore.checkSession()
         }
-        .task(id: sessionStore.currentUser?.id) {
+        .task { await storeKitCredits.observeTransactions() }
+        .task(id: "\(sessionStore.environment.baseURL):\(sessionStore.currentUser?.id ?? 0)") {
+            await storeKitCredits.synchronize()
             await sessionStore.checkPendingCreditCheckout()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                Task { await sessionStore.checkPendingCreditCheckout() }
+                Task {
+                    await storeKitCredits.synchronize()
+                    await sessionStore.checkPendingCreditCheckout()
+                }
             }
         }
     }
