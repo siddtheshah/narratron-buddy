@@ -36,6 +36,10 @@ from services.live_stream_service import (
 )
 from services.preloaded_in_memory_artifact_service import PreloadedInMemoryArtifactService
 from services.priority_live_request_queue import PriorityLiveRequestQueue
+from services.scene_staging_reminders import (
+    SceneStagingReminderConfig,
+    SceneStagingReminders,
+)
 from services.music_catalog import MusicCatalog
 from services.sound_effects_catalog import SoundEffectsCatalog
 from storage.database import DatabaseManager
@@ -145,6 +149,7 @@ class LiveAgentSession:
         self.unbilled_story_plans: int = 0
         story_planning_config = self.config.get("story_planning")
         story_plan_map = story_planning_config if type(story_planning_config) is dict else {}
+        self.adventure_mode: bool = bool(story_plan_map.get("adventure_mode", False))
         speech_config = self.config.get("speech")
         speech_map = speech_config if type(speech_config) is dict else {}
         self.character_voicing_enabled = bool(
@@ -218,7 +223,9 @@ class LiveAgentSession:
         )
         self.game_tool = get_bound_tool_instance(self.agent, "take_game_action")
 
+        self.scene_staging_reminders: SceneStagingReminders | None = None
         self._setup_tool_callbacks()
+        self._setup_scene_staging_reminders()
 
         self.downstream_task: Optional[asyncio.Task] = None
         self.refresh_task: Optional[asyncio.Task] = None
@@ -437,7 +444,9 @@ class LiveAgentSession:
             except Exception as e:
                 logger.error(f"[LiveAgentSession] Failed to send cooldown expired notification: {e}")
 
-        def handle_after_image_tool(_tool_name: str, _canvas_info: dict):
+        def handle_after_image_tool(tool_name: str, _canvas_info: dict):
+            if self.scene_staging_reminders is not None:
+                self.scene_staging_reminders.on_tool_called(tool_name)
             self.send_canvas_state()
 
         def handle_scene_reaction(result: Dict[str, Any]) -> None:
@@ -454,9 +463,16 @@ class LiveAgentSession:
                 + json.dumps(result, ensure_ascii=False)
             )
             content = types.Content(role="system", parts=[types.Part(text=message)])
+            reminder = (
+                self.scene_staging_reminders.on_story_turn_completed()
+                if self.scene_staging_reminders is not None and not result.get("error")
+                else None
+            )
 
             def enqueue() -> None:
                 self.send_notification(content)
+                if reminder is not None:
+                    self.send_notification(reminder)
 
             if self._event_loop and self._event_loop.is_running():
                 self._event_loop.call_soon_threadsafe(enqueue)
@@ -505,7 +521,17 @@ class LiveAgentSession:
             self.image_tools.on_after_tool_call = handle_after_image_tool
             self.image_tools.on_image_created = self.record_image_created
 
+        def handle_after_music_tool(tool_name: str, _canvas_info: dict) -> None:
+            if self.scene_staging_reminders is not None:
+                self.scene_staging_reminders.on_tool_called(tool_name)
+
+        def handle_play_music(_music_id: str, _tracks: list[str]) -> None:
+            if self.scene_staging_reminders is not None:
+                self.scene_staging_reminders.reset_music()
+
         if self.music_tools:
+            self.music_tools.on_after_tool_call = handle_after_music_tool
+            self.music_tools.on_play_music = handle_play_music
             self.music_tools.on_music_created = self.record_music_created
 
         if self.sound_effect_tools:
@@ -540,6 +566,20 @@ class LiveAgentSession:
 
         if self.chat_tools:
             self.chat_tools.on_send_chat_message = handle_session_chat_message
+
+    def _setup_scene_staging_reminders(self) -> None:
+        """Configure Adventure Mode scene staging reminders."""
+        if not self.adventure_mode or self.canvas_state_manager is None:
+            return
+        reminder_config = SceneStagingReminderConfig.from_theater_config(self.config)
+        self.scene_staging_reminders = SceneStagingReminders(
+            config=reminder_config,
+            canvas_state_manager=self.canvas_state_manager,
+            image_tools_available=(
+                self.image_tools is not None or self.animation_tools is not None
+            ),
+            music_tools_available=self.music_tools is not None,
+        )
 
     def _send_observability(
         self,
@@ -927,6 +967,11 @@ class LiveAgentSession:
                 self._run_live_tool_reminder_loop()
             )
 
+        if self.scene_staging_reminders is not None:
+            startup_reminder = self.scene_staging_reminders.on_session_started()
+            if startup_reminder is not None:
+                self.send_content(startup_reminder, partial=True)
+
         # Canvas observability begins after the configured startup delay.
         self.send_canvas_state()
 
@@ -995,6 +1040,8 @@ class LiveAgentSession:
                         self.live_request_queue.record_model_tool_calls(len(function_calls))
                         for call in function_calls:
                             logger.info(f"[Agent Tool Call] Function: {call.name}, Args: {call.args}")
+                            if self.scene_staging_reminders is not None and call.name:
+                                self.scene_staging_reminders.on_tool_called(call.name)
 
                     event_dict = json.loads(event.model_dump_json(exclude_none=True, by_alias=True))
                     if "content" in event_dict and "parts" in event_dict["content"]:
@@ -1263,6 +1310,8 @@ class LiveAgentSession:
 
     def record_music_created(self, music_path: str = ""):
         """Record music track created for active theater session and flush usage."""
+        if self.scene_staging_reminders is not None:
+            self.scene_staging_reminders.reset_music()
         self.music_created_count += 1
         self.unbilled_music += 1
         logger.info(f"[LiveAgentSession] Music created recorded for theater {self.theater_id} (total={self.music_created_count})")
@@ -1494,6 +1543,8 @@ class LiveAgentSession:
             self.live_tool_reminder_task.cancel()
         if self._doodle_snapshot_task and not self._doodle_snapshot_task.done():
             self._doodle_snapshot_task.cancel()
+        if self.scene_staging_reminders is not None:
+            self.scene_staging_reminders.close()
         if self.story_planning_tools is not None:
             self.story_planning_tools.close()
         if self.game_tool is not None:

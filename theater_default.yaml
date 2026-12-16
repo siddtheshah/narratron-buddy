@@ -123,6 +123,12 @@ story_planning:
 
     require_user_input: true
 
+    # Adventure Mode reminders injected into the live agent queue when image
+    # or music tools go unused across story planner turns. Set to 0 to disable.
+    scene_staging_reminders:
+        image_turn_interval: 5
+        music_turn_interval: 15
+
 chat:
     cooldown_duration: 10
 

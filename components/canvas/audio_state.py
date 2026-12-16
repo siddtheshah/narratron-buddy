@@ -32,6 +32,7 @@ class AudioState:
         self.current_playlist_tracks: list[str] = []
         self.music_paused = False
         self.pinned = False
+        self.on_pinned_changed: Callable[[bool], None] | None = None
         self.current_playlist_time = 0.0
         self.music_history: list[dict[str, object]] = []
         self.orator_cursor: int | None = None
@@ -159,7 +160,11 @@ class AudioState:
                 "time": self.current_playlist_time, "orator_cursor": cursor_index}
 
     def set_pinned(self, pinned: bool) -> None:
+        pinned = bool(pinned)
+        changed = self.pinned != pinned
         self.pinned = pinned
+        if changed and self.on_pinned_changed is not None:
+            self.on_pinned_changed(pinned)
         self._notify_changed("latest")
 
     def load(self, data: dict[str, object]) -> None:

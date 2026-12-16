@@ -76,6 +76,7 @@ class VisualState:
         self.notify_changed_fn = notify_changed_fn
         self.on_visual_changed_fn = on_visual_changed_fn
         self.on_show_image: Optional[Callable[..., None]] = None
+        self.on_pinned_changed: Optional[Callable[[bool], None]] = None
 
         # Shared visual configuration and state. Image and animation tools both
         # consume this section, while each keeps its own operational settings.
@@ -144,6 +145,8 @@ class VisualState:
                 self._orator_image_until = 0.0
                 self.next_cycle_image = None
                 self.stop_cycle()
+        if self.on_pinned_changed is not None:
+            self.on_pinned_changed(pinned)
         if self.notify_changed_fn:
             self.notify_changed_fn("latest")
         return True
