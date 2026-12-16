@@ -43,7 +43,7 @@ animation:
 # scene SFX gating, image safety reduction, animation planning, text
 # beautification, and reference classification).
 decisions:
-    provider: "openai-decisions"
+    provider: "gemini-decisions"
     # Optional model override for the selected provider (empty uses provider default).
     model: ""
 
