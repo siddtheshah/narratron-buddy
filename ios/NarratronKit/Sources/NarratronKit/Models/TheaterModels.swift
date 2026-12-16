@@ -110,6 +110,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
     public let description: String?
     public let coverURL: String?
     public let ageRating: Int
+    public let iosRecommended: Bool
 
     public var ageRatingBadgeText: String {
         "\(ageRating)+"
@@ -123,6 +124,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         case description
         case coverURL = "cover_url"
         case ageRating = "age_rating"
+        case iosRecommended = "ios_recommended"
     }
 
     public init(
@@ -130,13 +132,15 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         name: String,
         description: String? = nil,
         coverURL: String? = nil,
-        ageRating: Int = 13
+        ageRating: Int = 13,
+        iosRecommended: Bool = false
     ) {
         self.id = id
         self.name = name
         self.description = description
         self.coverURL = coverURL
         self.ageRating = ageRating
+        self.iosRecommended = iosRecommended
     }
 
     public init(from decoder: Decoder) throws {
@@ -160,6 +164,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         self.description = try container.decodeIfPresent(String.self, forKey: .description)
         self.coverURL = try container.decodeIfPresent(String.self, forKey: .coverURL)
         self.ageRating = decodedAgeRating
+        self.iosRecommended = try container.decodeIfPresent(Bool.self, forKey: .iosRecommended) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -169,6 +174,13 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         try container.encodeIfPresent(description, forKey: .description)
         try container.encodeIfPresent(coverURL, forKey: .coverURL)
         try container.encode(ageRating, forKey: .ageRating)
+        try container.encode(iosRecommended, forKey: .iosRecommended)
+    }
+}
+
+public extension Sequence where Element == AdventureSummary {
+    var iosRecommendedOnly: [AdventureSummary] {
+        filter(\.iosRecommended)
     }
 }
 

@@ -125,7 +125,8 @@ adventures/my-custom-adventure/
   "recommended_players": "1-4",
   "version": "1.0.0",
   "has_game": false,
-  "age_rating": 13
+  "age_rating": 13,
+  "ios_recommended": false
 }
 ```
 
@@ -141,6 +142,7 @@ adventures/my-custom-adventure/
 - **`version`** *(string, optional)*: Package version string (e.g. `"1.0.0"`). Displayed in the adventure catalog when present.
 - **`has_game`** *(boolean, optional)*: Set to `true` if the adventure includes a `game/` package (defaults to `false`). Controls the `Game` indicator and filter in the adventure catalog.
 - **`age_rating`** *(positive integer, required)*: Minimum recommended age for the adventure (e.g., `13` or `18`; defaults to `13` if omitted). Displayed as an age rating badge (e.g., `13+`, `18+`) on adventure catalog cards.
+- **`ios_recommended`** *(boolean, optional)*: Set to `true` when the adventure works well on the iOS app surface (`false` by default). The iOS app hides adventures where `ios_recommended` is `false`.
 
 ---
 

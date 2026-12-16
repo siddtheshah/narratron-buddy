@@ -630,7 +630,7 @@ private struct AdventureCatalogView: View {
         loadError = nil
         defer { isLoading = false }
         do {
-            adventures = try await sessionStore.apiClient.listAdventures()
+            adventures = try await sessionStore.apiClient.listAdventures().iosRecommendedOnly
         } catch {
             if !Task.isCancelled { loadError = error.localizedDescription }
         }

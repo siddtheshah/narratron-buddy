@@ -17,5 +17,6 @@
   "created_at": "2026-09-07T18:00:00Z",
   "cover_image": "references/library_of_origins_cover.webp",
   "has_game": true,
-  "age_rating": 13
+  "age_rating": 13,
+  "ios_recommended": false
 }

@@ -682,19 +682,22 @@ def test_adventure_package_metadata_sets_and_validates_has_game(tmp_path: Path) 
     write_file(with_game / "game/game.yaml", "game: {}\n")
     with_game_meta = content.package_metadata(with_game, "adventures")
     assert with_game_meta["has_game"] is True
+    assert with_game_meta["ios_recommended"] is False
     assert with_game_meta["version"] == "1.0.0"
     assert with_game_meta["age_rating"] == 13
 
     without_game = tmp_path / "without-game"
     write_file(without_game / "theater.yaml", "live_agent: {}\n")
     assert content.package_metadata(without_game, "adventures")["has_game"] is False
+    assert content.package_metadata(without_game, "adventures")["ios_recommended"] is False
     assert content.package_metadata(without_game, "adventures")["age_rating"] == 13
 
     explicit = tmp_path / "explicit-game"
     write_file(explicit / "theater.yaml", "live_agent: {}\n")
-    write_file(explicit / "metadata.json", json.dumps({"id": "explicit-game", "has_game": True, "version": "2.1.0", "age_rating": 18}))
+    write_file(explicit / "metadata.json", json.dumps({"id": "explicit-game", "has_game": True, "ios_recommended": True, "version": "2.1.0", "age_rating": 18}))
     explicit_meta = content.package_metadata(explicit, "adventures")
     assert explicit_meta["has_game"] is True
+    assert explicit_meta["ios_recommended"] is True
     assert explicit_meta["version"] == "2.1.0"
     assert explicit_meta["age_rating"] == 18
 
@@ -703,6 +706,12 @@ def test_adventure_package_metadata_sets_and_validates_has_game(tmp_path: Path) 
     write_file(invalid / "metadata.json", json.dumps({"id": "invalid-game", "has_game": "yes"}))
     with pytest.raises(ValueError):
         content.package_metadata(invalid, "adventures")
+
+    invalid_ios = tmp_path / "invalid-ios"
+    write_file(invalid_ios / "theater.yaml", "live_agent: {}\n")
+    write_file(invalid_ios / "metadata.json", json.dumps({"id": "invalid-ios", "ios_recommended": "yes"}))
+    with pytest.raises(ValueError):
+        content.package_metadata(invalid_ios, "adventures")
 
     invalid_version = tmp_path / "invalid-version"
     write_file(invalid_version / "theater.yaml", "live_agent: {}\n")

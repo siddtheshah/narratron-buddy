@@ -271,6 +271,10 @@ def package_metadata(package: Path, kind: str, previous: Path | None = None) -> 
             metadata["has_game"] = BOOL.validate_python(metadata["has_game"], strict=True)
         else:
             metadata["has_game"] = any((package / rel).is_file() for rel in ADVENTURE_GAME_FILES)
+        if "ios_recommended" in metadata:
+            metadata["ios_recommended"] = BOOL.validate_python(metadata["ios_recommended"], strict=True)
+        else:
+            metadata["ios_recommended"] = False
         if "age_rating" in metadata:
             age_rating = INT.validate_python(metadata["age_rating"], strict=True)
             if age_rating <= 0:

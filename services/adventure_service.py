@@ -229,6 +229,11 @@ class AdventureService:
                 meta["age_rating"] = age_rating
             else:
                 meta["age_rating"] = DEFAULT_AGE_RATING
+            meta["ios_recommended"] = (
+                BOOL.validate_python(meta["ios_recommended"], strict=True)
+                if "ios_recommended" in meta
+                else False
+            )
 
             # Ensure cover image URL/path exists
             if not meta.get("cover_image"):

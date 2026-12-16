@@ -415,7 +415,7 @@ struct NarratronAPIClientTests {
         }
     }
 
-    @Test("Adventure catalog decodes required age_rating and rejects missing or non-positive values")
+    @Test("Adventure catalog decodes age_rating and ios_recommended and filters to iOS-recommended adventures")
     func listAdventuresDecodesAgeRating() async throws {
         let transport = StubHTTPTransport()
         let env = ServerEnvironment(baseURL: URL(string: "https://narratron.test")!)
@@ -426,8 +426,9 @@ struct NarratronAPIClientTests {
             #expect(url.path == "/api/adventures")
             let body = """
             [
-                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13},
-                {"id": "pantheon-of-hearts", "title": "Pantheon of Hearts", "description": "Dating Sim", "age_rating": 18}
+                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13, "ios_recommended": false},
+                {"id": "pantheon-of-hearts", "title": "Pantheon of Hearts", "description": "Dating Sim", "age_rating": 18, "ios_recommended": true},
+                {"id": "lesovik-station", "title": "Lesovik Station", "description": "Arctic Mystery", "age_rating": 13}
             ]
             """
             let resp = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
@@ -435,15 +436,20 @@ struct NarratronAPIClientTests {
         }
 
         let adventures = try await client.listAdventures()
-        #expect(adventures.count == 2)
+        #expect(adventures.count == 3)
         #expect(adventures[0].ageRating == 13)
         #expect(adventures[0].ageRatingBadgeText == "13+")
+        #expect(adventures[0].iosRecommended == false)
         #expect(adventures[1].ageRating == 18)
         #expect(adventures[1].ageRatingBadgeText == "18+")
+        #expect(adventures[1].iosRecommended == true)
+        #expect(adventures[2].iosRecommended == false)
+        #expect(adventures.iosRecommendedOnly.map(\.id) == ["pantheon-of-hearts"])
 
         for invalidBody in [
             #"[{"id":"missing","title":"Missing Rating"}]"#,
             #"[{"id":"zero","title":"Zero Rating","age_rating":0}]"#,
+            #"[{"id":"bad-ios","title":"Bad iOS Flag","age_rating":13,"ios_recommended":"yes"}]"#,
         ] {
             transport.handler = { req in
                 let url = try #require(req.url)

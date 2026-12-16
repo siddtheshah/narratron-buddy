@@ -171,6 +171,7 @@ class TestAdventureService(unittest.TestCase):
                 "version": "1.2.0",
                 "has_game": True,
                 "age_rating": 18,
+                "ios_recommended": True,
             }),
             encoding="utf-8",
         )
@@ -259,6 +260,9 @@ class TestAdventureService(unittest.TestCase):
         self.assertEqual(adventures[0]["age_rating"], 13)
         self.assertEqual(adventures[1]["age_rating"], 13)
         self.assertEqual(adventures[2]["age_rating"], 18)
+        self.assertIs(adventures[0]["ios_recommended"], False)
+        self.assertIs(adventures[1]["ios_recommended"], False)
+        self.assertIs(adventures[2]["ios_recommended"], True)
 
     def test_get_adventure_and_cover(self):
         service = AdventureService(base_dir=self.local_dir)
@@ -501,6 +505,21 @@ class TestAdventureService(unittest.TestCase):
             with self.assertRaises(ValueError):
                 service.list_adventures(force_refresh=True)
 
+    def test_ios_recommended_rejects_non_boolean_metadata(self) -> None:
+        invalid_dir = self.local_dir / "Invalid iOS Flag"
+        invalid_dir.mkdir()
+        (invalid_dir / "metadata.json").write_text(
+            json.dumps({
+                "id": "invalid-ios-flag",
+                "title": "Invalid iOS Flag",
+                "ios_recommended": "yes",
+            }),
+            encoding="utf-8",
+        )
+        service = AdventureService(base_dir=self.local_dir)
+        with self.assertRaises(ValidationError):
+            service.list_adventures(force_refresh=True)
+
     def test_repo_adventures_define_explicit_age_ratings(self) -> None:
         repo_adventures_dir = Path(__file__).resolve().parent.parent / "adventures"
         folders = [folder for folder in repo_adventures_dir.iterdir() if folder.is_dir() and not folder.name.startswith(".")]
@@ -508,6 +527,8 @@ class TestAdventureService(unittest.TestCase):
         for folder in folders:
             raw_meta = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
             self.assertIn("age_rating", raw_meta, f"Missing age_rating in {folder.name}/metadata.json")
+            self.assertIn("ios_recommended", raw_meta, f"Missing ios_recommended in {folder.name}/metadata.json")
+            self.assertIs(type(raw_meta["ios_recommended"]), bool, f"Non-bool ios_recommended in {folder.name}/metadata.json")
             expected = 18 if folder.name == "pantheon-of-hearts" else 13
             self.assertEqual(raw_meta["age_rating"], expected, f"Unexpected age_rating in {folder.name}/metadata.json")
 
@@ -517,6 +538,7 @@ class TestAdventureService(unittest.TestCase):
         for adv_id, adv in catalog.items():
             expected = 18 if adv_id == "pantheon-of-hearts" else 13
             self.assertEqual(adv["age_rating"], expected)
+            self.assertIs(type(adv["ios_recommended"]), bool)
 
 
 def test_cloud_adventure_refresh_checks_only_gcs_sentinel(tmp_path: Path) -> None:
