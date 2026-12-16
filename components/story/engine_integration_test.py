@@ -493,7 +493,8 @@ class StoryEngineIntegrationHarness:
         self.root = root
         self.manager = TheaterManager(root)
         self.text_provider = FakeTextResponseProvider(RESPONDER_MODEL)
-        self.beautifier_text_provider = FakeTextResponseProvider(BEAUTIFIER_MODEL)
+        self.beautifier_decision_provider = FakeDecisionProvider()
+        self.beautifier_decision_provider.model = BEAUTIFIER_MODEL
         self.decision_provider = FakeDecisionProvider()
         self.genai_client = FakeGenAIClient()
         self.speech_provider = FakeSpeechProvider()
@@ -615,7 +616,7 @@ class StoryEngineIntegrationHarness:
         with_speech: bool = False,
     ) -> EngineBundle:
         beautifier = (
-            TextBeautifier(text_provider=self.beautifier_text_provider)
+            TextBeautifier(decision_provider=self.beautifier_decision_provider)
             if with_beautifier
             else None
         )
@@ -770,39 +771,30 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
             model=GAME_MODEL,
         )
 
-    def beautifier(request: TextResponseRequest) -> TextResponseResult:
-        return TextResponseResult(
-            text=json.dumps({
-                "narration_spans": [
-                    {
-                        "text": "The Vault Keeper slides a glowing emerald relic across the obsidian slab.",
-                        "effect": "glow",
-                        "font": "cinematic",
-                        "color": None,
-                    }
-                ],
-                "dialogue": [
-                    {
-                        "speaker": "Vault Keeper",
-                        "text": "Inspect the green relic before we seal terms.",
-                        "spans": [
-                            {
-                                "text": "Inspect the green relic before we seal terms.",
-                                "effect": "none",
-                                "font": "default",
-                                "color": None,
-                            }
-                        ],
-                    }
-                ],
-            }),
-            provider="fake-text",
+    def beautifier(request: DecisionRequest) -> DecisionResult:
+        if "Vault Keeper" in request.input_text:
+            return DecisionResult(
+                provider="fake-decision",
+                model=BEAUTIFIER_MODEL,
+                answers={
+                    "highlight_span": ChoiceAnswer(name="highlight_span", choice="span_1"),
+                    "kinetic_effect": ChoiceAnswer(name="kinetic_effect", choice="glow"),
+                    "display_font": ChoiceAnswer(name="display_font", choice="cinematic"),
+                },
+            )
+        return DecisionResult(
+            provider="fake-decision",
             model=BEAUTIFIER_MODEL,
+            answers={
+                "highlight_span": ChoiceAnswer(name="highlight_span", choice="none"),
+                "kinetic_effect": ChoiceAnswer(name="kinetic_effect", choice="none"),
+                "display_font": ChoiceAnswer(name="display_font", choice="default"),
+            },
         )
 
     integration_harness.text_provider.responder_handler = responder
     integration_harness.text_provider.game_handler = game_controller
-    integration_harness.beautifier_text_provider.beautifier_handler = beautifier
+    integration_harness.beautifier_decision_provider.handler = beautifier
 
     recorder_step = 0
 
@@ -1451,16 +1443,17 @@ def test_beautifier_and_speech_backend_failures_and_supersession_do_not_break_en
     slow_speech_started = Event()
     slow_speech_release = Event()
 
-    def beautify(request: TextResponseRequest) -> TextResponseResult:
+    def beautify(request: DecisionRequest) -> DecisionResult:
         if beautify_mode["mode"] == "fail":
-            raise TextResponseProviderError("Beautifier 500")
-        return TextResponseResult(
-            text=json.dumps({
-                "narration_spans": [{"text": "Beautified.", "effect": "pulse", "font": "cinematic", "color": None}],
-                "dialogue": [{"spans": [{"text": "Spoken line.", "effect": "none", "font": "default", "color": None}]}],
-            }),
-            provider="fake-text",
+            raise DecisionProviderError("Beautifier 500")
+        return DecisionResult(
+            provider="fake-decision",
             model=BEAUTIFIER_MODEL,
+            answers={
+                "highlight_span": ChoiceAnswer(name="highlight_span", choice="span_1"),
+                "kinetic_effect": ChoiceAnswer(name="kinetic_effect", choice="pulse"),
+                "display_font": ChoiceAnswer(name="display_font", choice="cinematic"),
+            },
         )
 
     def synthesize(request: SpeechSynthesisRequest) -> SpeechSynthesisResult:
@@ -1499,7 +1492,7 @@ def test_beautifier_and_speech_backend_failures_and_supersession_do_not_break_en
         return TextResponseResult(text=json.dumps(payload), provider="fake-text", model=RESPONDER_MODEL)
 
     integration_harness.text_provider.responder_handler = responder
-    integration_harness.beautifier_text_provider.beautifier_handler = beautify
+    integration_harness.beautifier_decision_provider.handler = beautify
     integration_harness.speech_provider.handler = synthesize
 
     bundle = integration_harness.start_engine(theater, with_beautifier=True, with_speech=True)
@@ -1698,18 +1691,19 @@ def test_output_dwell_supersedes_intermediate_scene_and_starts_after_beautificat
     beautify_release = Event()
     beautify_calls: list[str] = []
 
-    def beautify(request: TextResponseRequest) -> TextResponseResult:
-        beautify_calls.append(request.prompt)
+    def beautify(request: DecisionRequest) -> DecisionResult:
+        beautify_calls.append(request.input_text)
         if len(beautify_calls) == 1:
             beautify_started.set()
             assert beautify_release.wait(5.0)
-        return TextResponseResult(
-            text=json.dumps({
-                "narration_spans": [{"text": "Styled.", "effect": "glow", "font": "cinematic", "color": None}],
-                "dialogue": [],
-            }),
-            provider="fake-text",
+        return DecisionResult(
+            provider="fake-decision",
             model=BEAUTIFIER_MODEL,
+            answers={
+                "highlight_span": ChoiceAnswer(name="highlight_span", choice="span_1"),
+                "kinetic_effect": ChoiceAnswer(name="kinetic_effect", choice="glow"),
+                "display_font": ChoiceAnswer(name="display_font", choice="cinematic"),
+            },
         )
 
     seq = 0
@@ -1724,7 +1718,7 @@ def test_output_dwell_supersedes_intermediate_scene_and_starts_after_beautificat
         )
 
     integration_harness.text_provider.responder_handler = responder
-    integration_harness.beautifier_text_provider.beautifier_handler = beautify
+    integration_harness.beautifier_decision_provider.handler = beautify
 
     with patch("components.story.output_display_cycle.Timer"):
         bundle = integration_harness.start_engine(theater, with_beautifier=True)
@@ -1748,8 +1742,8 @@ def test_output_dwell_supersedes_intermediate_scene_and_starts_after_beautificat
             assert bundle.engine.wait_for_pending_events(10.0)
             assert bundle.canvas.story.narration == "SCENE_OUTPUT_3"
             assert len(beautify_calls) == 2
-            assert "SCENE_OUTPUT_3" in beautify_calls[1]
-            assert "SCENE_OUTPUT_2" not in beautify_calls[1]
+            assert "_OUTPUT_3" in beautify_calls[1]
+            assert "_OUTPUT_2" not in beautify_calls[1]
             assert bundle.canvas.story.output_cycle.payload()["displayed_sequence"] == 3
         finally:
             beautify_release.set()

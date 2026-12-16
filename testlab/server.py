@@ -74,6 +74,7 @@ from testlab.labs.adventure_runner import (
 )
 from components.canvas.canvas_state_service import CanvasStateService
 from components.theater_manager import TheaterManager
+from providers.registry import get_decision_provider
 from services.text_beautifier import TextBeautifier
 
 from tools.story import ReferenceManager, StoryTool
@@ -484,8 +485,9 @@ def beautify_text_endpoint(body: dict[str, Any]):
         raise HTTPException(status_code=400, detail="Either narration or dialogue must be provided.")
     req_model = str(body.get("model") or "").strip()
     if req_model:
+        provider_id = "gemini-decisions" if req_model.startswith("gemini-decision") else "gemini-2-5-decisions"
         beautifier = TextBeautifier(
-            text_provider=get_text_response_provider("gemini-2-5", options={"model": req_model}),
+            decision_provider=get_decision_provider(provider_id, options={"model": req_model}),
         )
     else:
         import object_registry

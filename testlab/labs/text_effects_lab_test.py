@@ -1,7 +1,8 @@
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
 import pytest
 
+from providers.decision_provider import DecisionProvider
 from testlab.server import app
 
 pytestmark = pytest.mark.usefixtures("offline_lab_text_providers")
@@ -53,7 +54,13 @@ def test_text_effects_beautify_endpoint_success():
         ],
     }
 
-    with patch("testlab.server.TextBeautifier.beautify_scene", return_value=mock_beautified):
+    mock_decision_provider = MagicMock(spec=DecisionProvider)
+    mock_decision_provider.model = "gemini-3.5-flash-lite"
+
+    with (
+        patch("testlab.server.get_decision_provider", return_value=mock_decision_provider),
+        patch("testlab.server.TextBeautifier.beautify_scene", return_value=mock_beautified),
+    ):
         response = client.post(
             "/api/text-effects/beautify",
             json={
