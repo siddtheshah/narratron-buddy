@@ -12,6 +12,11 @@ struct TheaterLobbyView: View {
         case adventure(String)
     }
 
+    private struct DeploymentRequest: Identifiable {
+        let id = UUID()
+        let adventure: AdventureSummary?
+    }
+
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var sessionStore: NarratronSessionStore
     let storeKitCredits: StoreKitCreditStore
@@ -20,6 +25,7 @@ struct TheaterLobbyView: View {
     @State private var navigationPath: [Destination] = []
     @State private var joinKeyInput = ""
     @State private var isJoining = false
+    @State private var deploymentRequest: DeploymentRequest?
     @State private var deployment: Deployment?
     @State private var deploymentError = ""
     @State private var showDeploymentError = false
@@ -138,7 +144,7 @@ struct TheaterLobbyView: View {
                         deployingAdventureID: deployingAdventureID,
                         isDeploying: deployment != nil,
                         onDeploy: { adventure in
-                            Task { await deployTheater(adventure: adventure) }
+                            deploymentRequest = DeploymentRequest(adventure: adventure)
                         }
                     )
                 case .theater(let route):
@@ -147,6 +153,7 @@ struct TheaterLobbyView: View {
             }
             .onChange(of: pendingTheaterRoute) { _, route in
                 if let route {
+                    deploymentRequest = nil
                     navigationPath = [.theater(route)]
                     pendingTheaterRoute = nil
                 }
@@ -156,6 +163,13 @@ struct TheaterLobbyView: View {
                     navigationPath = [.theater(route)]
                     pendingTheaterRoute = nil
                 }
+            }
+        }
+        .sheet(item: $deploymentRequest) { request in
+            TheaterTitleSheet(suggestedTitle: request.adventure?.name ?? "") { name in
+                guard deploymentRequest?.id == request.id else { return }
+                deploymentRequest = nil
+                Task { await deployTheater(name: name, adventure: request.adventure) }
             }
         }
         .alert("Couldn’t Deploy Theater", isPresented: $showDeploymentError) {
@@ -227,7 +241,7 @@ struct TheaterLobbyView: View {
             }
             HStack(spacing: 12) {
                 Button {
-                    Task { await deployTheater() }
+                    deploymentRequest = DeploymentRequest(adventure: nil)
                 } label: {
                     HStack {
                         Label("Deploy Blank Theater", systemImage: "plus.rectangle")
@@ -457,13 +471,13 @@ struct TheaterLobbyView: View {
         return id
     }
 
-    private func deployTheater(adventure: AdventureSummary? = nil) async {
+    private func deployTheater(name: String, adventure: AdventureSummary?) async {
         guard deployment == nil else { return }
         let origin = navigationPath
         deployment = adventure.map { .adventure($0.id) } ?? .blank
         defer { deployment = nil }
         do {
-            let theater = try await sessionStore.deployTheater(adventure: adventure)
+            let theater = try await sessionStore.deployTheater(name: name, adventure: adventure)
             if navigationPath == origin { openTheater(theater) }
         } catch is CancellationError {
             return
@@ -495,6 +509,53 @@ struct TheaterLobbyView: View {
                 ))
             )
         }
+    }
+}
+
+private struct TheaterTitleSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var titleIsFocused: Bool
+    @State private var title: String
+    let onDeploy: (String) -> Void
+
+    init(suggestedTitle: String, onDeploy: @escaping (String) -> Void) {
+        _title = State(initialValue: suggestedTitle)
+        self.onDeploy = onDeploy
+    }
+
+    private var trimmedTitle: String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Theater Title", text: $title)
+                    .textInputAutocapitalization(.words)
+                    .focused($titleIsFocused)
+                    .submitLabel(.go)
+                    .onSubmit(deploy)
+            }
+            .navigationTitle("Title Your Theater")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Deploy", action: deploy)
+                        .disabled(trimmedTitle.isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .defaultFocus($titleIsFocused, true)
+    }
+
+    private func deploy() {
+        let name = trimmedTitle
+        guard !name.isEmpty else { return }
+        onDeploy(name)
     }
 }
 
