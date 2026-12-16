@@ -68,6 +68,7 @@ struct AIDataSharingConsentTests {
         // Denied when signed out (no active scope)
         let store = AIDataSharingConsentStore(userDefaults: defaults, currentVersion: "2026-11-v1")
         #expect(!store.hasConsent)
+        #expect(!store.shouldPromptInLobby)
         #expect(store.statusLabel == "Not Granted")
         store.grantConsent() // no-op when signed out
         #expect(!store.hasConsent)
@@ -75,12 +76,14 @@ struct AIDataSharingConsentTests {
         // Denied by default for newly signed-in user 7
         store.setActiveAccount(userID: 7, environment: prod)
         #expect(!store.hasConsent)
+        #expect(store.shouldPromptInLobby)
         #expect(store.statusLabel == "Not Granted")
 
         // Granting consent sets state and persists across a fresh store instance
         let grantedAt = Date(timeIntervalSince1970: 1_795_890_000)
         store.grantConsent(at: grantedAt)
         #expect(store.hasConsent)
+        #expect(!store.shouldPromptInLobby)
         #expect(store.statusLabel == "Allowed")
         #expect(store.record?.version == "2026-11-v1")
         #expect(store.record?.updatedAt == grantedAt)
@@ -105,6 +108,7 @@ struct AIDataSharingConsentTests {
         upgraded.setActiveAccount(userID: 7, environment: prod)
         #expect(!upgraded.hasConsent)
         #expect(upgraded.needsReconsentForNewVersion)
+        #expect(upgraded.shouldPromptInLobby)
         #expect(upgraded.statusLabel == "Update Required")
 
         upgraded.grantConsent()
@@ -140,6 +144,7 @@ struct AIDataSharingConsentTests {
         let reloaded = AIDataSharingConsentStore(userDefaults: defaults)
         reloaded.setActiveAccount(userID: 42, environment: .production)
         #expect(!reloaded.hasConsent)
+        #expect(!reloaded.shouldPromptInLobby)
         #expect(reloaded.statusLabel == "Revoked")
 
         // Removing observer prevents further notifications
@@ -277,12 +282,13 @@ struct AIDataSharingConsentTests {
         #expect(transport.recordedRequests.contains(where: { $0.url?.path == "/api/theaters/stage/agent/stop" }))
 
         transport.recordedRequests.removeAll()
+        await remoteStore.toggleAgent()
         let blockedAfterRevoke = await remoteStore.sendCommand("Should not send")
         let blockedSuggestionAfterRevoke = await remoteStore.sendChatMessage("/suggest Should not send")
         #expect(!blockedAfterRevoke)
         #expect(!blockedSuggestionAfterRevoke)
         #expect(transport.recordedRequests.isEmpty)
-        #expect(promptedActions == [.typedDirection, .chatSuggestion])
+        #expect(promptedActions == [.startAgent, .typedDirection, .chatSuggestion])
     }
 
     @MainActor

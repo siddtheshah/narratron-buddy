@@ -303,8 +303,8 @@ struct ClipPreviewSheet: View {
 }
 
 enum AIDataConsentSheetMode {
-    case prompt(action: AIDataSharingAction, onAllow: () -> Void, onDecline: () -> Void)
-    case manage(onRevoked: (() -> Void)? = nil)
+    case prompt(context: String, onAllow: () -> Void = {})
+    case manage
 }
 
 /// Explicit third-party AI data sharing disclosure and affirmative consent modal
@@ -313,8 +313,6 @@ struct AIDataConsentSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var consentStore: AIDataSharingConsentStore
     let mode: AIDataConsentSheetMode
-
-    @State private var didResolvePrompt = false
 
     private var isPromptMode: Bool {
         if case .prompt = mode { return true }
@@ -341,7 +339,7 @@ struct AIDataConsentSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     if isPromptMode {
                         Button("Not Now") {
-                            declinePrompt()
+                            dismiss()
                         }
                     } else {
                         Button("Done") {
@@ -352,12 +350,6 @@ struct AIDataConsentSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 actionFooter
-            }
-            .onDisappear {
-                if case .prompt(_, _, let onDecline) = mode, !didResolvePrompt {
-                    didResolvePrompt = true
-                    onDecline()
-                }
             }
         }
         .presentationDetents([.large])
@@ -384,15 +376,9 @@ struct AIDataConsentSheet: View {
                 Spacer()
             }
 
-            if case .prompt(let action, _, _) = mode {
-                Text(action.promptContextText)
-                    .font(.subheadline)
-                    .foregroundStyle(NarratronTheme.textPrimary)
-            } else {
-                Text(AIDataSharingDisclosure.summary)
-                    .font(.subheadline)
-                    .foregroundStyle(NarratronTheme.textPrimary)
-            }
+            Text(context)
+                .font(.subheadline)
+                .foregroundStyle(NarratronTheme.textPrimary)
 
             if consentStore.needsReconsentForNewVersion {
                 Text("Our AI provider disclosures have been updated. Please review and re-confirm your choice.")
@@ -408,6 +394,11 @@ struct AIDataConsentSheet: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .narratronCard(borderColor: NarratronTheme.goldAccent.opacity(0.45))
+    }
+
+    private var context: String {
+        if case .prompt(let context, _) = mode { return context }
+        return AIDataSharingDisclosure.summary
     }
 
     private var dataCategoriesCard: some View {
@@ -510,12 +501,11 @@ struct AIDataConsentSheet: View {
     private var actionFooter: some View {
         VStack(spacing: 10) {
             switch mode {
-            case .prompt(_, let onAllow, _):
+            case .prompt(_, let onAllow):
                 Button {
-                    didResolvePrompt = true
                     consentStore.grantConsent()
-                    dismiss()
                     onAllow()
+                    dismiss()
                 } label: {
                     Text("Allow AI Data Sharing")
                         .font(.headline)
@@ -527,7 +517,7 @@ struct AIDataConsentSheet: View {
                 .foregroundStyle(.black)
 
                 Button {
-                    declinePrompt()
+                    dismiss()
                 } label: {
                     Text("Not Now")
                         .font(.subheadline.weight(.semibold))
@@ -537,11 +527,10 @@ struct AIDataConsentSheet: View {
                 .buttonStyle(.bordered)
                 .foregroundStyle(NarratronTheme.textPrimary)
 
-            case .manage(let onRevoked):
+            case .manage:
                 if consentStore.hasConsent {
                     Button(role: .destructive) {
                         consentStore.revokeConsent()
-                        onRevoked?()
                     } label: {
                         Text("Revoke AI Data Sharing")
                             .font(.headline)
@@ -571,18 +560,6 @@ struct AIDataConsentSheet: View {
         .overlay(alignment: .top) {
             Divider().overlay(NarratronTheme.border)
         }
-    }
-
-    private func declinePrompt() {
-        guard case .prompt(_, _, let onDecline) = mode else {
-            dismiss()
-            return
-        }
-        if !didResolvePrompt {
-            didResolvePrompt = true
-            onDecline()
-        }
-        dismiss()
     }
 }
 

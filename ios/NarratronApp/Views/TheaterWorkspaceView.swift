@@ -23,7 +23,6 @@ struct TheaterWorkspaceView: View {
     @State private var showClipPreview = false
     @State private var pendingConsentAction: AIDataSharingAction?
     @State private var actionToResumeAfterConsent: AIDataSharingAction?
-    @State private var showManageAIDataConsent = false
     @State private var pathMonitor: NWPathMonitor?
     @State private var previewImage: UIImage?
     @FocusState private var isChatDraftFocused: Bool
@@ -81,18 +80,6 @@ struct TheaterWorkspaceView: View {
                 }
 
                 Button {
-                    showManageAIDataConsent = true
-                } label: {
-                    Image(systemName: sessionStore.aiConsentStore.hasConsent ? "hand.raised.square.fill" : "hand.raised.square")
-                        .foregroundStyle(
-                            sessionStore.aiConsentStore.hasConsent
-                                ? NarratronTheme.collabAccent
-                                : NarratronTheme.goldAccent
-                        )
-                }
-                .accessibilityLabel("AI Data Sharing Settings")
-
-                Button {
                     showMirroringSheet = true
                 } label: {
                     Image(systemName: externalDisplay.isExternalDisplayConnected ? "tv.fill" : "tv")
@@ -141,22 +128,9 @@ struct TheaterWorkspaceView: View {
             AIDataConsentSheet(
                 consentStore: sessionStore.aiConsentStore,
                 mode: .prompt(
-                    action: action,
-                    onAllow: {
-                        actionToResumeAfterConsent = action
-                        pendingConsentAction = nil
-                    },
-                    onDecline: {
-                        actionToResumeAfterConsent = nil
-                        pendingConsentAction = nil
-                    }
+                    context: action.promptContextText,
+                    onAllow: { actionToResumeAfterConsent = action }
                 )
-            )
-        }
-        .sheet(isPresented: $showManageAIDataConsent) {
-            AIDataConsentSheet(
-                consentStore: sessionStore.aiConsentStore,
-                mode: .manage()
             )
         }
         .fullScreenCover(isPresented: $showClipPreview) {
@@ -568,7 +542,7 @@ struct TheaterWorkspaceView: View {
         if showConfigSheet {
             showConfigSheet = false
         }
-        if !showManageAIDataConsent && pendingConsentAction == nil {
+        if pendingConsentAction == nil {
             pendingConsentAction = action
         }
     }

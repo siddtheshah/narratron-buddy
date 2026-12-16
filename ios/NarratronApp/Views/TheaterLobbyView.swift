@@ -17,6 +17,13 @@ struct TheaterLobbyView: View {
         let adventure: AdventureSummary?
     }
 
+    private enum AIConsentPresentation: Hashable, Identifiable {
+        case prompt
+        case settings
+
+        var id: Self { self }
+    }
+
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var sessionStore: NarratronSessionStore
     let storeKitCredits: StoreKitCreditStore
@@ -31,7 +38,8 @@ struct TheaterLobbyView: View {
     @State private var showDeploymentError = false
     @State private var showCustomTheaterInfo = false
     @State private var showCreditPackages = false
-    @State private var showAIDataConsentSheet = false
+    @State private var aiConsentPresentation: AIConsentPresentation?
+    @State private var promptedAIConsentScope: AIDataSharingConsentStore.Scope?
     @State private var showDeleteAccountConfirmation = false
     @State private var isDeletingAccount = false
     @State private var deleteAccountError: String?
@@ -65,8 +73,11 @@ struct TheaterLobbyView: View {
             .sheet(isPresented: $showCreditPackages) {
                 CreditPackagesSheet(sessionStore: sessionStore, storeKitCredits: storeKitCredits)
             }
-            .sheet(isPresented: $showAIDataConsentSheet) {
-                AIDataConsentSheet(consentStore: sessionStore.aiConsentStore, mode: .manage())
+            .sheet(item: $aiConsentPresentation, onDismiss: openPendingTheaterRoute) { presentation in
+                AIDataConsentSheet(
+                    consentStore: sessionStore.aiConsentStore,
+                    mode: presentation == .prompt ? .prompt(context: AIDataSharingDisclosure.summary) : .manage
+                )
             }
             .sheet(isPresented: $showBlockedUsersSheet) {
                 BlockedUsersSheet(
@@ -119,7 +130,7 @@ struct TheaterLobbyView: View {
                             Label("Support", systemImage: "questionmark.circle")
                         }
                         Button {
-                            showAIDataConsentSheet = true
+                            aiConsentPresentation = .settings
                         } label: {
                             Label("AI Data Sharing (\(sessionStore.aiConsentStore.statusLabel))", systemImage: "hand.raised.square")
                         }
@@ -151,18 +162,11 @@ struct TheaterLobbyView: View {
                     TheaterWorkspaceView(route: route, sessionStore: sessionStore)
                 }
             }
-            .onChange(of: pendingTheaterRoute) { _, route in
-                if let route {
-                    deploymentRequest = nil
-                    navigationPath = [.theater(route)]
-                    pendingTheaterRoute = nil
-                }
+            .onChange(of: pendingTheaterRoute) { _, _ in
+                updateLobbyPresentation()
             }
-            .onAppear {
-                if let route = pendingTheaterRoute {
-                    navigationPath = [.theater(route)]
-                    pendingTheaterRoute = nil
-                }
+            .onChange(of: sessionStore.aiConsentStore.activeScope, initial: true) { _, _ in
+                updateLobbyPresentation()
             }
         }
         .sheet(item: $deploymentRequest) { request in
@@ -420,7 +424,7 @@ struct TheaterLobbyView: View {
                 }
             }
             Button {
-                showAIDataConsentSheet = true
+                aiConsentPresentation = .settings
             } label: {
                 HStack {
                     Label("AI Data Sharing", systemImage: "hand.raised.square")
@@ -494,6 +498,23 @@ struct TheaterLobbyView: View {
             theaterName: theater.name,
             joinKey: theater.joinKey
         )))
+    }
+
+    private func updateLobbyPresentation() {
+        let consentStore = sessionStore.aiConsentStore
+        if navigationPath.isEmpty, aiConsentPresentation == nil, consentStore.shouldPromptInLobby,
+           let scope = consentStore.activeScope, promptedAIConsentScope != scope {
+            promptedAIConsentScope = scope
+            aiConsentPresentation = .prompt
+        }
+        openPendingTheaterRoute()
+    }
+
+    private func openPendingTheaterRoute() {
+        guard aiConsentPresentation == nil, let route = pendingTheaterRoute else { return }
+        deploymentRequest = nil
+        navigationPath = [.theater(route)]
+        pendingTheaterRoute = nil
     }
 
     private func joinByKey() async {
