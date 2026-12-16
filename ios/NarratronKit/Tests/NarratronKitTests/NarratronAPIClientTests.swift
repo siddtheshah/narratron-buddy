@@ -645,8 +645,8 @@ struct NarratronAPIClientTests {
         }
     }
 
-    @Test("Adventure catalog decodes required age_rating and rejects missing or non-positive values")
-    func listAdventuresDecodesAgeRating() async throws {
+    @Test("Adventure catalog decodes age ratings and optional recommendation tags")
+    func listAdventuresDecodesAgeRatingAndTags() async throws {
         let transport = StubHTTPTransport()
         let env = ServerEnvironment(baseURL: URL(string: "https://narratron.test")!)
         let client = NarratronAPIClient(environment: env, transport: transport, tokenStore: InMemoryTokenStore())
@@ -656,7 +656,7 @@ struct NarratronAPIClientTests {
             #expect(url.path == "/api/adventures")
             let body = """
             [
-                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13},
+                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13, "tags": ["History", "ios_recommended"]},
                 {"id": "pantheon-of-hearts", "title": "Pantheon of Hearts", "description": "Dating Sim", "age_rating": 18}
             ]
             """
@@ -668,8 +668,12 @@ struct NarratronAPIClientTests {
         #expect(adventures.count == 2)
         #expect(adventures[0].ageRating == 13)
         #expect(adventures[0].ageRatingBadgeText == "13+")
+        #expect(adventures[0].tags == ["History", "ios_recommended"])
+        #expect(adventures[0].isRecommendedForIOS)
         #expect(adventures[1].ageRating == 18)
         #expect(adventures[1].ageRatingBadgeText == "18+")
+        #expect(adventures[1].tags.isEmpty)
+        #expect(!adventures[1].isRecommendedForIOS)
 
         for invalidBody in [
             #"[{"id":"missing","title":"Missing Rating"}]"#,

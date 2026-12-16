@@ -110,9 +110,14 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
     public let description: String?
     public let coverURL: String?
     public let ageRating: Int
+    public let tags: [String]
 
     public var ageRatingBadgeText: String {
         "\(ageRating)+"
+    }
+
+    public var isRecommendedForIOS: Bool {
+        tags.contains("ios_recommended")
     }
 
     enum CodingKeys: String, CodingKey {
@@ -123,6 +128,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         case description
         case coverURL = "cover_url"
         case ageRating = "age_rating"
+        case tags
     }
 
     public init(
@@ -130,13 +136,15 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         name: String,
         description: String? = nil,
         coverURL: String? = nil,
-        ageRating: Int = 13
+        ageRating: Int = 13,
+        tags: [String] = []
     ) {
         self.id = id
         self.name = name
         self.description = description
         self.coverURL = coverURL
         self.ageRating = ageRating
+        self.tags = tags
     }
 
     public init(from decoder: Decoder) throws {
@@ -160,6 +168,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         self.description = try container.decodeIfPresent(String.self, forKey: .description)
         self.coverURL = try container.decodeIfPresent(String.self, forKey: .coverURL)
         self.ageRating = decodedAgeRating
+        self.tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -169,6 +178,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         try container.encodeIfPresent(description, forKey: .description)
         try container.encodeIfPresent(coverURL, forKey: .coverURL)
         try container.encode(ageRating, forKey: .ageRating)
+        try container.encode(tags, forKey: .tags)
     }
 }
 

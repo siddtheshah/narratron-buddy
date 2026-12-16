@@ -587,10 +587,14 @@ private struct AdventureCatalogView: View {
     let onDeploy: (AdventureSummary) -> Void
 
     @State private var adventures: [AdventureSummary] = []
+    @State private var showsOtherAdventures = false
     @State private var isLoading = true
     @State private var loadError: String?
 
     var body: some View {
+        let recommendedAdventures = adventures.filter(\.isRecommendedForIOS)
+        let otherAdventures = adventures.filter { !$0.isRecommendedForIOS }
+
         ZStack {
             NarratronTheme.backgroundGradient
             ScrollView {
@@ -611,8 +615,22 @@ private struct AdventureCatalogView: View {
                             ContentUnavailableView("No Adventures Available", systemImage: "book.closed")
                         }
                     }
-                    ForEach(adventures) { adventure in
+                    ForEach(recommendedAdventures) { adventure in
                         adventureCard(adventure)
+                    }
+                    if recommendedAdventures.isEmpty || showsOtherAdventures {
+                        ForEach(otherAdventures) { adventure in
+                            adventureCard(adventure)
+                        }
+                    } else if !otherAdventures.isEmpty {
+                        Button {
+                            showsOtherAdventures = true
+                        } label: {
+                            Text("Browse Other Adventures")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(NarratronTheme.sceneAccent)
                     }
                 }
                 .frame(maxWidth: 640)
