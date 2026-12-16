@@ -834,23 +834,26 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
             call_id="rec-4",
         )
 
-    planner_step = 0
-
     def planner_llm(
         contents: list[types.Content],
         config: types.GenerateContentConfig | None,
     ) -> types.GenerateContentResponse:
-        nonlocal planner_step
-        planner_step += 1
-        if planner_step == 1:
+        # A stale snapshot restarts planning with no staged tool results.
+        completed_tools = {
+            part.function_response.name
+            for content in contents
+            for part in (content.parts or ())
+            if part.function_response is not None
+        }
+        if "deep_read_lore" not in completed_tools:
             return make_genai_tool_call_response("deep_read_lore", {"document": "vault_rules.txt"}, "pln-1")
-        if planner_step == 2:
+        if "roll_dice" not in completed_tools:
             return make_genai_tool_call_response(
                 "roll_dice",
                 {"sides": 20, "count": 1, "modifier": 0, "reason": "Guardian patience"},
                 "pln-2",
             )
-        if planner_step == 3:
+        if "update_sticky_note" not in completed_tools:
             return make_genai_tool_call_response(
                 "update_sticky_note",
                 {"topic": "Ambush", "info": "Keeper prepares a counter-demand if player stalls."},
