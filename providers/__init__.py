@@ -84,6 +84,10 @@ from providers.decision_provider import (
     ScoreQuestion,
 )
 from providers.text_response_decision_provider import TextResponseDecisionProvider
+from providers.gemini_decision_provider import (
+    DEFAULT_GEMINI_DECISION_MODEL,
+    GeminiDecisionProvider,
+)
 from providers.openai_decision_provider import (
     DEFAULT_OPENAI_DECISION_MODEL,
     OpenAIDecisionProvider,
@@ -190,6 +194,8 @@ __all__ = [
     "PredicateQuestion",
     "ScoreAnswer",
     "ScoreQuestion",
+    "DEFAULT_GEMINI_DECISION_MODEL",
+    "GeminiDecisionProvider",
     "DEFAULT_OPENAI_DECISION_MODEL",
     "OpenAIDecisionProvider",
     "TextResponseDecisionProvider",

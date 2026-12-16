@@ -45,7 +45,12 @@ def test_decision_lab_page_and_catalog_routes() -> None:
     assert cat_res.status_code == 200
     data = cat_res.json()
     provider_ids = {p["id"] for p in data["providers"]}
-    assert {"openai-decisions", "gemini-2-5-decisions", "gemini-3-decisions"}.issubset(provider_ids)
+    assert {
+        "openai-decisions",
+        "gemini-decisions",
+        "gemini-2-5-decisions",
+        "gemini-3-decisions",
+    }.issubset(provider_ids)
     assert len(data["scenarios"]) == 10
 
 
@@ -296,6 +301,71 @@ def test_ranked_span_live_mode_regenerates_candidates_for_edited_text() -> None:
     assert outcome["badge"] == "SPANS: NONE"
     assert len(outcome["candidate_ranking"]) == 3
     assert outcome["preview_segments"] == [{"text": "Quiet daylight.", "highlight": False}]
+
+
+def test_decision_lab_live_mode_gemini_decisions_wire_payload_and_usage() -> None:
+    client = TestClient(app)
+    mock_provider = MagicMock(spec=DecisionProvider)
+    mock_provider.decide.return_value = DecisionResult(
+        provider="gemini-decisions",
+        model="gemini-decision-2",
+        request_id="gem_live_1",
+        answers={
+            "is_boss_encounter": PredicateAnswer(name="is_boss_encounter", probability=0.94),
+        },
+        usage={"total_input_tokens": 52, "total_output_tokens": 0},
+    )
+
+    with patch("testlab.labs.decision_lab.get_decision_provider", return_value=mock_provider):
+        response = client.post(
+            "/api/decision-lab/evaluate",
+            json={
+                "provider_id": "gemini-decisions",
+                "mode": "live",
+                "input_text": "An ancient lich rises from the obsidian throne.",
+                "questions": [
+                    {
+                        "type": "predicate",
+                        "name": "is_boss_encounter",
+                        "instructions": "Is this a boss encounter?",
+                    },
+                ],
+            },
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["provider"] == "gemini-decisions"
+    assert data["model"] == "gemini-decision-2"
+    assert data["request_wire"] == {
+        "model": "gemini-decision-2",
+        "input": "An ancient lich rises from the obsidian throne.",
+        "questions": {
+            "is_boss_encounter": {
+                "type": "noul",
+                "instructions": "Is this a boss encounter?",
+            },
+        },
+    }
+
+    scenario = get_decision_scenario("hybrid-image-router-fast")
+    summary = compute_benchmark_summary(
+        ["gemini-decisions"],
+        [scenario],
+        [
+            {
+                "provider_id": "gemini-decisions",
+                "scenario_id": scenario.id,
+                "status": "completed",
+                "latency_ms": 145.0,
+                "outcome_badge": "FAST PATH ($0.009)",
+                "usage": {"total_input_tokens": 88, "total_output_tokens": 0},
+            }
+        ],
+    )
+    providers_summary = TypeAdapter(dict[str, dict[str, JsonValue]]).validate_python(summary["providers"])
+    assert providers_summary["gemini-decisions"]["mean_input_tokens"] == pytest.approx(88.0)
+    assert providers_summary["gemini-decisions"]["mean_output_tokens"] == pytest.approx(0.0)
 
 
 def test_ranked_span_benchmark_retains_rankings_and_preview() -> None:

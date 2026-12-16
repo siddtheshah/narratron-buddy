@@ -464,10 +464,11 @@
     <div class="eyebrow">Narratron Test Lab</div>
     <a class="back-link" href="/">← Back to Test Lab Index</a>
   </div>
-  <h1>Decision Provider Lab & Latency Benchmark (<code>/v1/decisions</code>)</h1>
+  <h1>Decision Provider Lab & Latency Benchmark</h1>
   <p class="intro">
     Explore how Narratron replaces slow autoregressive JSON generation with single-pass structured decisions
-    using <code>DecisionProvider</code> and OpenAI's <code>gpt-6-luna</code> Decisions API — and benchmark head-to-head
+    using <code>DecisionProvider</code> with OpenAI Decisions (<code>gpt-6-luna</code>, <code>/v1/decisions</code>)
+    and Gemini Decisions (<code>gemini-decision-2</code>, <code>/v1beta/decisions</code>) — and benchmark head-to-head
     latency, token overhead, and decision agreement against Gemini Flash-Lite / Flash constrained-JSON baselines.
   </p>
 
@@ -492,7 +493,8 @@
       <div>
         <h2 class="section-title">Multi-Provider Latency & Accuracy Benchmark</h2>
         <p style="margin:4px 0 0;color:var(--muted);font-size:.84rem">
-          Compare single-pass <code>OpenAIDecisionProvider</code> (<code>/v1/decisions</code>) against
+          Compare single-pass <code>OpenAIDecisionProvider</code> (<code>/v1/decisions</code>) and
+          <code>GeminiDecisionProvider</code> (<code>gemini-decision-2</code>, <code>/v1beta/decisions</code>) against
           <code>TextResponseDecisionProvider</code> (constrained JSON schema generation on Gemini Flash-Lite & Gemini 3 Flash)
           across identical <code>DecisionRequest</code> payloads.
         </p>
@@ -574,7 +576,7 @@
 
       <div class="wire-grid">
         <div>
-          <label class="field-label">Wire Request (<code>POST /v1/decisions</code>)</label>
+          <label class="field-label">Wire Request</label>
           <pre id="wireRequest" class="wire-json"></pre>
         </div>
         <div>

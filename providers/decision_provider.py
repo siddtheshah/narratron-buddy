@@ -185,7 +185,17 @@ class DecisionQuestion(ABC):
 
     @abstractmethod
     def to_wire_dict(self) -> dict[str, JsonValue]:
-        """Serialize question to the Decisions API wire format."""
+        """Serialize question to the OpenAI Decisions API wire format."""
+
+    @abstractmethod
+    def to_gemini_wire_dict(self) -> dict[str, JsonValue]:
+        """Serialize question to the Gemini Decisions API (/v1beta/decisions) wire format."""
+
+    def normalize_gemini_probabilities(
+        self, raw_probabilities: Mapping[str, float]
+    ) -> dict[str, float]:
+        """Map Gemini Decisions API probability keys to provider-neutral labels."""
+        return {str(key): float(prob) for key, prob in raw_probabilities.items()}
 
     @abstractmethod
     def parse_wire_answer(self, raw: DecisionWireAnswer) -> DecisionAnswer:
@@ -218,6 +228,12 @@ class PredicateQuestion(DecisionQuestion):
         return {
             "type": "predicate",
             "name": self.name,
+            "instructions": self.instructions,
+        }
+
+    def to_gemini_wire_dict(self) -> dict[str, JsonValue]:
+        return {
+            "type": "noul",
             "instructions": self.instructions,
         }
 
@@ -284,6 +300,13 @@ class ChoiceQuestion(DecisionQuestion):
             "name": self.name,
             "instructions": self.instructions,
             "choices": [{"value": choice} for choice in self.choices],
+        }
+
+    def to_gemini_wire_dict(self) -> dict[str, JsonValue]:
+        return {
+            "type": "choice",
+            "instructions": self.instructions,
+            "criteria": {choice: choice for choice in self.choices},
         }
 
     def parse_wire_answer(self, raw: DecisionWireAnswer) -> ChoiceAnswer:
@@ -395,6 +418,37 @@ class ScoreQuestion(DecisionQuestion):
             "instructions": self.instructions,
             "levels": wire_levels,
         }
+
+    def to_gemini_wire_dict(self) -> dict[str, JsonValue]:
+        if self.level_descriptions is not None:
+            criteria: list[JsonValue] = [
+                f"{level}: {self.level_descriptions[level]}"
+                if level in self.level_descriptions
+                else level
+                for level in self.levels
+            ]
+        else:
+            criteria = list(self.levels)
+        return {
+            "type": "score",
+            "instructions": self.instructions,
+            "criteria": criteria,
+        }
+
+    def normalize_gemini_probabilities(
+        self, raw_probabilities: Mapping[str, float]
+    ) -> dict[str, float]:
+        criteria_to_level: dict[str, str] = {}
+        for idx, level in enumerate(self.levels):
+            criteria_to_level[str(idx)] = level
+            criteria_to_level[level] = level
+            if self.level_descriptions is not None and level in self.level_descriptions:
+                criteria_to_level[f"{level}: {self.level_descriptions[level]}"] = level
+        normalized: dict[str, float] = {}
+        for key, prob in raw_probabilities.items():
+            mapped_key = criteria_to_level.get(key, key)
+            normalized[mapped_key] = float(prob)
+        return normalized
 
     def parse_wire_answer(self, raw: DecisionWireAnswer) -> ScoreAnswer:
         if raw.type != "score":

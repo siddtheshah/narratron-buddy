@@ -35,6 +35,13 @@ function buildSampleCatalog(): Record<string, unknown> {
         model_options: ['gpt-6-luna', 'gpt-6-mini'],
       },
       {
+        id: 'gemini-decisions',
+        name: 'Gemini Decisions (gemini-decision-2)',
+        model: 'gemini-decision-2',
+        status: 'unconfigured',
+        model_options: ['gemini-decision-2', 'gemini-decision-1'],
+      },
+      {
         id: 'gemini-flash-lite',
         name: 'Gemini Flash-Lite',
         model: 'gemini-3.5-flash-lite',
@@ -361,6 +368,8 @@ test.describe('Testlab Decision Lab TS module', () => {
 
     // Initial catalog + walkthrough auto-evaluation
     await expect(page.locator('#providerStatus')).toContainText('OpenAI Decisions · available');
+    await expect(page.locator('#providerStatus')).toContainText('Gemini Decisions (gemini-decision-2) · unconfigured');
+    await expect(page.locator('.bench-provider-checkbox[value="gemini-decisions"]')).toBeChecked();
     await expect(page.locator('#scenarioGrid .scenario-card')).toHaveCount(2);
     await expect(page.locator('#activeScenarioTitle')).toHaveText('Scene Route Gate');
     await expect(page.locator('#outcomeContainer')).toContainText('Wake StoryResponderModule');

@@ -25,6 +25,7 @@ from providers.decision_provider import (
     PredicateQuestion,
     ScoreQuestion,
 )
+from providers.gemini_decision_provider import GeminiDecisionProvider
 from providers.openai_decision_provider import DEFAULT_OPENAI_DECISION_MODEL
 from providers.registry import get_decision_provider, list_decision_provider_specs
 from testlab.benchmarks.beautifier_span_benchmark import build_span_candidates, build_span_questions, rank_span_outcome
@@ -1013,10 +1014,14 @@ def compute_benchmark_summary(
             except ValidationError:
                 usage_map = {}
             input_tokens_list.append(
-                _extract_numeric_token_count(usage_map, ("input_tokens", "prompt_token_count"))
+                _extract_numeric_token_count(
+                    usage_map, ("input_tokens", "total_input_tokens", "prompt_token_count")
+                )
             )
             output_tokens_list.append(
-                _extract_numeric_token_count(usage_map, ("output_tokens", "candidates_token_count"))
+                _extract_numeric_token_count(
+                    usage_map, ("output_tokens", "total_output_tokens", "candidates_token_count")
+                )
             )
 
         mean_ms = round(sum(latencies) / len(latencies), 2) if latencies else None
@@ -1257,12 +1262,22 @@ def evaluate_decision_lab(body: DecisionLabEvaluateRequest) -> dict[str, JsonVal
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    target_model = (body.model or DEFAULT_OPENAI_DECISION_MODEL).strip()
-    request_wire: dict[str, JsonValue] = {
-        "model": target_model,
-        "input": decision_request.input_text,
-        "questions": [q.to_wire_dict() for q in decision_request.questions],
-    }
+    spec_by_id = {str(spec["id"]): spec for spec in list_decision_provider_specs()}
+    provider_spec = spec_by_id.get(body.provider_id)
+    default_model = (
+        str(provider_spec["model"])
+        if provider_spec is not None and provider_spec.get("model") is not None
+        else DEFAULT_OPENAI_DECISION_MODEL
+    )
+    target_model = (body.model or default_model).strip()
+    if body.provider_id == GeminiDecisionProvider.id:
+        request_wire = GeminiDecisionProvider.build_request_payload(decision_request, target_model)
+    else:
+        request_wire = {
+            "model": target_model,
+            "input": decision_request.input_text,
+            "questions": [q.to_wire_dict() for q in decision_request.questions],
+        }
 
     start = time.perf_counter()
     if body.mode == "walkthrough":

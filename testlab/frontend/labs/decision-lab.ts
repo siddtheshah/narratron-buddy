@@ -388,6 +388,7 @@ export function initDecisionLab(): DecisionLabController | null {
         checked:
           p.status === 'available' ||
           p.id === 'openai-decisions' ||
+          p.id === 'gemini-decisions' ||
           p.id === 'gemini-2-5-decisions',
       });
       checkbox.dataset.providerId = p.id;

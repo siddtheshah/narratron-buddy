@@ -47,6 +47,10 @@ from providers.gemini_live_agent_provider import GeminiLiveAgentProvider
 from providers.openai_live_agent_provider import OpenAILiveAgentProvider
 from providers.live_agent_provider import LiveAgentProvider, LiveAgentProviderError
 from providers.decision_provider import DecisionProvider, DecisionProviderError
+from providers.gemini_decision_provider import (
+    DEFAULT_GEMINI_DECISION_MODEL,
+    GeminiDecisionProvider,
+)
 from providers.openai_decision_provider import (
     DEFAULT_OPENAI_DECISION_MODEL,
     OpenAIDecisionProvider,
@@ -538,6 +542,14 @@ _DECISION_SPECS: tuple[dict[str, JsonValue], ...] = (
         "notes": "Low-latency structured decisions via OpenAI /v1/decisions (predicate, choice, score).",
     },
     {
+        "id": GeminiDecisionProvider.id,
+        "name": GeminiDecisionProvider.display_name,
+        "model": DEFAULT_GEMINI_DECISION_MODEL,
+        "model_options": [DEFAULT_GEMINI_DECISION_MODEL, "gemini-decision-1"],
+        "status": "unconfigured",
+        "notes": "Low-latency structured decisions via Gemini /v1beta/decisions (noul, choice, score) with zero output tokens.",
+    },
+    {
         "id": "gemini-2-5-decisions",
         "name": "Gemini Flash-Lite JSON (Baseline)",
         "model": "gemini-2.5-flash-lite",
@@ -559,17 +571,19 @@ _DECISION_SPECS: tuple[dict[str, JsonValue], ...] = (
 def list_decision_provider_specs() -> list[dict[str, JsonValue]]:
     specs = [dict(spec) for spec in _DECISION_SPECS]
     has_openai = bool(os.getenv("OPENAI_API_KEY") or os.getenv("OPEN_API_KEY"))
+    has_gemini_api_key = bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
     has_vertex = bool(
         os.getenv("GOOGLE_CLOUD_PROJECT")
         or os.getenv("GCP_PROJECT")
         or os.getenv("GOOGLE_PROJECT_ID")
         or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
-        or os.getenv("GEMINI_API_KEY")
-        or os.getenv("GOOGLE_API_KEY")
+        or has_gemini_api_key
     )
     for spec in specs:
         if spec["id"] == "openai-decisions":
             spec["status"] = "available" if has_openai else "unconfigured"
+        elif spec["id"] == GeminiDecisionProvider.id:
+            spec["status"] = "available" if has_gemini_api_key else "unconfigured"
         elif spec["id"] in ("gemini-2-5-decisions", "gemini-3-decisions"):
             spec["status"] = "available" if has_vertex else "unconfigured"
     return specs
@@ -584,6 +598,19 @@ def get_decision_provider(
     if provider_id in ("openai-decisions", "openai", "gpt-5-luna", DEFAULT_OPENAI_DECISION_MODEL):
         model = str(model_opt) if model_opt is not None else DEFAULT_OPENAI_DECISION_MODEL
         return OpenAIDecisionProvider(model=model)
+    if provider_id in (
+        GeminiDecisionProvider.id,
+        "gemini-decision-2",
+        "gemini-decision-1",
+        "gemini-decision",
+    ):
+        default_model = (
+            provider_id
+            if provider_id in ("gemini-decision-2", "gemini-decision-1")
+            else DEFAULT_GEMINI_DECISION_MODEL
+        )
+        model = str(model_opt) if model_opt is not None else default_model
+        return GeminiDecisionProvider(model=model)
     if provider_id in ("gemini-2-5-decisions", "gemini-2-5"):
         model = str(model_opt) if model_opt is not None else "gemini-2.5-flash-lite"
         try:
