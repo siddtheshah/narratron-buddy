@@ -1,5 +1,8 @@
 # Narratron Task List
 
+## Adventures
+- [ ] [Claimed: Codex | Deadline: 2026-12-17T17:13:59Z] Replace adventure resource counts with one vote per registered user and a public score.
+
 
 ## Auth, Security & Monetization
 - [ ] Add rate limits for registration/login, password reset, join-key resolution, uploads, payment attempts, and Live WebSocket connections.
