@@ -658,10 +658,15 @@ struct NarratronAPIClientTests {
             let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
             #expect(body == ["direction": "down"])
             let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
-            return (Data(#"{"score":-2,"my_vote":-1}"#.utf8), response)
+            return (Data(#"{"score":-2,"upvotes":1,"total_votes":4,"my_vote":-1}"#.utf8), response)
         }
         let result = try await client.voteOnAdventure(adventureID: "the-trader", direction: .down)
         #expect(result.score == -2)
+        #expect(result.upvotes == 1)
+        #expect(result.totalVotes == 4)
+        #expect(result.approvalPercentage == 25)
+        #expect(result.isFresh == false)
+        #expect(result.totalVotesLabel == "4 votes")
         #expect(result.myVote == -1)
     }
 
@@ -676,8 +681,8 @@ struct NarratronAPIClientTests {
             #expect(url.path == "/api/adventures")
             let body = """
             [
-                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13, "ios_recommended": false, "tags": ["History", "ios_recommended"], "score": 5, "my_vote": 1},
-                {"id": "pantheon-of-hearts", "title": "Pantheon of Hearts", "description": "Dating Sim", "age_rating": 18, "ios_recommended": true},
+                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13, "ios_recommended": false, "tags": ["History", "ios_recommended"], "score": 5, "upvotes": 6, "total_votes": 7, "my_vote": 1},
+                {"id": "pantheon-of-hearts", "title": "Pantheon of Hearts", "description": "Dating Sim", "age_rating": 18, "ios_recommended": true, "score": 1, "upvotes": 1, "total_votes": 1, "my_vote": 0},
                 {"id": "lesovik-station", "title": "Lesovik Station", "description": "Arctic Mystery", "age_rating": 13}
             ]
             """
@@ -688,8 +693,19 @@ struct NarratronAPIClientTests {
         let adventures = try await client.listAdventures()
         #expect(adventures.count == 3)
         #expect(adventures[0].votes.score == 5)
+        #expect(adventures[0].votes.upvotes == 6)
+        #expect(adventures[0].votes.totalVotes == 7)
+        #expect(adventures[0].votes.approvalPercentage == 86)
+        #expect(adventures[0].votes.isFresh)
+        #expect(adventures[0].votes.totalVotesLabel == "7 votes")
         #expect(adventures[0].votes.myVote == 1)
+        #expect(adventures[1].votes.totalVotesLabel == "1 vote")
+        #expect(adventures[1].votes.approvalPercentage == 100)
         #expect(adventures[2].votes.score == 0)
+        #expect(adventures[2].votes.upvotes == 0)
+        #expect(adventures[2].votes.totalVotes == 0)
+        #expect(adventures[2].votes.approvalPercentage == nil)
+        #expect(adventures[2].votes.totalVotesLabel == "No votes yet")
         #expect(adventures[2].votes.myVote == 0)
         #expect(adventures[0].ageRating == 13)
         #expect(adventures[0].ageRatingBadgeText == "13+")

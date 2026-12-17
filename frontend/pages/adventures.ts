@@ -4,6 +4,8 @@ import type {} from '../shared/auth-flow.js';
 
 interface AdventureScore {
   readonly score: number;
+  readonly upvotes: number;
+  readonly total_votes: number;
   readonly my_vote: -1 | 0 | 1;
 }
 
@@ -79,6 +81,45 @@ export function formatAgeRating(ageRating: number): string {
     throw new Error(`Invalid adventure age_rating: ${String(ageRating)}`);
   }
   return `${ageRating}+`;
+}
+
+export function calculateApprovalPercentage(upvotes: number, totalVotes: number): number | null {
+  if (totalVotes <= 0) return null;
+  return Math.round((upvotes / totalVotes) * 100);
+}
+
+export function formatVoteCount(totalVotes: number): string {
+  if (totalVotes <= 0) return 'No votes yet';
+  return totalVotes === 1 ? '1 vote' : `${totalVotes} votes`;
+}
+
+function createThumbSvg(direction: 'up' | 'down', size = 15): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.1');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const path = document.createElementNS(ns, 'path');
+  if (direction === 'up') {
+    path.setAttribute(
+      'd',
+      'M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z',
+    );
+  } else {
+    path.setAttribute(
+      'd',
+      'M17 14V2M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z',
+    );
+  }
+  svg.append(path);
+  return svg;
 }
 
 export function initAdventuresPage(): AdventuresController | null {
@@ -174,13 +215,43 @@ export function initAdventuresPage(): AdventuresController | null {
     group.className = 'adventure-votes';
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', `Votes for ${adv.title || adv.id}`);
-    const score = document.createElement('output');
-    score.setAttribute('aria-label', 'Net score');
+
+    const meter = document.createElement('output');
+    meter.className = 'vote-meter';
+
+    const meterHeader = document.createElement('div');
+    meterHeader.className = 'vote-meter-header';
+
+    const badge = document.createElement('span');
+    badge.className = 'vote-badge';
+    badge.setAttribute('aria-hidden', 'true');
+
+    const percentEl = document.createElement('span');
+    percentEl.className = 'vote-percent';
+
+    const totalEl = document.createElement('span');
+    totalEl.className = 'vote-total';
+
+    meterHeader.append(badge, percentEl, totalEl);
+
+    const barTrack = document.createElement('div');
+    barTrack.className = 'vote-bar-track';
+    barTrack.setAttribute('aria-hidden', 'true');
+
+    const barFill = document.createElement('div');
+    barFill.className = 'vote-bar-fill';
+    barTrack.append(barFill);
+
+    meter.append(meterHeader, barTrack);
+
+    const voteActions = document.createElement('div');
+    voteActions.className = 'vote-actions';
 
     function button(direction: 'up' | 'down'): HTMLButtonElement {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.textContent = direction === 'up' ? '↑' : '↓';
+      btn.className = `vote-btn vote-btn-${direction}`;
+      btn.append(createThumbSvg(direction, 15));
       const label = direction === 'up' ? 'Upvote' : 'Downvote';
       btn.setAttribute('aria-label', label);
       btn.title = `${label} · One final vote per adventure`;
@@ -190,8 +261,29 @@ export function initAdventuresPage(): AdventuresController | null {
 
     const up = button('up');
     const down = button('down');
+    voteActions.append(up, down);
+
+    let currentScore: AdventureScore = adv;
     function show(result: AdventureScore): void {
-      score.value = String(result.score);
+      currentScore = result;
+      const pct = calculateApprovalPercentage(result.upvotes, result.total_votes);
+      const countText = formatVoteCount(result.total_votes);
+      if (pct === null) {
+        group.dataset.ratingState = 'unrated';
+        badge.replaceChildren(createThumbSvg('up', 14));
+        percentEl.textContent = '—';
+        totalEl.textContent = countText;
+        barFill.style.width = '0%';
+        meter.setAttribute('aria-label', 'No votes yet');
+      } else {
+        const fresh = pct >= 60;
+        group.dataset.ratingState = fresh ? 'fresh' : 'rotten';
+        badge.replaceChildren(createThumbSvg(fresh ? 'up' : 'down', 14));
+        percentEl.textContent = `${pct}%`;
+        totalEl.textContent = countText;
+        barFill.style.width = `${pct}%`;
+        meter.setAttribute('aria-label', `${pct}% positive from ${countText}`);
+      }
       up.setAttribute('aria-pressed', String(result.my_vote === 1));
       down.setAttribute('aria-pressed', String(result.my_vote === -1));
       up.disabled = down.disabled = result.my_vote !== 0;
@@ -210,19 +302,19 @@ export function initAdventuresPage(): AdventuresController | null {
           body: JSON.stringify({ direction }),
         });
         if (res.status === 401) {
-          show(adv);
+          show(currentScore);
           window.openAuthModal?.('login');
           return;
         }
         if (!res.ok) throw new Error('Vote failed');
-        show(await res.json() as AdventureScore);
+        show((await res.json()) as AdventureScore);
       } catch {
-        show(adv);
+        show(currentScore);
         window.alert('Could not confirm your vote. Please try again.');
       }
     }
 
-    group.append(up, score, down);
+    group.append(meter, voteActions);
     show(adv);
     voteControls.set(adv, group);
     return group;
@@ -266,7 +358,7 @@ export function initAdventuresPage(): AdventuresController | null {
     genreBadge.textContent = adv.genre || 'Adventure';
 
     badges.append(dateBadge, genreBadge);
-    coverContainer.append(coverImg, placeholder, overlay, badges);
+    coverContainer.append(coverImg, placeholder, overlay, badges, buildVoteControls(adv));
 
     const body = document.createElement('div');
     body.className = 'card-body';
@@ -307,7 +399,6 @@ export function initAdventuresPage(): AdventuresController | null {
       }
     }
 
-    pills.append(buildVoteControls(adv));
     const actions = document.createElement('div');
     actions.className = 'card-actions';
 

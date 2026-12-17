@@ -1792,16 +1792,20 @@ def test_list_adventures_endpoint() -> None:
         patch.object(theaters, "get_current_user", return_value={"id": 7}) as auth,
         TestClient(app) as client,
     ):
-        db.adventure_scores.return_value = {"adv-1": {"score": 4, "my_vote": 1}}
+        db.adventure_scores.return_value = {
+            "adv-1": {"score": 4, "upvotes": 5, "total_votes": 6, "my_vote": 1}
+        }
         response = client.get("/api/adventures")
         assert response.json() == [
-            {**mock_adventures[0], "score": 4, "my_vote": 1},
-            {**mock_adventures[1], "score": 0, "my_vote": 0},
+            {**mock_adventures[0], "score": 4, "upvotes": 5, "total_votes": 6, "my_vote": 1},
+            {**mock_adventures[1], "score": 0, "upvotes": 0, "total_votes": 0, "my_vote": 0},
         ]
         assert "my_vote" not in mock_adventures[0]
         db.adventure_scores.assert_called_once_with(7)
         auth.return_value = None
-        db.adventure_scores.return_value = {"adv-1": {"score": 4, "my_vote": 0}}
+        db.adventure_scores.return_value = {
+            "adv-1": {"score": 4, "upvotes": 5, "total_votes": 6, "my_vote": 0}
+        }
         assert client.get("/api/adventures").json()[0]["my_vote"] == 0
         db.adventure_scores.assert_called_with(None)
 
@@ -1821,9 +1825,14 @@ def test_adventure_vote_requires_account_valid_direction_and_adventure() -> None
         assert client.post(url, json={"direction": "up"}).status_code == 404
         db.vote_on_adventure.assert_not_called()
         service.get_adventure.return_value = {"id": "castle"}
-        db.vote_on_adventure.return_value = {"score": -2, "my_vote": -1}
+        db.vote_on_adventure.return_value = {
+            "score": -2,
+            "upvotes": 1,
+            "total_votes": 4,
+            "my_vote": -1,
+        }
         response = client.post(url, json={"direction": "down", "user_id": 3})
-        assert response.json() == {"score": -2, "my_vote": -1}
+        assert response.json() == {"score": -2, "upvotes": 1, "total_votes": 4, "my_vote": -1}
         db.vote_on_adventure.assert_called_once_with("castle", 7, -1)
 
 

@@ -114,6 +114,8 @@ class AppStoreCreditResult(TypedDict):
 
 class AdventureScore(TypedDict):
     score: int
+    upvotes: int
+    total_votes: int
     my_vote: int
 
 
@@ -983,12 +985,19 @@ class _DatabaseManagerBase:
             cursor = conn.cursor()
             cursor.execute(
                 """SELECT adventure_id, SUM(vote) AS score,
+                          COUNT(*) FILTER (WHERE vote = 1) AS upvotes,
+                          COUNT(*) AS total_votes,
                           COALESCE(MAX(vote) FILTER (WHERE user_id = ?), 0) AS my_vote
                    FROM adventure_votes GROUP BY adventure_id""",
                 (user_id,),
             )
             return {
-                row["adventure_id"]: AdventureScore(score=row["score"], my_vote=row["my_vote"])
+                row["adventure_id"]: AdventureScore(
+                    score=row["score"],
+                    upvotes=row["upvotes"],
+                    total_votes=row["total_votes"],
+                    my_vote=row["my_vote"],
+                )
                 for row in cursor.fetchall()
             }
 
@@ -1002,13 +1011,21 @@ class _DatabaseManagerBase:
                 (adventure_id, user_id, vote),
             )
             cursor.execute(
-                """SELECT SUM(vote) AS score, MAX(vote) FILTER (WHERE user_id = ?) AS my_vote
+                """SELECT SUM(vote) AS score,
+                          COUNT(*) FILTER (WHERE vote = 1) AS upvotes,
+                          COUNT(*) AS total_votes,
+                          MAX(vote) FILTER (WHERE user_id = ?) AS my_vote
                    FROM adventure_votes WHERE adventure_id = ?""",
                 (user_id, adventure_id),
             )
             row = cursor.fetchone()
             conn.commit()
-            return AdventureScore(score=row["score"], my_vote=row["my_vote"])
+            return AdventureScore(
+                score=row["score"],
+                upvotes=row["upvotes"],
+                total_votes=row["total_votes"],
+                my_vote=row["my_vote"],
+            )
 
     def block_user(self, blocker_user_id: int, blocked_username: str) -> BlockedUserRecord:
         """Persistently block *blocked_username* for *blocker_user_id* (idempotent)."""

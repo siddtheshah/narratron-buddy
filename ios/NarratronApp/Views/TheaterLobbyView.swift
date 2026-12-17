@@ -657,13 +657,29 @@ private struct AdventureCatalogView: View {
             .appending(component: adventure.id)
             .appending(path: "cover")
         return VStack(alignment: .leading, spacing: 10) {
-            NarratronTheme.background
-                .frame(height: 180)
-                .overlay {
-                    AuthenticatedImageView(url: coverURL, apiClient: sessionStore.apiClient, contentMode: .fill)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+            ZStack(alignment: .bottom) {
+                NarratronTheme.background
+                    .frame(height: 180)
+                    .overlay {
+                        AuthenticatedImageView(url: coverURL, apiClient: sessionStore.apiClient, contentMode: .fill)
+                    }
+                    .clipped()
+                    .accessibilityHidden(true)
+
+                LinearGradient(
+                    colors: [.clear, Color.black.opacity(0.78)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+                .frame(height: 92)
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
+
+                voteOverlay(for: adventure)
+                    .padding(10)
+            }
+            .frame(height: 180)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(adventure.name)
@@ -703,19 +719,11 @@ private struct AdventureCatalogView: View {
                     .font(.subheadline)
                     .foregroundStyle(NarratronTheme.textMuted)
             }
-            HStack(spacing: 8) {
-                voteButton(.up, for: adventure)
-                Text("\(adventure.votes.score)")
-                    .font(.headline.monospacedDigit())
-                    .accessibilityLabel("Net score: \(adventure.votes.score)")
-                voteButton(.down, for: adventure)
-                if votingIDs.contains(adventure.id) {
-                    ProgressView()
-                } else if sessionStore.currentUser == nil {
-                    Text("Sign in to vote").font(.caption)
-                }
+            if sessionStore.currentUser == nil {
+                Text("Sign in to vote")
+                    .font(.caption)
+                    .foregroundStyle(NarratronTheme.textMuted)
             }
-            .disabled(isLoading || sessionStore.currentUser == nil || adventure.votes.myVote != 0 || votingIDs.contains(adventure.id))
             Button {
                 onDeploy(adventure)
             } label: {
@@ -736,18 +744,115 @@ private struct AdventureCatalogView: View {
         .narratronCard()
     }
 
+    private func voteOverlay(for adventure: AdventureSummary) -> some View {
+        let percentage = adventure.votes.approvalPercentage
+        let tintColor: Color = if percentage == nil {
+            NarratronTheme.textPrimary.opacity(0.85)
+        } else if adventure.votes.isFresh {
+            NarratronTheme.collabAccent
+        } else {
+            NarratronTheme.dangerAccent
+        }
+        let statusIcon: String = if percentage == nil {
+            "hand.thumbsup"
+        } else if adventure.votes.isFresh {
+            "hand.thumbsup.fill"
+        } else {
+            "hand.thumbsdown.fill"
+        }
+
+        return HStack(alignment: .bottom, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: statusIcon)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(tintColor)
+                        .accessibilityHidden(true)
+                    Text(percentage.map { "\($0)%" } ?? "—")
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(tintColor)
+                    Text(adventure.votes.totalVotesLabel)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(NarratronTheme.textPrimary.opacity(0.85))
+                }
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(
+                                percentage == nil
+                                    ? Color.white.opacity(0.16)
+                                    : NarratronTheme.dangerAccent.opacity(0.32)
+                            )
+                        if let pct = percentage {
+                            Capsule()
+                                .fill(tintColor)
+                                .frame(width: proxy.size.width * CGFloat(pct) / 100.0)
+                        }
+                    }
+                }
+                .frame(height: 4)
+                .accessibilityHidden(true)
+            }
+            .frame(minWidth: 108, maxWidth: 156, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(adventure.votes.ratingAccessibilityLabel)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 4) {
+                if votingIDs.contains(adventure.id) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(.leading, 4)
+                }
+                voteButton(.up, for: adventure)
+                voteButton(.down, for: adventure)
+            }
+            .padding(3)
+            .background(Color.black.opacity(0.72), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+            )
+            .disabled(isLoading || sessionStore.currentUser == nil || adventure.votes.myVote != 0 || votingIDs.contains(adventure.id))
+        }
+    }
+
     private func voteButton(_ direction: AdventureVote, for adventure: AdventureSummary) -> some View {
         let up = direction == .up
         let selected = adventure.votes.myVote == (up ? 1 : -1)
+        let activeColor = up ? NarratronTheme.collabAccent : NarratronTheme.dangerAccent
+        let iconName = (up ? "hand.thumbsup" : "hand.thumbsdown") + (selected ? ".fill" : "")
         return Button {
             Task { await vote(direction, on: adventure) }
         } label: {
-            Image(systemName: (up ? "arrow.up.circle" : "arrow.down.circle") + (selected ? ".fill" : ""))
-                .font(.title2)
-                .foregroundStyle(selected ? NarratronTheme.sceneAccent : NarratronTheme.textMuted)
-                .frame(width: 44, height: 44)
+            Image(systemName: iconName)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(selected ? activeColor : NarratronTheme.textPrimary)
+                .frame(width: 34, height: 34)
+                .background(
+                    selected ? activeColor.opacity(0.28) : Color.white.opacity(0.08),
+                    in: Circle()
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            selected ? activeColor.opacity(0.72) : Color.clear,
+                            lineWidth: 1
+                        )
+                )
+                .frame(minWidth: 40, minHeight: 40)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(adventure.votes.myVote != 0 && !selected ? 0.45 : 1)
         .accessibilityLabel("\(up ? "Upvote" : "Downvote") \(adventure.name)")
         .accessibilityHint("One final vote per adventure")
         .accessibilityAddTraits(selected ? .isSelected : [])

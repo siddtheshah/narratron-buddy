@@ -110,11 +110,56 @@ public enum AdventureVote: String, Codable, Sendable {
 
 public struct AdventureScore: Codable, Equatable, Sendable {
     public let score: Int
+    public let upvotes: Int
+    public let totalVotes: Int
     public let myVote: Int
+
+    public var approvalPercentage: Int? {
+        guard totalVotes > 0 else { return nil }
+        return Int((Double(upvotes) / Double(totalVotes) * 100.0).rounded())
+    }
+
+    public var isFresh: Bool {
+        guard let percentage = approvalPercentage else { return false }
+        return percentage >= 60
+    }
+
+    public var totalVotesLabel: String {
+        switch totalVotes {
+        case 0:
+            return "No votes yet"
+        case 1:
+            return "1 vote"
+        default:
+            return "\(totalVotes) votes"
+        }
+    }
+
+    public var ratingAccessibilityLabel: String {
+        guard let percentage = approvalPercentage else { return "No votes yet" }
+        return "\(percentage)% positive from \(totalVotesLabel)"
+    }
+
+    public init(score: Int = 0, upvotes: Int = 0, totalVotes: Int = 0, myVote: Int = 0) {
+        self.score = score
+        self.upvotes = upvotes
+        self.totalVotes = totalVotes
+        self.myVote = myVote
+    }
 
     enum CodingKeys: String, CodingKey {
         case score
+        case upvotes
+        case totalVotes = "total_votes"
         case myVote = "my_vote"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.score = try container.decodeIfPresent(Int.self, forKey: .score) ?? 0
+        self.upvotes = try container.decodeIfPresent(Int.self, forKey: .upvotes) ?? 0
+        self.totalVotes = try container.decodeIfPresent(Int.self, forKey: .totalVotes) ?? 0
+        self.myVote = try container.decodeIfPresent(Int.self, forKey: .myVote) ?? 0
     }
 }
 
@@ -125,7 +170,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
     public let coverURL: String?
     public let ageRating: Int
     public let iosRecommended: Bool
-    public var votes = AdventureScore(score: 0, myVote: 0)
+    public var votes = AdventureScore()
     public let tags: [String]
 
     public var ageRatingBadgeText: String {
@@ -146,6 +191,8 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         case ageRating = "age_rating"
         case iosRecommended = "ios_recommended"
         case score
+        case upvotes
+        case totalVotes = "total_votes"
         case myVote = "my_vote"
         case tags
     }
@@ -192,6 +239,8 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         self.iosRecommended = try container.decodeIfPresent(Bool.self, forKey: .iosRecommended) ?? false
         self.votes = AdventureScore(
             score: try container.decodeIfPresent(Int.self, forKey: .score) ?? 0,
+            upvotes: try container.decodeIfPresent(Int.self, forKey: .upvotes) ?? 0,
+            totalVotes: try container.decodeIfPresent(Int.self, forKey: .totalVotes) ?? 0,
             myVote: try container.decodeIfPresent(Int.self, forKey: .myVote) ?? 0
         )
         self.tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
@@ -206,6 +255,8 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         try container.encode(ageRating, forKey: .ageRating)
         try container.encode(iosRecommended, forKey: .iosRecommended)
         try container.encode(votes.score, forKey: .score)
+        try container.encode(votes.upvotes, forKey: .upvotes)
+        try container.encode(votes.totalVotes, forKey: .totalVotes)
         try container.encode(votes.myVote, forKey: .myVote)
         try container.encode(tags, forKey: .tags)
     }

@@ -1185,7 +1185,8 @@ def list_adventures_endpoint(request: Request, response: Response, refresh: bool
     scores = object_registry.db.adventure_scores(user["id"] if user else None)
     response.headers["Cache-Control"] = "private, no-store"
     # The adventure service shares cached metadata across visitors.
-    return [{**adv, **scores.get(adv["id"], {"score": 0, "my_vote": 0})} for adv in adventures]
+    default_score: AdventureScore = {"score": 0, "upvotes": 0, "total_votes": 0, "my_vote": 0}
+    return [{**adv, **scores.get(adv["id"], default_score)} for adv in adventures]
 
 
 class AdventureVoteRequest(BaseModel):
