@@ -1,3 +1,4 @@
+import { assetTitle } from './asset-manager.js';
 import {
   DeleteStampDoodleAction,
   PlaceStampDoodleAction,
@@ -955,12 +956,12 @@ export function createCanvasStampsController(
       if (index === stamps.length) addSection('Theater stamps', true);
       const card = doc.createElement('div');
       card.className = `stamp-card ${canDrag ? 'can-drag' : 'locked'}`;
-      card.dataset.assetSearch = JSON.stringify(stamp);
+      const stampLabel = assetTitle(stamp.name || 'Stamp');
+      card.dataset.assetSearch = `${stampLabel} ${JSON.stringify(stamp)}`;
       card.draggable = canDrag;
       card.dataset.stampId = String(stamp.id);
       card.dataset.stampName = stamp.name || 'Stamp';
       card.dataset.stampUrl = resolveUrl(stamp.url);
-      const stampLabel = stamp.name || 'Stamp';
       card.title = canDrag
         ? `Drag "${stampLabel}" onto canvas`
         : !canContribute
@@ -970,12 +971,12 @@ export function createCanvasStampsController(
       const img = doc.createElement('img');
       img.className = 'stamp-card-thumb';
       img.src = resolveUrl(stamp.url);
-      img.alt = stamp.name;
+      img.alt = stampLabel;
       img.draggable = false;
 
       const nameSpan = doc.createElement('span');
       nameSpan.className = 'stamp-card-name';
-      nameSpan.textContent = stamp.name;
+      nameSpan.textContent = stampLabel;
 
       card.appendChild(img);
       card.appendChild(nameSpan);
@@ -1203,15 +1204,16 @@ export function createCanvasStampsController(
 
     body.querySelectorAll<HTMLElement>('[data-asset-search]').forEach((card) => {
       const playlist = card.closest<HTMLElement>('.playlist-group');
+      const playlistName = playlist?.dataset.playlistName ?? '';
       card.classList.toggle(
         'asset-search-hidden',
-        !matches(`${card.dataset.assetSearch ?? ''} ${playlist?.dataset.playlistName ?? ''}`),
+        !matches(`${card.dataset.assetSearch ?? ''} ${playlistName} ${assetTitle(playlistName)}`),
       );
     });
 
     body.querySelectorAll<HTMLElement>('.playlist-group').forEach((group) => {
       const playlistName = group.dataset.playlistName ?? '';
-      const nameMatches = matches(playlistName);
+      const nameMatches = matches(playlistName) || matches(assetTitle(playlistName));
       const tracks = Array.from(
         group.querySelectorAll<HTMLElement>('.playlist-track-list [data-asset-search]'),
       );

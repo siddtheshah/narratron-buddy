@@ -373,8 +373,7 @@ test('animation tab pushes animation and falls back to stamps on orator role los
   ).toBe('stamps');
 });
 
-// 4. Replaces test_animation_tab_renders_thumbnails_rather_than_titles
-test('animation tab renders image, video, and fallback thumbnails rather than titles', async ({
+test('animation tab renders image, video, and fallback thumbnails with readable titles', async ({
   canvas,
   page,
 }) => {
@@ -387,7 +386,7 @@ test('animation tab renders image, video, and fallback thumbnails rather than ti
         json: [
           {
             id: 'storm',
-            name: 'Storm',
+            name: 'storm_over_NYC_1751234567',
             description: 'A rolling storm',
             type: 'layered',
             url: '/theaters/stage/animations/storm/base.webp',
@@ -420,7 +419,9 @@ test('animation tab renders image, video, and fallback thumbnails rather than ti
     'src',
     '/theaters/stage/animations/storm/base.webp',
   );
-  await expect(stormBtn.locator('.asset-label')).toBeHidden();
+  await expect(stormBtn.locator('.asset-label')).toBeVisible();
+  await expect(stormBtn.locator('.asset-label')).toHaveText('Storm Over NYC');
+  await expect(stormBtn).toHaveAccessibleName('Push Storm Over NYC');
   await expect(stormBtn.locator('small')).toHaveText('Push');
 
   const portalBtn = page.locator('#animations-manager [data-asset-id="portal"]');
@@ -428,12 +429,12 @@ test('animation tab renders image, video, and fallback thumbnails rather than ti
     'src',
     '/theaters/stage/animations/portal/video.mp4#t=0.001',
   );
-  await expect(portalBtn.locator('.asset-label')).toBeHidden();
+  await expect(portalBtn.locator('.asset-label')).toHaveText('Portal');
   await expect(portalBtn.locator('small')).toHaveText('Push');
 
   const rainBtn = page.locator('#animations-manager [data-asset-id="rain"]');
   await expect(rainBtn.locator('.asset-thumb-container .asset-fallback-thumb')).toHaveText('🎬');
-  await expect(rainBtn.locator('.asset-label')).toBeHidden();
+  await expect(rainBtn.locator('.asset-label')).toHaveText('Rain');
   await expect(rainBtn.locator('small')).toHaveText('Push');
 });
 
@@ -1393,11 +1394,11 @@ test('asset search filters descriptions and survives tab switches', async ({ can
     viewport: { width: 1400, height: 900 },
     apiRoutes: {
       '/api/theaters/stage/scenes': [
-        { id: 'forest', name: 'Forest', description: 'Misty woodland' },
+        { id: 'forest', name: 'forest_ruins', description: 'Misty woodland' },
         { id: 'port', name: 'Harbor' },
       ],
       '/api/theaters/stage/characters': [
-        { id: 'scout', name: 'Scout', description: 'Woodland ranger' },
+        { id: 'scout', name: 'Scout-Major Lyra', description: 'Woodland ranger' },
         { id: 'captain', name: 'Captain' },
       ],
     },
@@ -1410,12 +1411,12 @@ test('asset search filters descriptions and survives tab switches', async ({ can
   const search = page.getByRole('searchbox', { name: 'Search assets' });
   await search.fill('  WOODLAND  ');
   await expect(page.locator('#scenes-manager-grid .scene-card:visible')).toHaveCount(1);
-  await expect(page.locator('#scenes-manager-grid .scene-card:visible')).toContainText('Forest');
+  await expect(page.locator('#scenes-manager-grid .scene-card:visible')).toContainText('Forest Ruins');
 
   await page.locator('#stamp-tab-characters').click();
   await expect(page.locator('#characters-manager-grid .character-card:visible')).toHaveCount(1);
   await expect(page.locator('#characters-manager-grid .character-card:visible')).toContainText(
-    'Scout',
+    'Scout-Major Lyra',
   );
 
   await search.fill('no match');
@@ -1439,9 +1440,9 @@ test('asset search expands matching playlist tracks and filters animations', asy
       '/api/theaters/stage/playlists': [
         {
           id: 'ambient',
-          name: 'Ambient',
+          name: 'ambient_sounds',
           tracks: [
-            { id: 'rain', name: 'Rainfall' },
+            { id: 'rain', name: 'rainfall_at_dusk_1751234567.mp3' },
             { id: 'wind', name: 'Wind' },
           ],
         },
@@ -1466,7 +1467,9 @@ test('asset search expands matching playlist tracks and filters animations', asy
     'Rainfall',
   );
 
-  await search.fill('ambient');
+  await search.fill('rainfall at dusk');
+  await expect(page.locator('.playlist-track-list .asset-label:visible')).toHaveText('Rainfall At Dusk');
+  await search.fill('ambient sounds');
   await expect(page.locator('.playlist-track-list .asset-push-button:visible')).toHaveCount(2);
 
   await search.fill('rainfall');
