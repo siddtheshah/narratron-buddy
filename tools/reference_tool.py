@@ -18,6 +18,11 @@ from tools.tool_metadata import terminal
 logger = logging.getLogger(__name__)
 
 
+def reference_metadata(entry: dict[str, str]) -> dict[str, str]:
+    """Only expose fields needed for selection and prompting."""
+    return {key: entry[key] for key in ("name", "alias", "title", "description")}
+
+
 class ReferenceTool(BaseTools):
     """Expose character and scene reference management capabilities for narration sessions."""
 
@@ -38,13 +43,13 @@ class ReferenceTool(BaseTools):
     def list_references(self) -> list[dict[str, str]]:
         """Browse authored assets, character and scene references, and saved canvas captures.
 
-        Returns names, exact reference tags, titles, descriptions, and paths.
+        Returns names, exact reference tags, titles, and descriptions.
         Unregistered image outputs are excluded. Use reference tags in image and
         animation prompts; character portraits cannot be displayed as scenery.
         """
         result = self.reference_manager.list_references()
         self._trigger_after_tool_call("list_references")
-        return result
+        return [reference_metadata(entry) for entry in result]
 
     @logged_tool_call
     def search_references(self, query: str) -> list[dict[str, str]]:
@@ -53,12 +58,12 @@ class ReferenceTool(BaseTools):
         Args:
             query: Case-insensitive text to find; empty text lists all references.
 
-        Returns matching reference entries with names, tags, metadata, and paths.
+        Returns matching reference entries with names, tags, titles, and descriptions.
         Unregistered image outputs are excluded; registered canvas captures are included.
         """
         result = self.reference_manager.find_image_names(query)
         self._trigger_after_tool_call("search_references")
-        return result
+        return [reference_metadata(entry) for entry in result]
 
     @terminal
     @logged_tool_call

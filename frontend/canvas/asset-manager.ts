@@ -1,3 +1,18 @@
+/** Format catalog names for display while keeping selection keys intact. */
+export function assetTitle(name: string): string {
+  const original = name.trim();
+  const title = original
+    .replace(/\.(?:webp|png|jpe?g|gif|mp3|wav|ogg|flac|aac|m4a|mp4|webm)$/i, '')
+    .replace(/[_ ]\d{10}(?:\d{3})?$/, '')
+    .replace(/_+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!title) return original;
+  if (!original.includes('_') && !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(title)) return title;
+  const words = original.includes('_') ? title : title.replace(/-/g, ' ');
+  return words.replace(/(^| )\p{Ll}/gu, (letter) => letter.toUpperCase());
+}
+
 export type StampManagerTab = 'stamps' | 'scenes' | 'characters' | 'playlists' | 'animations';
 export type ExtraAssetKind = 'playlists' | 'animations';
 export type AssetGenerationKind = 'character' | 'animation' | 'music';
@@ -845,7 +860,8 @@ export function createCanvasAssetManager(
     const button = document.createElement('button');
     button.type = 'button';
     button.className = asset.tracks ? 'stamp-tab-btn playlist-push-button' : 'asset-push-button';
-    button.dataset.assetSearch = JSON.stringify(asset);
+    const title = assetTitle(asset.name || (kind === 'animations' ? 'Animation' : 'Track'));
+    button.dataset.assetSearch = `${title} ${JSON.stringify(asset)}`;
     button.dataset.assetKind = kind;
     button.dataset.assetId = asset.id;
     button.dataset.playlistName = asset.tracks ? asset.name || '' : '';
@@ -855,11 +871,11 @@ export function createCanvasAssetManager(
     button.dataset.trackUrl = asset.tracks
       ? asset.tracks[0]?.url || ''
       : asset.url || asset.id;
-    button.title = asset.description || `Push ${asset.name || ''}`;
+    button.title = asset.description || `Push ${title}`;
 
     let action: HTMLElement;
     if (kind === 'animations') {
-      button.setAttribute('aria-label', `Push ${asset.name || 'animation'}`);
+      button.setAttribute('aria-label', `Push ${title}`);
       const thumbContainer = document.createElement('div');
       thumbContainer.className = 'asset-thumb-container';
 
@@ -888,7 +904,7 @@ export function createCanvasAssetManager(
           const img = document.createElement('img');
           img.className = 'asset-thumb';
           img.src = mediaUrl;
-          img.alt = asset.name || '';
+          img.alt = title;
           img.loading = 'lazy';
           img.onerror = () => {
             img.style.display = 'none';
@@ -918,13 +934,13 @@ export function createCanvasAssetManager(
 
       const label = document.createElement('span');
       label.className = 'asset-label';
-      label.hidden = true;
-      label.style.display = 'none';
+      label.textContent = title;
+      label.title = title;
       button.appendChild(label);
     } else {
       const label = document.createElement('span');
       label.className = 'asset-label';
-      label.textContent = asset.tracks ? 'Push' : asset.description || asset.name || '';
+      label.textContent = asset.tracks ? 'Push' : title;
       action = document.createElement('small');
       action.textContent = 'Push';
       action.hidden = Boolean(asset.tracks);
@@ -1049,6 +1065,7 @@ export function createCanvasAssetManager(
         const listContainer = document.createElement('div');
         listContainer.className = 'playlist-accordion-list';
         assets.forEach((playlist, index) => {
+          const playlistTitle = assetTitle(playlist.name);
           const initialExpanded = expandedPlaylists.has(playlist.name);
           const group = document.createElement('div');
           group.className = 'playlist-group';
@@ -1066,7 +1083,7 @@ export function createCanvasAssetManager(
           toggleBtn.dataset.playlistName = playlist.name;
           toggleBtn.setAttribute('aria-expanded', initialExpanded ? 'true' : 'false');
           toggleBtn.setAttribute('aria-controls', `playlist-tracks-${index}`);
-          toggleBtn.setAttribute('aria-label', `Toggle ${playlist.name} playlist`);
+          toggleBtn.setAttribute('aria-label', `Toggle ${playlistTitle} playlist`);
 
           const chevron = document.createElement('span');
           chevron.className = 'playlist-chevron';
@@ -1075,7 +1092,8 @@ export function createCanvasAssetManager(
 
           const title = document.createElement('span');
           title.className = 'playlist-title';
-          title.textContent = playlist.name;
+          title.textContent = playlistTitle;
+          title.title = playlistTitle;
 
           const countBadge = document.createElement('span');
           countBadge.className = 'playlist-track-count';
@@ -1086,7 +1104,7 @@ export function createCanvasAssetManager(
 
           const pushBtn = createAssetButton(playlist, kind);
           pushBtn.classList.add('playlist-header-push');
-          pushBtn.setAttribute('aria-label', `Push ${playlist.name}`);
+          pushBtn.setAttribute('aria-label', `Push ${playlistTitle}`);
 
           header.append(toggleBtn, pushBtn);
 
@@ -1357,10 +1375,11 @@ export function createCanvasAssetManager(
     for (const scene of scenes) {
       const card = document.createElement('div');
       card.className = 'scene-card';
-      card.dataset.assetSearch = JSON.stringify(scene);
+      const title = assetTitle(scene.name);
+      card.dataset.assetSearch = `${title} ${JSON.stringify(scene)}`;
       card.setAttribute('role', 'button');
       card.setAttribute('tabindex', '0');
-      card.setAttribute('title', `Click to push "${scene.name}"`);
+      card.setAttribute('title', `Click to push "${title}"`);
       card.dataset.sceneName = scene.name;
       if (scene.id) card.dataset.sceneId = scene.id;
 
@@ -1372,7 +1391,7 @@ export function createCanvasAssetManager(
         const img = document.createElement('img');
         img.className = 'scene-card-thumb';
         img.src = imgUrl;
-        img.alt = scene.name;
+        img.alt = title;
         img.loading = 'lazy';
         img.onerror = () => {
           img.style.display = 'none';
@@ -1406,7 +1425,7 @@ export function createCanvasAssetManager(
 
       const nameEl = document.createElement('div');
       nameEl.className = 'scene-card-name';
-      nameEl.textContent = scene.name;
+      nameEl.textContent = title;
       card.appendChild(nameEl);
 
       if (scene.description) {
@@ -1464,7 +1483,7 @@ export function createCanvasAssetManager(
           if (badge && badge.textContent === 'Pushed!') badge.textContent = 'Push';
         }, 2000);
       }
-      showShareToast(`Pushed "${scene.name}".`);
+      showShareToast(`Pushed "${assetTitle(scene.name)}".`);
       if (fetchLatestImage) {
         fetchLatestImage();
       } else {
@@ -1517,10 +1536,11 @@ export function createCanvasAssetManager(
     for (const char of characters) {
       const card = document.createElement('div');
       card.className = 'character-card';
-      card.dataset.assetSearch = JSON.stringify(char);
+      const title = assetTitle(char.name);
+      card.dataset.assetSearch = `${title} ${JSON.stringify(char)}`;
       card.setAttribute('role', 'button');
       card.setAttribute('tabindex', '0');
-      card.setAttribute('title', `Click to push "${char.name}"`);
+      card.setAttribute('title', `Click to push "${title}"`);
       card.dataset.characterName = char.name;
       if (char.id) card.dataset.characterId = char.id;
 
@@ -1532,7 +1552,7 @@ export function createCanvasAssetManager(
         const img = document.createElement('img');
         img.className = 'character-card-thumb';
         img.src = imgUrl;
-        img.alt = char.name;
+        img.alt = title;
         img.loading = 'lazy';
         img.onerror = () => {
           img.style.display = 'none';
@@ -1566,7 +1586,7 @@ export function createCanvasAssetManager(
 
       const nameEl = document.createElement('div');
       nameEl.className = 'character-card-name';
-      nameEl.textContent = char.name;
+      nameEl.textContent = title;
       card.appendChild(nameEl);
 
       const textToShow = char.description || char.personality || char.quirk || '';
@@ -1628,7 +1648,7 @@ export function createCanvasAssetManager(
           if (badge && badge.textContent === 'Pushed!') badge.textContent = 'Push';
         }, 2000);
       }
-      showShareToast(`Pushed "${character.name}".`);
+      showShareToast(`Pushed "${assetTitle(character.name)}".`);
       if (fetchLatestImage) {
         fetchLatestImage();
       } else {

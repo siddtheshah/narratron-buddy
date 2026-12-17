@@ -6,7 +6,6 @@ import time
 import shutil
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
-from urllib.parse import quote
 
 from providers import (
     MusicGenerationRequest,
@@ -18,13 +17,10 @@ from tools.tool_metadata import terminal
 from components.canvas_state import CanvasStateManager
 from components.theater_manager import Theater
 from services.music_catalog import MusicCatalog
+from services.theater_assets import music_selections
 
 logger = logging.getLogger(__name__)
 
-# Keep this aligned with the theater asset API.  Playlists are user-uploaded
-# assets, so limiting resolution to MP3 made otherwise valid theater tracks
-# invisible to the agent.
-SUPPORTED_PLAYLIST_AUDIO_EXTENSIONS = (".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac")
 
 class MusicTools(BaseTools):
     def __init__(
@@ -44,10 +40,6 @@ class MusicTools(BaseTools):
         self.config = subconfig if isinstance(subconfig, dict) else {}
         self.theater = theater
         
-        # User-provided playlists directory
-        self.theater_playlists_dir = str(self.theater.playlists_dir())
-        os.makedirs(self.theater_playlists_dir, exist_ok=True)
-
         # Output created music directory under output/music
         self.output_dir = str(self.theater.music_artifacts_dir())
         os.makedirs(self.output_dir, exist_ok=True)
@@ -105,48 +97,16 @@ class MusicTools(BaseTools):
         super().record_tool_call(tool_name, duration)
 
     def _resolve_music_tracks(self, music_id: str) -> Optional[List[str]]:
-        """Resolve a music_id (playlist folder name, created track handle, or filename) to track URLs."""
-        if not music_id:
+        """Resolve an exact catalog handle or a track created this session."""
+        handle = music_id.strip()
+        if not handle:
             return None
-
-        clean_id = music_id.strip()
-
-        # 1. Check in-memory aliases first
-        if clean_id in self.music_aliases:
-            return [self.music_aliases[clean_id]]
-        clean_stem = re.sub(r'[^a-zA-Z0-9_-]', '_', clean_id)
-        if clean_stem in self.music_aliases:
-            return [self.music_aliases[clean_stem]]
-
-        # 2. Check the theater playlist directory.
-        playlist_path = os.path.join(self.theater_playlists_dir, clean_id)
-        if os.path.exists(playlist_path) and os.path.isdir(playlist_path):
-            playlist_root = Path(playlist_path).resolve()
-            if Path(self.theater_playlists_dir).resolve() not in playlist_root.parents:
-                return None
-            track_paths = sorted(
-                path for path in playlist_root.rglob("*")
-                if path.is_file() and playlist_root in path.resolve().parents
-                and path.suffix.lower() in SUPPORTED_PLAYLIST_AUDIO_EXTENSIONS
-            )
-            if track_paths:
-                if self.active_theater_id:
-                    return [f"/theaters/{self.active_theater_id}/playlists/{quote(clean_id, safe='/')}/{quote(track.relative_to(playlist_root).as_posix(), safe='/')}" for track in track_paths]
-                return [f"/playlists/{quote(clean_id, safe='/')}/{quote(track.relative_to(playlist_root).as_posix(), safe='/')}" for track in track_paths]
-
-        # 3. Check created music output directory output/music
-        if os.path.exists(self.output_dir):
-            for filename in os.listdir(self.output_dir):
-                if filename.lower().endswith((".mp3", ".wav", ".ogg")):
-                    stem = Path(filename).stem
-                    if clean_id == filename or clean_id == stem or clean_id.lower() == stem.lower() or clean_id.startswith(stem) or stem.startswith(clean_id):
-                        if self.active_theater_id:
-                            url = f"/theaters/{self.active_theater_id}/output/music/{filename}"
-                        else:
-                            url = f"/output/music/{filename}"
-                        self.music_aliases[clean_id] = url
-                        return [url]
-
+        alias = self.music_aliases.get(handle) or self.music_aliases.get(handle.lower())
+        if alias:
+            return [alias]
+        for selection in music_selections(self.theater):
+            if selection.handle == handle:
+                return list(selection.urls)
         return None
 
     def join_generation(self, timeout: float = 10.0) -> None:
@@ -202,7 +162,6 @@ class MusicTools(BaseTools):
             track_url = f"/theaters/{self.active_theater_id}/output/music/{filename}" if self.active_theater_id else f"/output/music/{filename}"
             self.music_aliases[alias_key] = track_url
             self.music_aliases[alias_key.lower()] = track_url
-            self.music_aliases[filename] = track_url
             logger.debug(
                 "[MusicTools] Reused catalog music id=%s score=%.2f for theater=%s as %s",
                 match["id"], match["score"], self.active_theater_id, filename,
@@ -250,7 +209,6 @@ class MusicTools(BaseTools):
                     alias_key = handle or clean_name
                     self.music_aliases[alias_key] = track_url
                     self.music_aliases[alias_key.lower()] = track_url
-                    self.music_aliases[filename] = track_url
 
                     logger.debug("[MusicTools] Saved generated track handle=%s path=%s.", alias_key, filepath)
 
@@ -295,7 +253,7 @@ class MusicTools(BaseTools):
             return f"Successfully started playing music '{music_id}' containing {len(tracks)} tracks."
         except Exception as e:
             logger.error("[MusicTools] Error playing music: %s", e)
-            return f"Error playing music: {e}"
+            return "Error playing music."
 
     @terminal
     @blocked_when_music_pinned

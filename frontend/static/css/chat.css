@@ -820,6 +820,18 @@
     text-align: center;
 }
 
+#animations-manager .asset-label {
+    width: 100%;
+    color: #f1f5f9;
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
 #animations-manager .asset-push-button:hover,
 #animations-manager .asset-push-button:focus-visible {
     background: rgba(99, 102, 241, 0.12);

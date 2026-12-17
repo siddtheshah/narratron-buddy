@@ -160,7 +160,18 @@ class TestMusicTools(BaseTestCase):
         self.assertIn("ambient", res)
         self.assertIn("combat", res)
         self.assertIn("Calm ambient soundtrack.", res)
-        self.assertIn("track1.mp3", res)
+        self.assertNotIn("track1.mp3", res)
+
+    def test_persisted_music_uses_exact_handles(self) -> None:
+        track = Path(self.music_tools.output_dir) / "forest_1234567890.mp3"
+        track.write_bytes(b"audio")
+        context = get_playlists_context(self.music_tools.theater)
+        self.assertIn("track:forest_1234567890", context)
+        self.assertNotIn(track.name, context)
+        self.assertEqual(self.music_tools._resolve_music_tracks("track:forest_1234567890"),
+                         ["/theaters/test_theater/output/music/forest_1234567890.mp3"])
+        for invalid in (track.name, "forest", "ambient/../combat", str(Path(self.ambient_dir).resolve())):
+            self.assertIsNone(self.music_tools._resolve_music_tracks(invalid))
 
     def test_play_music_playlist_success(self):
         mock_play_cb = MagicMock()

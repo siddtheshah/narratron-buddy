@@ -126,7 +126,8 @@ def test_format_canvas_state_limits_tool_catalog_to_ten_newest_references(tmp_pa
     Image.new("RGB", (8, 8), "red").save(output)
 
     entries = reference_tool.list_references()
-    tags_by_path = {entry["path"]: entry["alias"] for entry in entries}
+    assert all("path" not in entry for entry in entries)
+    tags_by_path = {entry["path"]: entry["alias"] for entry in manager.list_references()}
     expected = [tags_by_path[str(image)] for image in reversed(paths[2:])]
     state = format_canvas_state(CanvasFixture(), manager)
     assert f"[Available References]: {', '.join(expected)}." in state
@@ -179,7 +180,8 @@ def test_recent_canvas_captures_share_reference_limit_without_paths(
     state = format_canvas_state(CanvasFixture(), manager)
     assert f"[Available References]: {', '.join(expected)}." in state
     for entry in entries:
-        assert entry["path"] not in state
+        assert "path" not in entry
+    assert str(tmp_path) not in state
     for handle in handles[:3]:
         assert f"<{handle}>" not in state
     assert "<canvas_capture>" not in state
