@@ -283,7 +283,7 @@ class TestCreateAgent(unittest.TestCase):
             MagicMock(name="resume_music"),
         ]
         mock_playlists_fn.return_value = (
-            "- Playlist: 'moonlit forest'\n  Description: Quiet, mysterious woodland ambience.\n  Tracks: dusk.mp3"
+            "- Music ID: 'moonlit forest' — Quiet, mysterious woodland ambience. (tracks: 1)"
         )
         theater = make_test_theater("music_context_theater", {"music": {"use_generated_music": False}})
         create_agent(theater=theater, tool_bundle=mock_bundle)
@@ -318,7 +318,7 @@ class TestCreateAgent(unittest.TestCase):
         instruction = mock_agent_cls.call_args.kwargs["instruction"]
         self.assertIn("Music ID: 'moonlit_forest'", instruction)
         self.assertIn("Quiet, mysterious woodland ambience.", instruction)
-        self.assertIn("dusk.mp3", instruction)
+        self.assertNotIn("dusk.mp3", instruction)
         self.assertNotIn("Error loading playlists context", instruction)
 
     @patch("services.live_agent.get_playlists_context")
@@ -837,8 +837,8 @@ class TestCreateAgent(unittest.TestCase):
         }
 
         mock_char_mgr_cls.return_value.list_references.return_value = [
-            {"name": "Arthur Modella", "alias": "<Arthur Modella>", "description": "Character portrait."},
-            {"name": "Library", "alias": "<Library>", "description": "Scene reference."},
+            {"name": "Arthur Modella", "alias": "<Arthur Modella>", "title": "Arthur", "description": "Character portrait."},
+            {"name": "Library", "alias": "<Library>", "title": "Library", "description": "Scene reference."},
         ]
 
         bundle = create_tool_bundle_for_session(theater, music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog, decision_provider=self.decision_provider, canvas_manager=provided_canvas)
@@ -891,41 +891,20 @@ class TestCreateAgent(unittest.TestCase):
         self.assertIn("<Arthur Modella>", context)
         self.assertNotIn("/session/Arthur/2.png", context)
 
-    def test_get_playlists_context_empty(self):
+    def test_get_playlists_context(self) -> None:
         from services.live_agent import get_playlists_context
-        mock_theater = MagicMock()
-        mock_theater.playlists_dir.return_value = "/nonexistent/playlists"
-        mock_theater.music_artifacts_dir.return_value = "/nonexistent/output"
-        res = get_playlists_context(mock_theater)
-        self.assertEqual(res, "No music playlists or generated tracks found.")
 
-    def test_get_playlists_context_with_files(self):
-        import tempfile
-        import shutil
-        import os
-        from services.live_agent import get_playlists_context
-        tmp_dir = tempfile.mkdtemp()
-        try:
-            playlists_dir = os.path.join(tmp_dir, "playlists")
-            output_dir = os.path.join(tmp_dir, "output", "music")
-            playlist_sub = os.path.join(playlists_dir, "epic_theme")
-            os.makedirs(playlist_sub)
-            os.makedirs(output_dir)
-            with open(os.path.join(playlist_sub, "description.txt"), "w") as f:
-                f.write("Epic soundtrack")
-            with open(os.path.join(playlist_sub, "song.mp3"), "w") as f:
-                f.write("mp3 data")
-
-            mock_theater = MagicMock()
-            mock_theater.playlists_dir.return_value = playlists_dir
-            mock_theater.music_artifacts_dir.return_value = output_dir
-
-            res = get_playlists_context(mock_theater)
-            self.assertIn("epic_theme", res)
-            self.assertIn("Epic soundtrack", res)
-            self.assertIn("song.mp3", res)
-        finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+        with TemporaryDirectory() as directory:
+            theater = TheaterManager(directory).theater("stage")
+            self.assertEqual(get_playlists_context(theater), "No music playlists or generated tracks found.")
+            playlist = theater.playlists_dir() / "epic_theme"
+            playlist.mkdir(parents=True)
+            (playlist / "description.txt").write_text("Epic soundtrack", encoding="utf-8")
+            (playlist / "song.mp3").write_bytes(b"audio")
+            context = get_playlists_context(theater)
+            self.assertIn("epic_theme", context)
+            self.assertIn("Epic soundtrack", context)
+            self.assertNotIn("song.mp3", context)
 
     @patch("services.live_agent.get_playlists_context")
     @patch("services.live_agent.create_tool_bundle_for_session")

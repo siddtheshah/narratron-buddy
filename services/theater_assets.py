@@ -463,6 +463,7 @@ class Playlist(BaseModel):
     id: str
     name: str
     tracks: list[Track]
+    description: str = Field(default="", exclude=True)
 
 
 class AnimationLayer(BaseModel):
@@ -491,7 +492,7 @@ class AnimationAsset(BaseModel):
     frames: list[str]
 
 
-def playlists(theater: Theater) -> list[Playlist]:
+def playlists(theater: Theater, *, include_descriptions: bool = False) -> list[Playlist]:
     result: list[Playlist] = []
     for root, generated in ((theater.playlists_dir(), False), (theater.music_artifacts_dir(), True)):
         root = root.resolve()
@@ -507,11 +508,40 @@ def playlists(theater: Theater) -> list[Playlist]:
             if not generated and "/" not in relative:
                 continue  # The serving route requires a named playlist folder.
             groups.setdefault(name, []).append(Track(id=url, name=path.stem, url=url))
-        result.extend(
-            Playlist(id="generated:music" if generated else f"playlist:{quote(name, safe='')}", name=name, tracks=tracks)
-            for name, tracks in groups.items()
-        )
+        for name, tracks in groups.items():
+            description = ""
+            if include_descriptions and not generated:
+                source = root / name / "description.txt"
+                if source.is_file() and source.resolve().is_relative_to(root):
+                    description = source.read_text(encoding="utf-8").strip()
+            result.append(Playlist(
+                id="generated:music" if generated else f"playlist:{quote(name, safe='')}",
+                name=name, tracks=tracks, description=description,
+            ))
     return result
+
+
+@dataclass(frozen=True)
+class MusicSelection:
+    handle: str
+    description: str
+    urls: tuple[str, ...]
+
+
+def music_selections(theater: Theater, *, include_descriptions: bool = False) -> list[MusicSelection]:
+    """Use the same playable assets for agent discovery and playback."""
+    selections: list[MusicSelection] = []
+    for group in playlists(theater, include_descriptions=include_descriptions):
+        if group.id == "generated:music":
+            selections.extend(
+                MusicSelection(f"track:{track.name}", "Generated track", (track.url,))
+                for track in group.tracks
+            )
+        else:
+            selections.append(MusicSelection(
+                group.name, group.description or "Playlist", tuple(track.url for track in group.tracks),
+            ))
+    return selections
 
 
 def animations(theater: Theater) -> list[AnimationAsset]:

@@ -1107,7 +1107,8 @@ def test_organized_assets_are_listed_served_and_resolved_on_canvas(builder: Buil
     )
     tracks = tools._resolve_music_tracks("Boss fight")
     assert tracks == [f"/theaters/{identifier}/playlists/Boss%20fight/chapter%201/theme%231.aac"]
-    assert "chapter 1/theme#1.aac" in get_playlists_context(theater)
+    assert "Boss fight" in get_playlists_context(theater)
+    assert "chapter 1/theme#1.aac" not in get_playlists_context(theater)
     assert "Escalating tension" in get_playlists_context(theater)
     builder.database.get_deployment.return_value = {"user_id": 7, "theater_id": identifier, "join_key": theater.metadata.join_key}
     builder.database.record_theater_view_async = AsyncMock()

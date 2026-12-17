@@ -1,6 +1,4 @@
 import logging
-import os
-from pathlib import Path
 
 from google.adk.agents import Agent
 from google.adk.agents.run_config import RunConfig
@@ -15,14 +13,15 @@ from tools.chat_tool import ChatTools
 from tools.image import ImageTools
 from tools.animation_tool import AnimationTools
 from providers.fal_qwen_layered_provider import FalQwenLayeredProvider
-from tools.music_tool import MusicTools, SUPPORTED_PLAYLIST_AUDIO_EXTENSIONS
+from tools.music_tool import MusicTools
+from services.theater_assets import music_selections
 from tools.sound_effect_tool import SoundEffectTools
 from services.music_catalog import MusicCatalog
 from services.sound_effects_catalog import SoundEffectsCatalog
 from tools.observability_tool import ObservabilityTools
 from tools.story import StoryTool
 from tools.notepad_tool import NotepadTool
-from tools.reference_tool import ReferenceTool
+from tools.reference_tool import ReferenceTool, reference_metadata
 from tools.interactive_canvas_tool import InteractiveCanvasTools
 from tools.tool_bundle import ToolBundle
 from tools.user_help_tool import UserHelpTool
@@ -227,56 +226,17 @@ def build_run_config(
 
 
 def get_playlists_context(theater: Theater) -> str:
-    """Return available music context for inclusion in the agent's startup prompt.
-
-    Args:
-        theater: The Theater instance containing playlist and output directories.
-
-    Returns:
-        A formatted string of all available playlists and created tracks.
-    """
+    """Advertise only playable handles, without storage names or URLs."""
     try:
-        result = []
-        playlists_dir = str(theater.playlists_dir())
-        output_dir = str(theater.music_artifacts_dir())
+        selections = music_selections(theater, include_descriptions=True)
+    except (OSError, UnicodeError):
+        logger.exception("Error loading playlists context")
+        return "Music catalog unavailable."
 
-        if os.path.exists(playlists_dir):
-            subdirs = [d for d in os.listdir(playlists_dir)
-                       if os.path.isdir(os.path.join(playlists_dir, d))]
-
-            for subdir in sorted(subdirs):
-                path = os.path.join(playlists_dir, subdir)
-                desc_path = os.path.join(path, "description.txt")
-                desc = "No description available."
-                if os.path.exists(desc_path):
-                    with open(desc_path, "r", encoding="utf-8") as f:
-                        desc = f.read().strip()
-
-                track_files = sorted(
-                    entry.relative_to(Path(path)).as_posix() for entry in Path(path).rglob("*")
-                    if entry.is_file()
-                    and Path(path).resolve() in entry.resolve().parents
-                    and entry.suffix.lower() in SUPPORTED_PLAYLIST_AUDIO_EXTENSIONS
-                )
-                if track_files:
-                    tracks_str = ", ".join(track_files)
-                    result.append(f"- Music ID: '{subdir}' (Playlist)\n  Description: {desc}\n  Tracks: {tracks_str}")
-                else:
-                    result.append(f"- Music ID: '{subdir}' (Playlist)\n  Description: {desc}\n  Tracks: (No supported audio tracks found)")
-
-        if os.path.exists(output_dir):
-            created_tracks = [f for f in os.listdir(output_dir) if f.lower().endswith((".mp3", ".wav", ".ogg"))]
-            if created_tracks:
-                tracks_str = ", ".join(sorted(created_tracks))
-                result.append(f"- Created Music Tracks in output/music:\n  Tracks: {tracks_str}")
-
-        if not result:
-            return "No music playlists or generated tracks found."
-
-        return "\n\n".join(result)
-    except Exception as e:
-        logger.error(f"Error loading playlists context: {e}")
-        return f"Error loading playlists context: {e}"
+    return "\n".join(
+        f"- Music ID: '{item.handle}' — {item.description} (tracks: {len(item.urls)})"
+        for item in selections
+    ) or "No music playlists or generated tracks found."
 
 
 def create_tool_bundle_for_session(
@@ -492,7 +452,7 @@ def create_tool_bundle_for_session(
         observability_tools = ObservabilityTools(theater, canvas_manager)
         tools.append(observability_tools.request_canvas_observability)
     preloaded_references: list[dict[str, str]] = [
-        {key: entry[key] for key in ("name", "alias", "description")}
+        reference_metadata(entry)
         for entry in reference_manager.list_references()
     ]
     return ToolBundle(tools, preloaded_references=preloaded_references)
@@ -509,7 +469,7 @@ def get_references_context(tool_bundle: ToolBundle) -> str:
     """
     references = list(tool_bundle.preloaded_references)
     for tool in tool_bundle.tools:
-        if tool.name == "list_references":
+        if not references and tool.name == "list_references":
             references.extend(tool.func())
             break
     if references:

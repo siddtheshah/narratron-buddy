@@ -1042,7 +1042,7 @@ class ReferenceManager:
                 "alias": re.sub(r"[^a-zA-Z0-9_-]", "_", name),
                 "path": str(image),
                 "title": extract_image_metadata_title(str(image)) or "",
-                "description": extract_image_metadata_description(str(image)) or f"Image {image.name}",
+                "description": extract_image_metadata_description(str(image)) or f"Image {name}",
             })
         named_images = [("Scene", self.available_scene_images())]
         if include_characters:

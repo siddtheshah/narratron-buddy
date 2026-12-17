@@ -227,10 +227,11 @@ def test_reference_discovery_searches_metadata_and_latest_versions(tmp_path: Pat
     tool = ReferenceTool(theater, manager, canvas_manager=canvas)
 
     entries = tool.list_references()
-    assert {entry["path"] for entry in entries} == {str(authored), str(latest_scene), str(portrait)}
+    assert {entry["path"] for entry in manager.list_references()} == {str(authored), str(latest_scene), str(portrait)}
+    assert all(set(entry) == {"name", "alias", "title", "description"} for entry in entries)
     assert tool.search_references("SCRIBE")[0]["title"] == "The Candlelit Scribe"
     assert tool.search_references("chrysolic")[0]["description"] == "A chrysolic monk writing by candlelight"
-    assert tool.search_references("<Harbor>")[0]["path"] == str(latest_scene)
+    assert tool.search_references("<Harbor>")[0]["name"] == "Harbor"
     assert tool.search_references("Mira")[0]["alias"] == "<Mira>"
     assert tool.search_references("generated_harbor") == []
     assert tool.search_references("") == entries
