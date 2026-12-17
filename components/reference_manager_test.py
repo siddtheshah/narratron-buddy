@@ -86,6 +86,7 @@ class TestReferenceManager(unittest.TestCase):
         references, error = manager.resolve_provider_references(prompt="<Mira> in <Harbor> beside <Missing>")
         self.assertIsNone(error)
         self.assertEqual(len(references), 2)
+        self.assertEqual([ref.kind for ref in references], ["character", "scene"])
         self.image_provider.generate.assert_not_called()
 
     def test_background_updates_are_ordered_and_unrelated_references_do_not_wait(self) -> None:

@@ -144,7 +144,7 @@ _IMAGE_SPECS = (
         "estimated_cost_usd_1mp": None,
         "reference_limit": 10,
         "status": "unconfigured",
-        "notes": "FLUX.3 Klein handles references as well as pure environments and simple single-character scenes. Gemini handles multi-subject and other complex scenes.",
+        "notes": "FLUX.3 Klein handles single-type references as well as pure environments and simple single-character scenes. Gemini handles character-and-scene reference combinations, multi-subject, and other complex scenes.",
     },
     {
         "id": "qwen-image-2",

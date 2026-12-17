@@ -60,12 +60,48 @@ def test_hybrid_routes_simple_reference_guided_images_to_flux_after_classifying(
     result = provider.generate(
         ImageGenerationRequest(
             prompt="the hero at dawn",
-            references=[ImageReference(name="hero.png", data=b"reference", mime_type="image/png")],
+            references=[ImageReference(name="hero.png", data=b"reference", mime_type="image/png", kind="character")],
         )
     )
 
     assert len(primary.calls) == 1 and not fallback.calls
     assert result.usage["routing"]["reasons"] == []
+
+
+def test_hybrid_routes_scene_only_reference_to_flux_after_classifying():
+    primary, fallback = FakeProvider("flux"), FakeProvider("gemini")
+    provider = HybridImageProvider(primary, fallback)
+
+    result = provider.generate(
+        ImageGenerationRequest(
+            prompt="mist over a quiet mountain valley",
+            references=[ImageReference(name="valley.png", data=b"reference", mime_type="image/png", kind="scene")],
+        )
+    )
+
+    assert len(primary.calls) == 1 and not fallback.calls
+    assert result.usage["routing"]["reasons"] == []
+
+
+def test_hybrid_routes_character_and_scene_references_together_to_fallback():
+    primary, fallback = FakeProvider("flux"), FakeProvider("gemini")
+    provider = HybridImageProvider(primary, fallback)
+
+    result = provider.generate(
+        ImageGenerationRequest(
+            prompt="the hero at dawn",
+            references=[
+                ImageReference(name="hero.png", data=b"hero", mime_type="image/png", label="Hero", kind="character"),
+                ImageReference(name="harbor.png", data=b"harbor", mime_type="image/png", label="Harbor", kind="scene"),
+            ],
+        )
+    )
+
+    assert not primary.calls and len(fallback.calls) == 1
+    assert result.usage["routing"]["route_to_fallback"] is True
+    assert result.usage["routing"]["scene_type"] == "complex"
+    assert result.usage["routing"]["reasons"] == ["character_and_scene_references"]
+    assert result.usage["routing"]["classifier_failed"] is False
 
 
 def test_hybrid_allows_context_sensitive_words_without_a_primary_signal():

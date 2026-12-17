@@ -43,6 +43,9 @@ def generated_image_to_webp(content: bytes) -> bytes:
         raise ImageProviderError("Provider returned an image that could not be encoded as WebP.") from error
 
 
+ImageReferenceKind = Literal["character", "scene", "capture", "reference", "stamp"]
+
+
 @dataclass(frozen=True)
 class ImageReference:
     name: str
@@ -50,6 +53,7 @@ class ImageReference:
     mime_type: str
     label: str | None = None
     description: str | None = None
+    kind: ImageReferenceKind | None = None
 
 
 @dataclass(frozen=True)

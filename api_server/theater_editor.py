@@ -596,7 +596,21 @@ def resolve_editor_references(root: Path, body: GenerationRequest) -> list[Image
             resolved = path.resolve()
             if resolved not in seen_paths:
                 seen_paths.add(resolved)
-                references.append(ImageReference(name=path.name, data=path.read_bytes(), mime_type=asset_mime(path)))
+                parts = Path(relative).parts
+                ref_kind = "reference"
+                if len(parts) >= 2 and parts[0] == "references":
+                    if parts[1] == "characters":
+                        ref_kind = "character"
+                    elif parts[1] == "scenes":
+                        ref_kind = "scene"
+                references.append(
+                    ImageReference(
+                        name=path.name,
+                        data=path.read_bytes(),
+                        mime_type=asset_mime(path),
+                        kind=ref_kind,
+                    )
+                )
         else:
             entries, resolved_refs = extract_and_resolve_references(root, "", [relative], include_stamps=False)
             if not entries or not resolved_refs:

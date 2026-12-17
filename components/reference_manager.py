@@ -38,6 +38,7 @@ from providers import (
     TextResponseProvider,
     TextResponseRequest,
 )
+from providers.image_provider import ImageReferenceKind
 from components.canvas.story_state import CharacterState, PlayerCharacterState, StoryState
 from services.quirk_service import get_quirk_generator_service
 from components.notepad import Notepad
@@ -1209,7 +1210,15 @@ class ReferenceManager:
             if previous is not None:
                 suffix = previous.suffix.lower()
                 mime = "image/png" if suffix == ".png" else "image/webp" if suffix == ".webp" else "image/jpeg"
-                references.append(ImageReference(name=previous.name, data=previous.read_bytes(), mime_type=mime, label=name))
+                references.append(
+                    ImageReference(
+                        name=previous.name,
+                        data=previous.read_bytes(),
+                        mime_type=mime,
+                        label=name,
+                        kind="scene",
+                    )
+                )
             result = self.image_provider.generate(ImageGenerationRequest(
                 prompt=prompt, references=references, aspect_ratio="16:9",
             ))
@@ -1699,6 +1708,7 @@ class ReferenceManager:
                         data=prev_data,
                         mime_type=prev_mime,
                         label=character.name,
+                        kind="character",
                     )
                 )
             except OSError as exc:
@@ -1820,6 +1830,7 @@ class ReferenceManager:
                         data=prev_data,
                         mime_type=prev_mime,
                         label=player.name or "Player",
+                        kind="character",
                     )
                 )
             except OSError as exc:
@@ -2996,6 +3007,41 @@ class ReferenceManager:
 
         return generated_references
 
+    def _is_scene_reference(
+        self,
+        ref: str,
+        resolved_path: Optional[str] = None,
+    ) -> bool:
+        """Return True if ref is identified as a scene reference."""
+        ref_clean = str(ref).strip()
+        if ref_clean and self.get_latest_reference_path_for_scene(ref_clean) is not None:
+            return True
+        if resolved_path:
+            norm_path = os.path.normcase(os.path.abspath(resolved_path))
+            for scene_path in self.available_scene_images().values():
+                if os.path.normcase(os.path.abspath(scene_path)) == norm_path:
+                    return True
+        for target in (ref_clean, resolved_path):
+            if not target:
+                continue
+            if "scenes" in {part.lower() for part in Path(target).parts}:
+                return True
+        return False
+
+    def _infer_reference_kind(
+        self,
+        ref: str,
+        resolved_path: str,
+        lookup_result: Optional[CharacterLookupResult] = None,
+    ) -> ImageReferenceKind:
+        if self._is_scene_reference(ref=ref, resolved_path=resolved_path):
+            return "scene"
+        if self.is_character_reference(ref=ref, resolved_path=resolved_path, lookup_result=lookup_result):
+            return "character"
+        if self.get_canvas_capture_path(ref) is not None:
+            return "capture"
+        return "reference"
+
     def resolve_provider_references(
         self,
         reference_images: Union[list[str], str, None] = None,
@@ -3004,7 +3050,7 @@ class ReferenceManager:
         caller_label: str = "ReferenceManager",
     ) -> tuple[list[ImageReference], Optional[str]]:
         """Attach prompt character visuals and caller references, deduplicated by name and path."""
-        resolved_refs: list[tuple[str, str]] = []
+        resolved_refs: list[tuple[str, str, ImageReferenceKind | None]] = []
         seen_keys: set[str] = set()
         seen_paths: set[str] = set()
         lookup_result: Optional[CharacterLookupResult] = None
@@ -3012,11 +3058,18 @@ class ReferenceManager:
 
         if tagged_names:
             for name in tagged_names:
+                ref_kind: ImageReferenceKind | None = None
                 path = self.get_character_visual_path(name)
+                if path is not None:
+                    ref_kind = "character"
                 if path is None:
                     path = self.get_scene_visual_path(name)
+                    if path is not None:
+                        ref_kind = "scene"
                 if path is None:
                     path = self.get_canvas_capture_path(name)
+                    if path is not None:
+                        ref_kind = "capture"
                 if path is None and visual is not None:
                     path = visual.resolve_image_path(name)
                 if path is None:
@@ -3027,7 +3080,7 @@ class ReferenceManager:
                 if normalized not in seen_paths:
                     seen_paths.add(normalized)
                     seen_keys.add(name.casefold())
-                    resolved_refs.append((name, path))
+                    resolved_refs.append((name, path, ref_kind))
         else:
             lookup_result = self.lookup_character(prompt, name_only=True)
             for ref in lookup_result.get_character_references():
@@ -3043,7 +3096,7 @@ class ReferenceManager:
                     if norm_path not in seen_paths:
                         seen_keys.add(ref_key)
                         seen_paths.add(norm_path)
-                        resolved_refs.append((ref_clean, ref_path))
+                        resolved_refs.append((ref_clean, ref_path, "character"))
                 else:
                     logger.debug(f"[{caller_label}] Character reference '{ref_clean}' could not be resolved; skipping.")
 
@@ -3058,7 +3111,7 @@ class ReferenceManager:
                     if norm_path not in seen_paths:
                         seen_paths.add(norm_path)
                         seen_keys.add(cap_handle.casefold())
-                        resolved_refs.append((cap_handle, cap_path))
+                        resolved_refs.append((cap_handle, cap_path, "capture"))
 
         has_character_references = bool(resolved_refs)
 
@@ -3066,11 +3119,16 @@ class ReferenceManager:
 
         for ref in ref_list:
             ref_key = ref.casefold()
+            ref_kind = None
             ref_path = self.get_latest_reference_path_for_character(ref)
+            if ref_path is not None:
+                ref_kind = "character"
             if not ref_path and visual is not None:
                 ref_path = visual.resolve_image_path(ref)
             if not ref_path:
                 ref_path = self.get_canvas_capture_path(ref)
+                if ref_path is not None:
+                    ref_kind = "capture"
 
             if not ref_path:
                 if has_character_references and self.is_character_reference(
@@ -3095,10 +3153,10 @@ class ReferenceManager:
 
             seen_keys.add(ref_key)
             seen_paths.add(norm_path)
-            resolved_refs.append((ref, ref_path))
+            resolved_refs.append((ref, ref_path, ref_kind))
 
         provider_references: list[ImageReference] = []
-        for ref_name, reference_path in resolved_refs:
+        for ref_name, reference_path, explicit_kind in resolved_refs:
             if "stamps" in {part.casefold() for part in Path(reference_path).resolve().parts}:
                 return [], f"Error: Stamp '{ref_name}' is a canvas token and cannot be used as an image-generation reference."
             try:
@@ -3118,6 +3176,11 @@ class ReferenceManager:
                 label = ref_name
             elif self.get_canvas_capture_path(ref_name) is not None:
                 label = ref_name
+            resolved_kind = explicit_kind or self._infer_reference_kind(
+                ref=ref_name,
+                resolved_path=reference_path,
+                lookup_result=lookup_result,
+            )
             provider_references.append(
                 ImageReference(
                     name=Path(reference_path).name,
@@ -3125,6 +3188,7 @@ class ReferenceManager:
                     mime_type=mime_type,
                     label=label,
                     description=self.get_reference_description(ref=ref_name, resolved_path=reference_path, lookup_result=lookup_result) or None,
+                    kind=resolved_kind,
                 )
             )
 

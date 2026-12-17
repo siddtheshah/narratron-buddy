@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from providers.image_provider import ImageGenerationRequest, ImageGenerationResult, ImageProvider
+from providers.image_provider import ImageGenerationRequest, ImageGenerationResult, ImageProvider, ImageReference
 from providers.local_image_prompt_classifier import HybridImageClassifier
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,10 @@ class ImageClassifierResponse(BaseModel):
     )
     reasons: list[str] = Field(
         default_factory=list,
-        description="Reasons for routing to fallback: text_rendering, creature_object_interaction, or multiple_subjects.",
+        description=(
+            "Reasons for routing to fallback: text_rendering, creature_object_interaction, "
+            "multiple_subjects, or character_and_scene_references."
+        ),
     )
     ambiguous_terms: list[str] = Field(
         default_factory=list,
@@ -86,9 +90,18 @@ class HybridImageProvider(ImageProvider):
             len(request.references) if request.references else 0,
             request.aspect_ratio,
         )
-        # FLUX.3 Klein's FAL edit endpoint accepts reference images, so they
-        # must not bypass the normal complexity-based routing policy.
-        decision = self._classify(request.prompt)
+        # FLUX.3 Klein handles single-type references, but combining a character
+        # reference with a scene reference is routed to Gemini for better compositing.
+        if self._has_character_and_scene_references(request.references):
+            decision: dict[str, Any] = {
+                "route_to_fallback": True,
+                "scene_type": "complex",
+                "reasons": ["character_and_scene_references"],
+                "ambiguous_terms": [],
+                "classifier_failed": False,
+            }
+        else:
+            decision = self._classify(request.prompt)
         selected = self.fallback if decision["route_to_fallback"] else self.primary
         logger.info(
             "%s Routing decision: selected='%s' (fallback=%s, scene_type=%s, reasons=%s, ambiguous_terms=%s, classifier_failed=%s)",
@@ -128,6 +141,12 @@ class HybridImageProvider(ImageProvider):
             request_id=result.request_id,
             usage=usage,
         )
+
+    @staticmethod
+    def _has_character_and_scene_references(references: Sequence[ImageReference]) -> bool:
+        has_character = any(ref.kind == "character" for ref in references)
+        has_scene = any(ref.kind == "scene" for ref in references)
+        return has_character and has_scene
 
     def _classify(self, prompt: str) -> dict[str, Any]:
         prompt_preview = prompt[:100].replace("\n", " ")

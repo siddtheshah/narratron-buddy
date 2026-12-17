@@ -391,6 +391,7 @@ def extract_and_resolve_references(
                     mime_type=asset_mime_type(full_path),
                     label=entry.name,
                     description=entry.description if entry.description else None,
+                    kind=entry.kind,
                 )
             )
     return resolved_entries, image_references
