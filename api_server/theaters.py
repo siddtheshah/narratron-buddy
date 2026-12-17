@@ -12,6 +12,7 @@ import uuid
 import yaml
 
 from game_engine.game_source import GAME_FILES
+from storage.database import AdventureScore
 from fastapi import Request, Response, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from starlette.staticfiles import NotModifiedResponse, StaticFiles
@@ -1177,9 +1178,30 @@ def list_theaters(request: Request) -> list[TheaterSummary]:
 
 
 @app.get("/api/adventures")
-def list_adventures_endpoint(refresh: bool = False):
+def list_adventures_endpoint(request: Request, response: Response, refresh: bool = False) -> list[dict[str, JsonValue]]:
     """List premade adventures stored in GCS/shared storage sorted newest first."""
-    return object_registry.adventure_service.list_adventures(force_refresh=refresh)
+    adventures = object_registry.adventure_service.list_adventures(force_refresh=refresh)
+    user = get_current_user(request, record_activity=False)
+    scores = object_registry.db.adventure_scores(user["id"] if user else None)
+    response.headers["Cache-Control"] = "private, no-store"
+    # The adventure service shares cached metadata across visitors.
+    return [{**adv, **scores.get(adv["id"], {"score": 0, "my_vote": 0})} for adv in adventures]
+
+
+class AdventureVoteRequest(BaseModel):
+    direction: Literal["up", "down"]
+
+
+@app.post("/api/adventures/{adventure_id}/vote")
+def vote_on_adventure(request: Request, adventure_id: str, ballot: AdventureVoteRequest) -> dict[str, int]:
+    user = get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in to vote.")
+    get_adventure_endpoint(adventure_id)
+    result: AdventureScore = object_registry.db.vote_on_adventure(
+        adventure_id, user["id"], 1 if ballot.direction == "up" else -1
+    )
+    return dict(result)
 
 
 @app.get("/api/adventures/{adventure_id}")

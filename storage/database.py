@@ -112,6 +112,11 @@ class AppStoreCreditResult(TypedDict):
     status: Literal["credited", "refunded"]
 
 
+class AdventureScore(TypedDict):
+    score: int
+    my_vote: int
+
+
 class BlockedUserRecord(TypedDict):
     user_id: int
     username: str
@@ -972,6 +977,38 @@ class _DatabaseManagerBase:
                 cursor.execute("DELETE FROM friendships WHERE user_low = ? AND user_high = ?", pair)
             else:
                 raise ValueError("Unknown friend action.")
+
+    def adventure_scores(self, user_id: int | None) -> dict[str, AdventureScore]:
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """SELECT adventure_id, SUM(vote) AS score,
+                          COALESCE(MAX(vote) FILTER (WHERE user_id = ?), 0) AS my_vote
+                   FROM adventure_votes GROUP BY adventure_id""",
+                (user_id,),
+            )
+            return {
+                row["adventure_id"]: AdventureScore(score=row["score"], my_vote=row["my_vote"])
+                for row in cursor.fetchall()
+            }
+
+    def vote_on_adventure(self, adventure_id: str, user_id: int, vote: int) -> AdventureScore:
+        """Keep the first vote, returning the stored choice even on concurrent retries."""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """INSERT INTO adventure_votes (adventure_id, user_id, vote)
+                   VALUES (?, ?, ?) ON CONFLICT (adventure_id, user_id) DO NOTHING""",
+                (adventure_id, user_id, vote),
+            )
+            cursor.execute(
+                """SELECT SUM(vote) AS score, MAX(vote) FILTER (WHERE user_id = ?) AS my_vote
+                   FROM adventure_votes WHERE adventure_id = ?""",
+                (user_id, adventure_id),
+            )
+            row = cursor.fetchone()
+            conn.commit()
+            return AdventureScore(score=row["score"], my_vote=row["my_vote"])
 
     def block_user(self, blocker_user_id: int, blocked_username: str) -> BlockedUserRecord:
         """Persistently block *blocked_username* for *blocker_user_id* (idempotent)."""

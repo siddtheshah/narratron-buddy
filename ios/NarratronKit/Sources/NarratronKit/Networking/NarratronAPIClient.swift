@@ -262,6 +262,15 @@ public actor NarratronAPIClient {
         try await send(method: "GET", path: "/api/adventures")
     }
 
+    public func voteOnAdventure(adventureID: String, direction: AdventureVote) async throws -> AdventureScore {
+        struct Body: Encodable { let direction: AdventureVote }
+        return try await send(
+            method: "POST",
+            path: "/api/adventures/\(encodePathSegment(adventureID))/vote",
+            body: Body(direction: direction)
+        )
+    }
+
     public func createAndDeployAdventure(adventureID: String, name: String) async throws -> DeployTheaterResponse {
         try await createAndDeployTheater(formItems: [
             URLQueryItem(name: "name", value: name),
