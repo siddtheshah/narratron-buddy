@@ -2,7 +2,12 @@
 
 import type {} from '../shared/auth-flow.js';
 
-export interface AdventureSummary {
+interface AdventureScore {
+  readonly score: number;
+  readonly my_vote: -1 | 0 | 1;
+}
+
+export interface AdventureSummary extends AdventureScore {
   readonly id: string;
   readonly title?: string;
   readonly description?: string;
@@ -96,6 +101,8 @@ export function initAdventuresPage(): AdventuresController | null {
   const deployModalTitle = rawOverlayTitle;
 
   let allAdventures: AdventureSummary[] = [];
+  const voteControls = new WeakMap<AdventureSummary, HTMLDivElement>();
+  let catalogRequest = 0;
   let activeTag = 'all';
   let pendingDeployAdventureId: string | null = null;
 
@@ -156,6 +163,69 @@ export function initAdventuresPage(): AdventuresController | null {
 
     empty.append(icon, heading, copy, clearBtn);
     grid.replaceChildren(empty);
+  }
+
+  function buildVoteControls(adv: AdventureSummary): HTMLDivElement {
+    // Reuse the controls across filters, including while a request is pending.
+    const existing = voteControls.get(adv);
+    if (existing) return existing;
+
+    const group = document.createElement('div');
+    group.className = 'adventure-votes';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', `Votes for ${adv.title || adv.id}`);
+    const score = document.createElement('output');
+    score.setAttribute('aria-label', 'Net score');
+
+    function button(direction: 'up' | 'down'): HTMLButtonElement {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = direction === 'up' ? '↑' : '↓';
+      const label = direction === 'up' ? 'Upvote' : 'Downvote';
+      btn.setAttribute('aria-label', label);
+      btn.title = `${label} · One final vote per adventure`;
+      btn.addEventListener('click', () => void vote(direction));
+      return btn;
+    }
+
+    const up = button('up');
+    const down = button('down');
+    function show(result: AdventureScore): void {
+      score.value = String(result.score);
+      up.setAttribute('aria-pressed', String(result.my_vote === 1));
+      down.setAttribute('aria-pressed', String(result.my_vote === -1));
+      up.disabled = down.disabled = result.my_vote !== 0;
+    }
+
+    async function vote(direction: 'up' | 'down'): Promise<void> {
+      if (!window.currentUser) {
+        window.openAuthModal?.('login');
+        return;
+      }
+      up.disabled = down.disabled = true;
+      try {
+        const res = await fetch(`/api/adventures/${encodeURIComponent(adv.id)}/vote`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ direction }),
+        });
+        if (res.status === 401) {
+          show(adv);
+          window.openAuthModal?.('login');
+          return;
+        }
+        if (!res.ok) throw new Error('Vote failed');
+        show(await res.json() as AdventureScore);
+      } catch {
+        show(adv);
+        window.alert('Could not confirm your vote. Please try again.');
+      }
+    }
+
+    group.append(up, score, down);
+    show(adv);
+    voteControls.set(adv, group);
+    return group;
   }
 
   function buildAdventureCard(adv: AdventureSummary): HTMLDivElement {
@@ -220,25 +290,10 @@ export function initAdventuresPage(): AdventuresController | null {
     }
     pills.append(agePill);
 
-    const loreCount = adv.lore_count || 0;
-    const trackCount = adv.track_count || 0;
-    const refCount = adv.reference_count || 0;
-
     if (adv.has_game === true) {
       const gamePill = createMetaPill('🎮 Game', 'Includes interactive game');
       gamePill.classList.add('meta-pill-game');
       pills.append(gamePill);
-    }
-    if (loreCount > 0) {
-      pills.append(createMetaPill(`📜 ${loreCount} Lore Docs`, `${loreCount} Lore Documents`));
-    }
-    if (trackCount > 0) {
-      pills.append(createMetaPill(`🎵 ${trackCount} Soundtracks`, `${trackCount} Audio Tracks`));
-    }
-    if (refCount > 0) {
-      pills.append(
-        createMetaPill(`🖼️ ${refCount} Reference Visuals`, `${refCount} Reference Images`),
-      );
     }
     if (adv.difficulty) {
       pills.append(createMetaPill(`⚡ ${adv.difficulty}`, 'Difficulty'));
@@ -252,6 +307,7 @@ export function initAdventuresPage(): AdventuresController | null {
       }
     }
 
+    pills.append(buildVoteControls(adv));
     const actions = document.createElement('div');
     actions.className = 'card-actions';
 
@@ -328,14 +384,18 @@ export function initAdventuresPage(): AdventuresController | null {
   }
 
   async function loadAdventures(): Promise<void> {
+    const request = ++catalogRequest;
     try {
       const res = await fetch('/api/adventures');
       if (!res.ok) {
         throw new Error('Failed to load adventures');
       }
-      allAdventures = (await res.json()) as AdventureSummary[];
+      const catalog = (await res.json()) as AdventureSummary[];
+      if (request !== catalogRequest) return;
+      allAdventures = catalog;
       filterAdventures();
     } catch (error: unknown) {
+      if (request !== catalogRequest) return;
       const message =
         error instanceof Error && error.message
           ? error.message
@@ -402,6 +462,7 @@ export function initAdventuresPage(): AdventuresController | null {
 
   const previousOnAuthSuccess = window.onAuthSuccess;
   const onAuthSuccessHandler = (action?: string, data?: unknown): void => {
+    void loadAdventures();
     if ((action === 'login' || action === 'register') && pendingDeployAdventureId) {
       const targetAdvId = pendingDeployAdventureId;
       pendingDeployAdventureId = null;

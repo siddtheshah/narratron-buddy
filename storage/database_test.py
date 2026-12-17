@@ -378,6 +378,19 @@ class TestUserManagementAndAuth(BaseTestCase):
             pass
         super().tearDown()
 
+    def test_adventure_votes_are_final_per_account_and_adventure(self) -> None:
+        alice = self.db.register_user("alice", "alice@example.test", "password")["id"]
+        bob = self.db.register_user("bob", "bob@example.test", "password")["id"]
+        first = self.db.vote_on_adventure("castle", alice, -1)
+        self.assertEqual(first, {"score": -1, "my_vote": -1})
+        self.assertEqual(self.db.vote_on_adventure("castle", alice, -1), first)
+        self.assertEqual(self.db.vote_on_adventure("castle", alice, 1), first)
+        self.assertEqual(self.db.vote_on_adventure("castle", bob, 1), {"score": 0, "my_vote": 1})
+        self.db.vote_on_adventure("forest", alice, 1)
+        self.assertEqual(self.db.adventure_scores(None)["forest"], {"score": 1, "my_vote": 0})
+        self.assertEqual(self.db.adventure_scores(alice)["castle"], {"score": 0, "my_vote": -1})
+        self.assertEqual(self.db.adventure_scores(bob)["forest"], {"score": 1, "my_vote": 0})
+
     def test_registration_persists_attestation_without_marking_internal_users(self) -> None:
         attested = self.db.register_user("attested", "attested@example.test", "password", age_attested=True)
         internal = self.db.register_user("internal", "internal@example.test", "password")

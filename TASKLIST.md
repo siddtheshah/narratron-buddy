@@ -1,7 +1,7 @@
 # Narratron Task List
 
 ## Adventures
-- [ ] [Claimed: Codex | Deadline: 2026-12-17T17:13:59Z] Replace adventure resource counts with one vote per registered user and a public score.
+- [x] [Completed: Codex] Replace adventure resource counts with one vote per registered user and a public score on web and iOS.
 
 
 ## Auth, Security & Monetization

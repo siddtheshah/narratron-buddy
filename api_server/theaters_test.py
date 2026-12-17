@@ -1779,17 +1779,52 @@ async def test_get_theater_sticky_notes_fallback_to_canvas_state_notepad():
 
 
 
-def test_list_adventures_endpoint():
+def test_list_adventures_endpoint() -> None:
     mock_adventures = [
         {"id": "adv-1", "title": "Adventure 1", "created_at": "2026-08-18T10:00:00Z"},
         {"id": "adv-2", "title": "Adventure 2", "created_at": "2026-08-17T10:00:00Z"},
     ]
     mock_service = MagicMock()
     mock_service.list_adventures.return_value = mock_adventures
-    with patch.object(object_registry, "adventure_service", mock_service):
-        res = theaters.list_adventures_endpoint()
-        assert len(res) == 2
-        assert res[0]["id"] == "adv-1"
+    with (
+        patch.object(object_registry, "adventure_service", mock_service),
+        patch.object(object_registry, "db") as db,
+        patch.object(theaters, "get_current_user", return_value={"id": 7}) as auth,
+        TestClient(app) as client,
+    ):
+        db.adventure_scores.return_value = {"adv-1": {"score": 4, "my_vote": 1}}
+        response = client.get("/api/adventures")
+        assert response.json() == [
+            {**mock_adventures[0], "score": 4, "my_vote": 1},
+            {**mock_adventures[1], "score": 0, "my_vote": 0},
+        ]
+        assert "my_vote" not in mock_adventures[0]
+        db.adventure_scores.assert_called_once_with(7)
+        auth.return_value = None
+        db.adventure_scores.return_value = {"adv-1": {"score": 4, "my_vote": 0}}
+        assert client.get("/api/adventures").json()[0]["my_vote"] == 0
+        db.adventure_scores.assert_called_with(None)
+
+
+def test_adventure_vote_requires_account_valid_direction_and_adventure() -> None:
+    with (
+        patch.object(object_registry, "adventure_service") as service,
+        patch.object(object_registry, "db") as db,
+        patch.object(theaters, "get_current_user", return_value=None) as auth,
+        TestClient(app) as client,
+    ):
+        url = "/api/adventures/castle/vote"
+        assert client.post(url, json={"direction": "up"}).status_code == 401
+        auth.return_value = {"id": 7}
+        assert client.post(url, json={"direction": "other"}).status_code == 422
+        service.get_adventure.return_value = None
+        assert client.post(url, json={"direction": "up"}).status_code == 404
+        db.vote_on_adventure.assert_not_called()
+        service.get_adventure.return_value = {"id": "castle"}
+        db.vote_on_adventure.return_value = {"score": -2, "my_vote": -1}
+        response = client.post(url, json={"direction": "down", "user_id": 3})
+        assert response.json() == {"score": -2, "my_vote": -1}
+        db.vote_on_adventure.assert_called_once_with("castle", 7, -1)
 
 
 def test_get_adventure_endpoint_success_and_404():

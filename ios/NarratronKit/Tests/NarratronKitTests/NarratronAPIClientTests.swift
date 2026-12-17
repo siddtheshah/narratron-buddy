@@ -645,6 +645,26 @@ struct NarratronAPIClientTests {
         }
     }
 
+    @Test("Adventure voting submits an authenticated direction and reads the stored vote")
+    func voteOnAdventure() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        await client.setToken("vote-token")
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/adventures/the-trader/vote")
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer vote-token")
+            let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+            #expect(body == ["direction": "down"])
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"score":-2,"my_vote":-1}"#.utf8), response)
+        }
+        let result = try await client.voteOnAdventure(adventureID: "the-trader", direction: .down)
+        #expect(result.score == -2)
+        #expect(result.myVote == -1)
+    }
+
     @Test("Adventure catalog decodes age ratings, ios_recommended, and recommendation tags")
     func listAdventuresDecodesAgeRatingAndTags() async throws {
         let transport = StubHTTPTransport()
@@ -656,7 +676,7 @@ struct NarratronAPIClientTests {
             #expect(url.path == "/api/adventures")
             let body = """
             [
-                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13, "ios_recommended": false, "tags": ["History", "ios_recommended"]},
+                {"id": "the-trader", "title": "The Trader", "description": "Silk Road", "age_rating": 13, "ios_recommended": false, "tags": ["History", "ios_recommended"], "score": 5, "my_vote": 1},
                 {"id": "pantheon-of-hearts", "title": "Pantheon of Hearts", "description": "Dating Sim", "age_rating": 18, "ios_recommended": true},
                 {"id": "lesovik-station", "title": "Lesovik Station", "description": "Arctic Mystery", "age_rating": 13}
             ]
@@ -667,6 +687,10 @@ struct NarratronAPIClientTests {
 
         let adventures = try await client.listAdventures()
         #expect(adventures.count == 3)
+        #expect(adventures[0].votes.score == 5)
+        #expect(adventures[0].votes.myVote == 1)
+        #expect(adventures[2].votes.score == 0)
+        #expect(adventures[2].votes.myVote == 0)
         #expect(adventures[0].ageRating == 13)
         #expect(adventures[0].ageRatingBadgeText == "13+")
         #expect(adventures[0].iosRecommended == false)

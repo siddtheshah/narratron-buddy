@@ -31,6 +31,8 @@ function loadPreparedAdventuresHtml(headInject = ''): string {
 const SAMPLE_ADVENTURES: readonly AdventureSummary[] = [
   {
     id: 'starfall-station',
+    score: 2,
+    my_vote: 0,
     title: 'Starfall Station',
     description: 'Orbital mystery aboard a drifting research dock.',
     genre: 'Sci-Fi',
@@ -46,6 +48,8 @@ const SAMPLE_ADVENTURES: readonly AdventureSummary[] = [
   },
   {
     id: 'frost-fjord',
+    score: -1,
+    my_vote: -1,
     title: 'Frost Fjord',
     description: 'Cross the frozen sea in search of the Ash Spear.',
     genre: 'Norse Fantasy',
@@ -59,6 +63,8 @@ const SAMPLE_ADVENTURES: readonly AdventureSummary[] = [
   },
   {
     id: 'ashen-keep',
+    score: 0,
+    my_vote: 0,
     title: 'Ashen <img src=x onerror="window.__xssExecuted=true"> Keep',
     description: 'Gothic siege <script>window.__xssExecuted=true</script> story.',
     genre: 'Dark Fantasy',
@@ -82,7 +88,8 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
   expect(rawTemplate).not.toContain('onclick="selectTag(');
 
   let failCatalog = true;
-  const html = loadPreparedAdventuresHtml();
+  const html = loadPreparedAdventuresHtml("window.currentUser = {id: 7, username: 'adventurer'};");
+  const votes: string[] = [];
 
   await canvas.serveRoute(
     (url: URL) => url.origin === CANVAS_ORIGIN && !url.pathname.startsWith('/static/'),
@@ -96,6 +103,10 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
           return;
         }
         await route.fulfill({ json: SAMPLE_ADVENTURES });
+      } else if (pathname === '/api/adventures/starfall-station/vote') {
+        expect(route.request().method()).toBe('POST');
+        votes.push(route.request().postDataJSON().direction);
+        await route.fulfill({ json: { score: 3, my_vote: 1 } });
       } else if (pathname === '/api/adventures/starfall-station/cover') {
         await route.fulfill({ status: 404, body: 'missing' });
       } else if (pathname.startsWith('/api/adventures/') && pathname.endsWith('/cover')) {
@@ -125,7 +136,17 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
 
   // Missing cover falls back to placeholder, invalid date falls back to 'Recently Added'.
   await expect(page.locator('#card-starfall-station .card-cover-placeholder')).toBeVisible();
-  await expect(page.locator('#card-starfall-station .meta-pill')).toHaveCount(7);
+  await expect(page.locator('#card-starfall-station .meta-pill')).toHaveCount(4);
+  await expect(page.locator('#adventuresGrid')).not.toContainText(/Lore Docs|Soundtracks|Reference Visuals/);
+  const station = page.locator('#card-starfall-station');
+  const fjord = page.locator('#card-frost-fjord');
+  await expect(fjord.locator('output')).toHaveText('-1');
+  await expect(fjord.getByRole('button', { name: 'Downvote', pressed: true })).toBeDisabled();
+  await expect(station.locator('output')).toHaveText('2');
+  await station.getByRole('button', { name: 'Upvote' }).click();
+  await expect(station.locator('output')).toHaveText('3');
+  await expect(station.getByRole('button', { name: 'Downvote' })).toBeDisabled();
+  expect(votes).toEqual(['up']);
   await expect(page.locator('#card-starfall-station .meta-pill-age')).toHaveText('13+');
   await expect(page.locator('#card-starfall-station .meta-pill-age')).not.toHaveClass(/meta-pill-age-mature/);
   await expect(page.locator('#card-starfall-station .meta-pill-game')).toContainText('Game');
@@ -140,6 +161,7 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
 
   // Verify age rating remains visible in a mobile viewport.
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(station.locator('output')).toBeInViewport({ ratio: 1 });
   await expect(page.locator('#card-starfall-station .meta-pill-age')).toBeVisible();
   await expect(page.locator('#card-frost-fjord .meta-pill-age')).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -178,9 +200,11 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
   await expect(page.locator('#searchInput')).toHaveValue('');
   await expect(page.getByRole('button', { name: 'All Adventures', exact: true })).toHaveClass(/active/);
   await expect(page.locator('#adventuresGrid .card')).toHaveCount(3);
+  await expect(station.locator('output')).toHaveText('3');
+  await expect(station.getByRole('button', { name: 'Upvote', pressed: true })).toBeDisabled();
 });
 
-test('adventures Play Adventure prompts login if signed out, auto-resumes on auth, and handles deploy errors', async ({
+test('voting and playing prompt login, only play resumes automatically after login', async ({
   canvas,
   page,
 }) => {
@@ -229,12 +253,14 @@ test('adventures Play Adventure prompts login if signed out, auto-resumes on aut
   );
 
   await page.goto(`${CANVAS_ORIGIN}/adventures`);
+  await page.getByRole('button', { name: 'Downvote' }).click();
+  await expect(page.locator('output')).toHaveText('2');
   const playBtn = page.locator('#card-starfall-station').getByRole('button', { name: /Play Adventure/ });
   await playBtn.click();
 
   expect(
     await page.evaluate(() => (window as unknown as AdventuresTestWindow).__authModalTabs),
-  ).toEqual(['login']);
+  ).toEqual(['login', 'login']);
   expect(deployRequests).toEqual([]);
 
   // Completing login triggers pending deploy; failed deploy hides overlay and alerts.

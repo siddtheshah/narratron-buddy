@@ -587,6 +587,8 @@ private struct AdventureCatalogView: View {
     let onDeploy: (AdventureSummary) -> Void
 
     @State private var adventures: [AdventureSummary] = []
+    @State private var votingIDs: Set<String> = []
+    @State private var voteFailed = false
     @State private var showsOtherAdventures = false
     @State private var isLoading = true
     @State private var loadError: String?
@@ -637,11 +639,16 @@ private struct AdventureCatalogView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity)
             }
-            .refreshable { await loadAdventures() }
+            .refreshable { if votingIDs.isEmpty { await loadAdventures() } }
         }
         .navigationTitle("Adventures")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await loadAdventures() }
+        .task(id: sessionStore.currentUser?.id) { await loadAdventures() }
+        .alert("Couldn’t confirm your vote", isPresented: $voteFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Refresh the list or try again.")
+        }
     }
 
     private func adventureCard(_ adventure: AdventureSummary) -> some View {
@@ -696,6 +703,19 @@ private struct AdventureCatalogView: View {
                     .font(.subheadline)
                     .foregroundStyle(NarratronTheme.textMuted)
             }
+            HStack(spacing: 8) {
+                voteButton(.up, for: adventure)
+                Text("\(adventure.votes.score)")
+                    .font(.headline.monospacedDigit())
+                    .accessibilityLabel("Net score: \(adventure.votes.score)")
+                voteButton(.down, for: adventure)
+                if votingIDs.contains(adventure.id) {
+                    ProgressView()
+                } else if sessionStore.currentUser == nil {
+                    Text("Sign in to vote").font(.caption)
+                }
+            }
+            .disabled(isLoading || sessionStore.currentUser == nil || adventure.votes.myVote != 0 || votingIDs.contains(adventure.id))
             Button {
                 onDeploy(adventure)
             } label: {
@@ -716,12 +736,45 @@ private struct AdventureCatalogView: View {
         .narratronCard()
     }
 
+    private func voteButton(_ direction: AdventureVote, for adventure: AdventureSummary) -> some View {
+        let up = direction == .up
+        let selected = adventure.votes.myVote == (up ? 1 : -1)
+        return Button {
+            Task { await vote(direction, on: adventure) }
+        } label: {
+            Image(systemName: (up ? "arrow.up.circle" : "arrow.down.circle") + (selected ? ".fill" : ""))
+                .font(.title2)
+                .foregroundStyle(selected ? NarratronTheme.sceneAccent : NarratronTheme.textMuted)
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(up ? "Upvote" : "Downvote") \(adventure.name)")
+        .accessibilityHint("One final vote per adventure")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func vote(_ direction: AdventureVote, on adventure: AdventureSummary) async {
+        guard let userID = sessionStore.currentUser?.id, !isLoading,
+              votingIDs.insert(adventure.id).inserted else { return }
+        defer { votingIDs.remove(adventure.id) }
+        do {
+            let result = try await sessionStore.apiClient.voteOnAdventure(adventureID: adventure.id, direction: direction)
+            guard sessionStore.currentUser?.id == userID,
+                  let index = adventures.firstIndex(where: { $0.id == adventure.id }) else { return }
+            adventures[index].votes = result
+        } catch {
+            if !Task.isCancelled { voteFailed = true }
+        }
+    }
+
     private func loadAdventures() async {
         isLoading = true
         loadError = nil
         defer { isLoading = false }
         do {
-            adventures = try await sessionStore.apiClient.listAdventures()
+            let catalog = try await sessionStore.apiClient.listAdventures()
+            guard !Task.isCancelled else { return }
+            adventures = catalog
         } catch {
             if !Task.isCancelled { loadError = error.localizedDescription }
         }

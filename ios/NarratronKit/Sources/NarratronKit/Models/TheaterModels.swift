@@ -104,6 +104,20 @@ public struct ResolveJoinKeyResponse: Codable, Equatable, Sendable {
     }
 }
 
+public enum AdventureVote: String, Codable, Sendable {
+    case up, down
+}
+
+public struct AdventureScore: Codable, Equatable, Sendable {
+    public let score: Int
+    public let myVote: Int
+
+    enum CodingKeys: String, CodingKey {
+        case score
+        case myVote = "my_vote"
+    }
+}
+
 public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let name: String
@@ -111,6 +125,7 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
     public let coverURL: String?
     public let ageRating: Int
     public let iosRecommended: Bool
+    public var votes = AdventureScore(score: 0, myVote: 0)
     public let tags: [String]
 
     public var ageRatingBadgeText: String {
@@ -130,6 +145,8 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         case coverURL = "cover_url"
         case ageRating = "age_rating"
         case iosRecommended = "ios_recommended"
+        case score
+        case myVote = "my_vote"
         case tags
     }
 
@@ -173,6 +190,10 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         self.coverURL = try container.decodeIfPresent(String.self, forKey: .coverURL)
         self.ageRating = decodedAgeRating
         self.iosRecommended = try container.decodeIfPresent(Bool.self, forKey: .iosRecommended) ?? false
+        self.votes = AdventureScore(
+            score: try container.decodeIfPresent(Int.self, forKey: .score) ?? 0,
+            myVote: try container.decodeIfPresent(Int.self, forKey: .myVote) ?? 0
+        )
         self.tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
     }
 
@@ -184,6 +205,8 @@ public struct AdventureSummary: Codable, Equatable, Identifiable, Sendable {
         try container.encodeIfPresent(coverURL, forKey: .coverURL)
         try container.encode(ageRating, forKey: .ageRating)
         try container.encode(iosRecommended, forKey: .iosRecommended)
+        try container.encode(votes.score, forKey: .score)
+        try container.encode(votes.myVote, forKey: .myVote)
         try container.encode(tags, forKey: .tags)
     }
 }

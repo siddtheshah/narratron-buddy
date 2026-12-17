@@ -20,6 +20,12 @@ from storage.database import CloudPostgresDatabaseManager
 
 
 MIGRATIONS = (
+    """CREATE TABLE IF NOT EXISTS adventure_votes (
+        adventure_id TEXT NOT NULL,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        vote SMALLINT NOT NULL CHECK (vote IN (-1, 1)),
+        PRIMARY KEY (adventure_id, user_id)
+    )""",
     """CREATE TABLE IF NOT EXISTS app_store_account_tokens (
         user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         token TEXT NOT NULL UNIQUE

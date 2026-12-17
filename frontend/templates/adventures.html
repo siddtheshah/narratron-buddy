@@ -362,6 +362,7 @@
     }
 
     .card-meta-pills {
+      align-items: center;
       display: flex;
       gap: 0.5rem;
       flex-wrap: wrap;
@@ -369,6 +370,38 @@
       padding-top: 0.75rem;
       border-top: 1px solid rgba(255, 255, 255, 0.06);
     }
+
+    .adventure-votes {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid #ffffff24;
+      border-radius: 999px;
+      background: #0002;
+    }
+
+    .adventure-votes output {
+      min-width: 2ch;
+      text-align: center;
+      font-size: 0.9rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .adventure-votes button {
+      width: 2.25rem;
+      height: 2.25rem;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      color: #cbd5e1;
+      font-size: 1.25rem;
+      cursor: pointer;
+    }
+
+    .adventure-votes button:enabled:hover { background: #ffffff18; }
+    .adventure-votes button:disabled { cursor: default; color: #94a3b8; }
+    .adventure-votes button[aria-pressed="true"] { background: #4338ca; color: white; }
 
     .meta-pill {
       background: rgba(255, 255, 255, 0.04);

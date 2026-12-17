@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS friendships (
     CHECK (requester_id = user_low OR requester_id = user_high)
 );
 CREATE INDEX IF NOT EXISTS friendships_high_idx ON friendships(user_high);
+CREATE TABLE IF NOT EXISTS adventure_votes (
+    adventure_id TEXT NOT NULL,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    vote SMALLINT NOT NULL CHECK (vote IN (-1, 1)),
+    PRIMARY KEY (adventure_id, user_id)
+);
+
 CREATE TABLE IF NOT EXISTS user_blocks (
     blocker_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     blocked_user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
