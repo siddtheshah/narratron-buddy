@@ -57,36 +57,202 @@
             gap: 12px;
         }
 
-        .pricing-rate-row {
-            display: grid;
-            grid-template-columns: minmax(150px, 1.2fr) minmax(135px, 0.9fr) minmax(180px, 1.4fr);
-            gap: 12px;
+        #pricingModal .modal-card {
+            max-width: 820px;
+            width: 96%;
+            max-height: 92vh;
+            overflow-y: auto;
+            padding: 1.5rem;
+        }
+
+        .pricing-meta-bar {
+            display: flex;
             align-items: center;
-            padding: 0.75rem 1rem;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            background: rgba(15, 23, 42, 0.6);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            padding: 8px 12px;
+            border-radius: 10px;
+            margin-bottom: 1rem;
+            font-size: 0.8rem;
         }
 
-        .pricing-content-grid {
+        .pricing-card-grid {
             display: grid;
-            grid-template-columns: minmax(0, 1.15fr) minmax(340px, 0.85fr);
-            gap: 1.25rem;
-            align-items: start;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0.75rem;
+            margin-bottom: 1rem;
         }
 
-        .pricing-rates-column> :last-child,
-        .pricing-calculator {
-            margin-bottom: 0 !important;
+        .pricing-rate-card {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 0.55rem;
+            padding: 0.8rem 0.9rem;
+            background: rgba(15, 23, 42, 0.68);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 11px;
+            transition: border-color 0.15s ease, background 0.15s ease;
         }
 
-        @media (max-width: 900px) {
-            .pricing-content-grid {
-                grid-template-columns: 1fr;
+        .pricing-rate-card:hover,
+        .pricing-rate-card:focus-within {
+            border-color: rgba(129, 140, 248, 0.38);
+            background: rgba(20, 30, 52, 0.82);
+            z-index: 30;
+        }
+
+        .pricing-card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+        }
+
+        .pricing-card-title {
+            font-size: 0.84rem;
+            font-weight: 700;
+            line-height: 1.25;
+        }
+
+        .pricing-info-wrapper {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            flex-shrink: 0;
+        }
+
+        .pricing-info-btn {
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            border: 1px solid var(--text-muted);
+            background: transparent;
+            color: var(--text-secondary);
+            font-size: 0.7rem;
+            font-weight: 700;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            cursor: pointer;
+            line-height: 1;
+            transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+        }
+
+        .pricing-info-btn:hover,
+        .pricing-info-btn:focus-visible,
+        .pricing-info-wrapper:hover .pricing-info-btn {
+            color: var(--text-primary);
+            border-color: #818cf8;
+            background: rgba(129, 140, 248, 0.18);
+        }
+
+        .pricing-info-tooltip {
+            position: absolute;
+            top: calc(100% + 8px);
+            right: 0;
+            width: 225px;
+            background: #141923;
+            border: 1px solid rgba(129, 140, 248, 0.32);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.7);
+            border-radius: 8px;
+            padding: 0.65rem 0.75rem;
+            font-size: 0.76rem;
+            line-height: 1.45;
+            color: var(--text-secondary);
+            z-index: 40;
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+            transform: translateY(-4px);
+            transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s ease;
+        }
+
+        .pricing-info-wrapper:hover .pricing-info-tooltip,
+        .pricing-info-wrapper:focus-within .pricing-info-tooltip {
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+            transform: translateY(0);
+        }
+
+        .pricing-card-rate {
+            font-size: 1.02rem;
+            font-weight: 700;
+            color: #f8fafc;
+        }
+
+        .pricing-card-rate-unit {
+            font-size: 0.78rem;
+            font-weight: 500;
+            color: var(--text-secondary);
+        }
+
+        .pricing-card-input-wrap {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: #0b1120;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 7px;
+            padding: 4px 8px;
+            transition: border-color 0.15s ease;
+        }
+
+        .pricing-card-input-wrap:focus-within {
+            border-color: rgba(129, 140, 248, 0.6);
+        }
+
+        .pricing-card-input {
+            width: 100%;
+            min-width: 0;
+            background: transparent;
+            border: none;
+            outline: none;
+            color: #f8fafc;
+            font-family: inherit;
+            font-weight: 600;
+            font-size: 0.88rem;
+        }
+
+        .pricing-card-input-unit {
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .pricing-summary-bar {
+            background: rgba(30, 41, 59, 0.72);
+            border: 1px solid rgba(56, 189, 248, 0.3);
+            border-radius: 10px;
+            padding: 0.75rem 1rem;
+            margin-bottom: 1rem;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+        }
+
+        @media (max-width: 780px) {
+            .pricing-card-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
             }
         }
 
-        @media (max-width: 600px) {
-            .pricing-rate-row {
+        @media (max-width: 520px) {
+            .pricing-card-grid {
                 grid-template-columns: 1fr;
-                gap: 3px;
+            }
+
+            .pricing-summary-bar {
+                flex-direction: column;
+                align-items: flex-start;
             }
         }
 
@@ -1363,217 +1529,232 @@
 
     <!-- Pricing Information Modal -->
     <div class="modal-overlay" id="pricingModal">
-        <div class="modal-card" style="max-width: 1180px; width: 96%;">
+        <div class="modal-card">
             <div
-                style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 0.75rem;">
-                <div>
-                    <h3 style="margin: 0; font-size: 1.35rem; display: flex; align-items: center; gap: 8px;">
-                        🏷️ Pricing & Credit Rates
-                    </h3>
-                    <p style="margin: 4px 0 0 0; font-size: 0.8rem; color: var(--text-secondary);">
-                        Live rate information retrieved dynamically from Narratron Pricing Controller
-                    </p>
-                </div>
-                <button id="closePricingHeaderBtn" type="button"
+                style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 0.65rem;">
+                <h3 style="margin: 0; font-size: 1.25rem; display: flex; align-items: center; gap: 8px;">
+                    🏷️ Pricing &amp; Cost Estimator
+                </h3>
+                <button id="closePricingHeaderBtn" type="button" aria-label="Close pricing modal"
                     style="background: transparent; border: none; color: var(--text-muted); font-size: 1.25rem; cursor: pointer; padding: 4px 8px; border-radius: 6px;">&times;</button>
             </div>
 
-            <!-- Live Status & Refresh Header Bar -->
-            <div
-                style="display: flex; align-items: center; justify-content: space-between; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255,255,255,0.06); padding: 8px 14px; border-radius: 10px; margin-bottom: 1.25rem;">
-                <div
-                    style="display: flex; align-items: center; gap: 8px; font-size: 0.82rem; color: #34d399; font-weight: 500;">
+            <!-- Compact Live Status & Credit Exchange Bar -->
+            <div class="pricing-meta-bar">
+                <div style="display: flex; align-items: center; gap: 8px; color: #34d399; font-weight: 500;">
                     <span
                         style="width: 8px; height: 8px; background: #34d399; border-radius: 50%; display: inline-block; box-shadow: 0 0 8px #34d399;"></span>
                     <span id="pricingLiveStatusText">Live Rates Active</span>
-                    <span id="pricingLastUpdated"
-                        style="color: var(--text-muted); font-size: 0.75rem; margin-left: 6px;"></span>
+                    <span id="pricingLastUpdated" style="color: var(--text-muted); font-size: 0.74rem;"></span>
                 </div>
-                <button class="btn btn-secondary btn-sm" id="refreshPricingRatesBtn" type="button"
-                    style="padding: 4px 10px; font-size: 0.78rem; display: flex; align-items: center; gap: 4px;">
-                    🔄 Refresh Rates
-                </button>
+                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <span style="color: #c7d2fe; font-weight: 600;">
+                        💵 $1.00 = <span id="rateCreditsPerUsd">20.0</span> Cr
+                        <span style="color: var(--text-muted); font-weight: 400;">(1 Cr = <span id="rateUsdPerCredit">$0.05</span>)</span>
+                    </span>
+                    <button class="btn btn-secondary btn-sm" id="refreshPricingRatesBtn" type="button"
+                        style="padding: 3px 9px; font-size: 0.76rem; display: inline-flex; align-items: center; gap: 4px;">
+                        🔄 Refresh
+                    </button>
+                </div>
             </div>
 
-            <div class="pricing-content-grid">
-                <div class="pricing-rates-column">
-                    <!-- Credit exchange is account-level information, separate from usage rates. -->
-                    <div
-                        style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; background: rgba(30, 41, 59, 0.5); border: 1px solid rgba(129, 140, 248, 0.25); border-radius: 10px; padding: 0.75rem 1rem; margin-bottom: 1.25rem;">
-                        <div style="font-size: 0.85rem; font-weight: 700; color: #818cf8;">💵 Credit exchange</div>
-                        <div style="font-size: 1rem; font-weight: 700; color: #f8fafc;">$1.00 = <span
-                                id="rateCreditsPerUsd">20.0</span> Cr</div>
-                        <div style="font-size: 0.8rem; color: var(--text-secondary);">1 credit = <span
-                                id="rateUsdPerCredit">$0.05</span> USD</div>
-                    </div>
-
-                    <!-- Pricing rates: one compact row per billable capability. -->
-                    <div
-                        style="border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; overflow: hidden; margin-bottom: 1.25rem;">
-                        <div
-                            style="padding: 0.5rem 1rem; background: rgba(14, 116, 144, 0.12); border-bottom: 1px solid rgba(34, 211, 238, 0.25); color: #67e8f9; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;">
-                            🖥️ UI Updates
-                        </div>
-                        <div class="pricing-rate-row" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
-                            <div style="font-size: 0.85rem; font-weight: 700; color: #67e8f9;">🧩 Interactive canvas
-                                tools</div>
-                            <div style="font-size: 1rem; font-weight: 700; color: #f8fafc;"><span
-                                    id="rateInteractiveCanvas">0.25</span> Cr / use</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Agent-created interactive
-                                canvas controls (~<span id="rateInteractiveCanvasUsd">$0.01</span> / use)</div>
-                        </div>
-                        <div class="pricing-rate-row" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
-                            <div style="font-size: 0.85rem; font-weight: 700; color: #c084fc;">🤖 Live agent tool calls</div>
-                            <div style="font-size: 1rem; font-weight: 700; color: #f8fafc;"><span
-                                    id="rateLiveAgentToolCall">0.15</span> Cr / call</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Every live-agent tool call, including lookups and failed calls (~<span
-                                    id="rateLiveAgentToolCallUsd">$0.0075</span> / call). Generated assets carry additional charges.</div>
-                        </div>
-                        <div class="pricing-rate-row" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
-                            <div style="font-size: 0.85rem; font-weight: 700; color: #22d3ee;">🖼️ Image generation
+            <!-- Rate Cards Grid with Inline Calculator Inputs -->
+            <div class="pricing-card-grid" id="pricingCardGrid">
+                <div class="pricing-rate-card">
+                    <div class="pricing-card-header">
+                        <span class="pricing-card-title" style="color: #67e8f9;">🧩 Canvas tools</span>
+                        <div class="pricing-info-wrapper">
+                            <button type="button" class="pricing-info-btn" aria-label="Interactive canvas tools info"
+                                aria-describedby="tooltipInteractiveCanvas">i</button>
+                            <div class="pricing-info-tooltip" id="tooltipInteractiveCanvas" role="tooltip">
+                                Agent-created interactive canvas controls (~<span id="rateInteractiveCanvasUsd">$0.01</span> / use).
                             </div>
-                            <div style="font-size: 1rem; font-weight: 700; color: #f8fafc;"><span
-                                    id="rateImage">1.0</span> Cr / image</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Imagen / Flash scene images
-                                (~<span id="rateImageUsd">$0.05</span> / image)</div>
-                        </div>
-                        <div class="pricing-rate-row" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
-                            <div style="font-size: 0.85rem; font-weight: 700; color: #fb7185;">🎵 Music generation</div>
-                            <div style="font-size: 1rem; font-weight: 700; color: #f8fafc;"><span
-                                    id="rateMusic">2.0</span> Cr / track</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Lyria background tracks
-                                (~<span id="rateMusicUsd">$0.10</span> / track)</div>
-                        </div>
-                        <div class="pricing-rate-row" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
-                            <div style="font-size: 0.85rem; font-weight: 700; color: #f59e0b;">🔊 Sound effects</div>
-                            <div style="font-size: 1rem; font-weight: 700; color: #f8fafc;"><span
-                                    id="rateSoundEffect">0.2</span> Cr / use</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Live narration sound effects
-                                (~<span id="rateSoundEffectUsd">$0.01</span> / use)</div>
-                        </div>
-                        <div class="pricing-rate-row" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
-                            <div style="font-size: 0.85rem; font-weight: 700; color: #38bdf8;">🎬 Animation</div>
-                            <div style="font-size: 1rem; font-weight: 700; color: #f8fafc;"><span
-                                    id="rateLayeredAnimation">6.5</span> Cr / successful animation</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">All animation techniques
-                                (~<span id="rateLayeredAnimationUsd">$0.33</span> / animation)</div>
-                        </div>
-                        <div
-                            style="padding: 0.5rem 1rem; background: rgba(5, 150, 105, 0.12); border-bottom: 1px solid rgba(52, 211, 153, 0.25); color: #6ee7b7; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;">
-                            💾 Storage
-                        </div>
-                        <div class="pricing-rate-row" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
-                            <div style="font-size: 0.85rem; font-weight: 700; color: #34d399;">💾 Persistent storage
-                            </div>
-                            <div style="font-size: 1rem; font-weight: 700; color: #f8fafc;"><span
-                                    id="rateStorageDaily">0.033</span> Cr / GB / day</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Daily storage rate for persistent theaters past 50 MB</div>
-                        </div>
-                        <div
-                            style="padding: 0.5rem 1rem; background: rgba(124, 58, 237, 0.12); border-bottom: 1px solid rgba(168, 85, 247, 0.25); color: #d8b4fe; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;">
-                            🗺️ Adventure Mode
-                        </div>
-                        <div class="pricing-rate-row" style="border-bottom: 1px solid rgba(255,255,255,0.08);">
-                            <div style="font-size: 0.85rem; font-weight: 700; color: #d8b4fe;">📖 Story planning</div>
-                            <div style="font-size: 1rem; font-weight: 700; color: #f8fafc;"><span
-                                    id="rateStoryPlanning">0.5</span> Cr / turn</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Each completed player action
-                                resolved by the story planner (~<span id="rateStoryPlanningUsd">$0.03</span> / turn)
-                            </div>
-                        </div>
-                        <div class="pricing-rate-row">
-                            <div style="font-size: 0.85rem; font-weight: 700; color: #fbbf24;">🗣️ Character voicing
-                            </div>
-                            <div style="font-size: 1rem; font-weight: 700; color: #f8fafc;"><span
-                                    id="rateCharacterVoicing">0.25</span> Cr / turn</div>
-                            <div style="font-size: 0.8rem; color: var(--text-secondary);">Seed Speech NPC dialogue
-                                (~<span id="rateCharacterVoicingUsd">$0.01</span> / turn)</div>
                         </div>
                     </div>
+                    <div class="pricing-card-rate">
+                        <span id="rateInteractiveCanvas">0.25</span> <span class="pricing-card-rate-unit">Cr / use</span>
+                    </div>
+                    <label class="pricing-card-input-wrap" aria-label="Canvas tool uses">
+                        <input type="number" class="pricing-card-input" id="calcInteractiveCanvasInput" min="0" max="1000" step="1" value="0">
+                        <span class="pricing-card-input-unit">uses</span>
+                    </label>
                 </div>
 
-                <!-- Interactive Session Cost Estimator -->
-                <div class="pricing-calculator"
-                    style="background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; padding: 1.1rem; margin-bottom: 1.25rem;">
-                    <div
-                        style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.85rem;">
-                        <div
-                            style="font-size: 0.85rem; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.5px;">
-                            🧮 Interactive Session Cost Calculator
-                        </div>
-                        <span style="font-size: 0.75rem; color: var(--text-muted);">Calculated live via API</span>
-                    </div>
-
-                    <div
-                        style="display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 10px; margin-bottom: 1rem;">
-                        <div>
-                            <label
-                                style="font-size: 0.75rem; font-weight: 600; color: #d8b4fe; display: block; margin-bottom: 4px;">Story
-                                Turns</label>
-                            <input type="number" id="calcStoryTurnsInput" min="0" max="1000" step="1" value="0"
-                                style="width: 100%; background: #0f172a; border: 1px solid rgba(168,85,247,0.35); border-radius: 6px; padding: 6px 10px; color: white; font-weight: 600; font-size: 0.9rem;">
-                        </div>
-                        <div style="display: flex; flex-direction: column; justify-content: flex-end;">
-                            <label
-                                style="font-size: 0.75rem; font-weight: 600; color: #fbbf24; display: flex; align-items: center; gap: 7px; min-height: 34px; cursor: pointer;">
-                                <input type="checkbox" id="calcCharacterVoicingInput"
-                                    style="accent-color: #fbbf24; width: 16px; height: 16px; cursor: pointer;">
-                                Character voicing
-                            </label>
-                        </div>
-                        <div>
-                            <label
-                                style="font-size: 0.75rem; font-weight: 600; color: #67e8f9; display: block; margin-bottom: 4px;">Canvas
-                                Tool Uses</label>
-                            <input type="number" id="calcInteractiveCanvasInput" min="0" max="1000" step="1" value="0"
-                                style="width: 100%; background: #0f172a; border: 1px solid rgba(34,211,238,0.35); border-radius: 6px; padding: 6px 10px; color: white; font-weight: 600; font-size: 0.9rem;">
-                        </div>
-                        <div>
-                            <label
-                                style="font-size: 0.75rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 4px;">Live agent
-                                tool calls</label>
-                            <input type="number" id="calcToolCallsInput" min="0" step="1" value="100"
-                                style="width: 100%; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 6px 10px; color: white; font-weight: 600; font-size: 0.9rem;">
-                        </div>
-                        <div>
-                            <label
-                                style="font-size: 0.75rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 4px;">Images
-                                Created</label>
-                            <input type="number" id="calcImagesInput" min="0" max="100" step="1" value="10"
-                                style="width: 100%; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 6px 10px; color: white; font-weight: 600; font-size: 0.9rem;">
-                        </div>
-                        <div>
-                            <label
-                                style="font-size: 0.75rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 4px;">Music
-                                Tracks</label>
-                            <input type="number" id="calcMusicInput" min="0" max="50" step="1" value="2"
-                                style="width: 100%; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 6px 10px; color: white; font-weight: 600; font-size: 0.9rem;">
-                        </div>
-                        <div>
-                            <label
-                                style="font-size: 0.75rem; font-weight: 600; color: #94a3b8; display: block; margin-bottom: 4px;">Storage
-                                (GB)</label>
-                            <input type="number" id="calcStorageInput" min="0" max="50" step="0.5" value="1.0"
-                                style="width: 100%; background: #0f172a; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 6px 10px; color: white; font-weight: 600; font-size: 0.9rem;">
-                        </div>
-                    </div>
-
-                    <div
-                        style="background: rgba(30, 41, 59, 0.7); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 10px; padding: 0.85rem 1rem; display: flex; align-items: center; justify-content: space-between;">
-                        <div>
-                            <div
-                                style="font-size: 0.75rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 600;">
-                                Estimated Session Cost</div>
-                            <div style="font-size: 0.8rem; color: var(--text-muted);" id="calcBreakdownText">100 live-agent
-                                tool calls +
-                                10 images + 2 music tracks + 0 story turns + 1.0 GB/mo</div>
-                        </div>
-                        <div style="text-align: right;">
-                            <div style="font-size: 1.35rem; font-weight: 800; color: #34d399;" id="calcTotalCredits">Calculating…</div>
-                            <div style="font-size: 0.82rem; color: var(--text-secondary);" id="calcTotalUsd">
+                <div class="pricing-rate-card">
+                    <div class="pricing-card-header">
+                        <span class="pricing-card-title" style="color: #c084fc;">🤖 Agent tool calls</span>
+                        <div class="pricing-info-wrapper">
+                            <button type="button" class="pricing-info-btn" aria-label="Live agent tool calls info"
+                                aria-describedby="tooltipLiveAgentToolCall">i</button>
+                            <div class="pricing-info-tooltip" id="tooltipLiveAgentToolCall" role="tooltip">
+                                Every live-agent tool call, including lookups and failed calls (~<span id="rateLiveAgentToolCallUsd">$0.0075</span> / call). Generated assets carry additional charges.
                             </div>
                         </div>
                     </div>
+                    <div class="pricing-card-rate">
+                        <span id="rateLiveAgentToolCall">0.15</span> <span class="pricing-card-rate-unit">Cr / call</span>
+                    </div>
+                    <label class="pricing-card-input-wrap" aria-label="Live agent tool calls">
+                        <input type="number" class="pricing-card-input" id="calcToolCallsInput" min="0" step="1" value="100">
+                        <span class="pricing-card-input-unit">calls</span>
+                    </label>
+                </div>
+
+                <div class="pricing-rate-card">
+                    <div class="pricing-card-header">
+                        <span class="pricing-card-title" style="color: #22d3ee;">🖼️ Image generation</span>
+                        <div class="pricing-info-wrapper">
+                            <button type="button" class="pricing-info-btn" aria-label="Image generation info"
+                                aria-describedby="tooltipImage">i</button>
+                            <div class="pricing-info-tooltip" id="tooltipImage" role="tooltip">
+                                Imagen / Flash scene images (~<span id="rateImageUsd">$0.05</span> / image).
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pricing-card-rate">
+                        <span id="rateImage">1.0</span> <span class="pricing-card-rate-unit">Cr / image</span>
+                    </div>
+                    <label class="pricing-card-input-wrap" aria-label="Images created">
+                        <input type="number" class="pricing-card-input" id="calcImagesInput" min="0" max="100" step="1" value="10">
+                        <span class="pricing-card-input-unit">images</span>
+                    </label>
+                </div>
+
+                <div class="pricing-rate-card">
+                    <div class="pricing-card-header">
+                        <span class="pricing-card-title" style="color: #fb7185;">🎵 Music generation</span>
+                        <div class="pricing-info-wrapper">
+                            <button type="button" class="pricing-info-btn" aria-label="Music generation info"
+                                aria-describedby="tooltipMusic">i</button>
+                            <div class="pricing-info-tooltip" id="tooltipMusic" role="tooltip">
+                                Lyria background tracks (~<span id="rateMusicUsd">$0.10</span> / track).
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pricing-card-rate">
+                        <span id="rateMusic">2.0</span> <span class="pricing-card-rate-unit">Cr / track</span>
+                    </div>
+                    <label class="pricing-card-input-wrap" aria-label="Music tracks">
+                        <input type="number" class="pricing-card-input" id="calcMusicInput" min="0" max="50" step="1" value="2">
+                        <span class="pricing-card-input-unit">tracks</span>
+                    </label>
+                </div>
+
+                <div class="pricing-rate-card">
+                    <div class="pricing-card-header">
+                        <span class="pricing-card-title" style="color: #f59e0b;">🔊 Sound effects</span>
+                        <div class="pricing-info-wrapper">
+                            <button type="button" class="pricing-info-btn" aria-label="Sound effects info"
+                                aria-describedby="tooltipSoundEffect">i</button>
+                            <div class="pricing-info-tooltip" id="tooltipSoundEffect" role="tooltip">
+                                Live narration sound effects (~<span id="rateSoundEffectUsd">$0.01</span> / use).
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pricing-card-rate">
+                        <span id="rateSoundEffect">0.2</span> <span class="pricing-card-rate-unit">Cr / use</span>
+                    </div>
+                    <label class="pricing-card-input-wrap" aria-label="Sound effects used">
+                        <input type="number" class="pricing-card-input" id="calcSoundEffectsInput" min="0" max="1000" step="1" value="0">
+                        <span class="pricing-card-input-unit">uses</span>
+                    </label>
+                </div>
+
+                <div class="pricing-rate-card">
+                    <div class="pricing-card-header">
+                        <span class="pricing-card-title" style="color: #38bdf8;">🎬 Animation</span>
+                        <div class="pricing-info-wrapper">
+                            <button type="button" class="pricing-info-btn" aria-label="Animation info"
+                                aria-describedby="tooltipAnimation">i</button>
+                            <div class="pricing-info-tooltip" id="tooltipAnimation" role="tooltip">
+                                All animation techniques, billed per successful animation (~<span id="rateLayeredAnimationUsd">$0.33</span> / animation).
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pricing-card-rate">
+                        <span id="rateLayeredAnimation">6.5</span> <span class="pricing-card-rate-unit">Cr / anim</span>
+                    </div>
+                    <label class="pricing-card-input-wrap" aria-label="Animations created">
+                        <input type="number" class="pricing-card-input" id="calcAnimationsInput" min="0" max="100" step="1" value="0">
+                        <span class="pricing-card-input-unit">anims</span>
+                    </label>
+                </div>
+
+                <div class="pricing-rate-card">
+                    <div class="pricing-card-header">
+                        <span class="pricing-card-title" style="color: #34d399;">💾 Storage</span>
+                        <div class="pricing-info-wrapper">
+                            <button type="button" class="pricing-info-btn" aria-label="Persistent storage info"
+                                aria-describedby="tooltipStorage">i</button>
+                            <div class="pricing-info-tooltip" id="tooltipStorage" role="tooltip">
+                                Daily storage rate for persistent theaters past 50 MB. Estimate calculates 30 days.
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pricing-card-rate">
+                        <span id="rateStorageDaily">0.033</span> <span class="pricing-card-rate-unit">Cr / GB / day</span>
+                    </div>
+                    <label class="pricing-card-input-wrap" aria-label="Storage in GB per month">
+                        <input type="number" class="pricing-card-input" id="calcStorageInput" min="0" max="50" step="0.5" value="1.0">
+                        <span class="pricing-card-input-unit">GB / mo</span>
+                    </label>
+                </div>
+
+                <div class="pricing-rate-card">
+                    <div class="pricing-card-header">
+                        <span class="pricing-card-title" style="color: #d8b4fe;">📖 Story planning</span>
+                        <div class="pricing-info-wrapper">
+                            <button type="button" class="pricing-info-btn" aria-label="Story planning info"
+                                aria-describedby="tooltipStoryPlanning">i</button>
+                            <div class="pricing-info-tooltip" id="tooltipStoryPlanning" role="tooltip">
+                                Adventure Mode: each completed player action resolved by the story planner (~<span id="rateStoryPlanningUsd">$0.03</span> / turn).
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pricing-card-rate">
+                        <span id="rateStoryPlanning">0.5</span> <span class="pricing-card-rate-unit">Cr / turn</span>
+                    </div>
+                    <label class="pricing-card-input-wrap" aria-label="Story turns">
+                        <input type="number" class="pricing-card-input" id="calcStoryTurnsInput" min="0" max="1000" step="1" value="0">
+                        <span class="pricing-card-input-unit">turns</span>
+                    </label>
+                </div>
+
+                <div class="pricing-rate-card">
+                    <div class="pricing-card-header">
+                        <span class="pricing-card-title" style="color: #fbbf24;">🗣️ Character voicing</span>
+                        <div class="pricing-info-wrapper">
+                            <button type="button" class="pricing-info-btn" aria-label="Character voicing info"
+                                aria-describedby="tooltipCharacterVoicing">i</button>
+                            <div class="pricing-info-tooltip" id="tooltipCharacterVoicing" role="tooltip">
+                                Adventure Mode: Seed Speech NPC dialogue (~<span id="rateCharacterVoicingUsd">$0.01</span> / turn).
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pricing-card-rate">
+                        <span id="rateCharacterVoicing">0.25</span> <span class="pricing-card-rate-unit">Cr / turn</span>
+                    </div>
+                    <label class="pricing-card-input-wrap" aria-label="Character voiced turns">
+                        <input type="number" class="pricing-card-input" id="calcCharacterVoicingInput" min="0" max="1000" step="1" value="0">
+                        <span class="pricing-card-input-unit">turns</span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Live Cost Estimate Summary -->
+            <div class="pricing-summary-bar">
+                <div>
+                    <div style="font-size: 0.72rem; color: var(--text-secondary); text-transform: uppercase; font-weight: 700; letter-spacing: 0.05em;">
+                        Estimated Session Cost
+                    </div>
+                    <div style="font-size: 0.78rem; color: var(--text-muted);" id="calcBreakdownText">
+                        100 tool calls + 10 images + 2 tracks + 1 GB/mo
+                    </div>
+                </div>
+                <div style="text-align: right; flex-shrink: 0;">
+                    <div style="font-size: 1.3rem; font-weight: 800; color: #34d399;" id="calcTotalCredits">Calculating…</div>
+                    <div style="font-size: 0.8rem; color: var(--text-secondary);" id="calcTotalUsd"></div>
                 </div>
             </div>
 

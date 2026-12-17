@@ -905,6 +905,8 @@ export function initializeTheaterCreation(): TheaterCreationController | null {
     const toolCallsInput = getInput('calcToolCallsInput');
     const imagesInput = getInput('calcImagesInput');
     const musicInput = getInput('calcMusicInput');
+    const soundEffectsInput = getInput('calcSoundEffectsInput');
+    const animationsInput = getInput('calcAnimationsInput');
     const storyTurnsInput = getInput('calcStoryTurnsInput');
     const characterVoicingInput = getInput('calcCharacterVoicingInput');
     const interactiveCanvasInput = getInput('calcInteractiveCanvasInput');
@@ -912,21 +914,28 @@ export function initializeTheaterCreation(): TheaterCreationController | null {
 
     if (!toolCallsInput || !imagesInput || !storageInput) return;
 
-    const toolCalls = parseInt(toolCallsInput.value, 10) || 0;
-    const images = parseInt(imagesInput.value, 10) || 0;
-    const music = musicInput ? parseInt(musicInput.value, 10) || 0 : 0;
-    const storyTurns = storyTurnsInput ? parseInt(storyTurnsInput.value, 10) || 0 : 0;
-    const voicedTurns = characterVoicingInput?.checked ? storyTurns : 0;
-    const interactiveCanvasUses = interactiveCanvasInput
-      ? parseInt(interactiveCanvasInput.value, 10) || 0
-      : 0;
-    const storageGb = parseFloat(storageInput.value) || 0;
+    const parseNonNegInt = (input: HTMLInputElement | null): number =>
+      Math.max(0, parseInt(input?.value ?? '0', 10) || 0);
+    const parseNonNegFloat = (input: HTMLInputElement | null): number =>
+      Math.max(0, parseFloat(input?.value ?? '0') || 0);
+
+    const toolCalls = parseNonNegInt(toolCallsInput);
+    const images = parseNonNegInt(imagesInput);
+    const music = parseNonNegInt(musicInput);
+    const soundEffects = parseNonNegInt(soundEffectsInput);
+    const animations = parseNonNegInt(animationsInput);
+    const storyTurns = parseNonNegInt(storyTurnsInput);
+    const voicedTurns = parseNonNegInt(characterVoicingInput);
+    const interactiveCanvasUses = parseNonNegInt(interactiveCanvasInput);
+    const storageGb = parseNonNegFloat(storageInput);
 
     try {
       const queryParams = new URLSearchParams({
         live_agent_tool_calls: String(toolCalls),
         images_created: String(images),
         music_created: String(music),
+        sound_effects_used: String(soundEffects),
+        layered_animations_created: String(animations),
         story_plans: String(storyTurns),
         character_voiced_turns: String(voicedTurns),
         interactive_canvas_used: String(interactiveCanvasUses),
@@ -948,8 +957,18 @@ export function initializeTheaterCreation(): TheaterCreationController | null {
         if (totalUsdEl) totalUsdEl.innerText = `~$${totalUsd.toFixed(2)} USD`;
         const breakdownEl = getEl('calcBreakdownText');
         if (breakdownEl) {
-          const voicingDetail = voicedTurns ? ' + character voicing' : '';
-          breakdownEl.innerText = `${toolCalls} live-agent tool calls + ${images} images + ${music} music tracks + ${storyTurns} story turns${voicingDetail} + ${interactiveCanvasUses} canvas tool uses + ${storageGb} GB/mo`;
+          const parts: string[] = [];
+          if (interactiveCanvasUses > 0) parts.push(`${interactiveCanvasUses} canvas`);
+          if (toolCalls > 0) parts.push(`${toolCalls} tool calls`);
+          if (images > 0) parts.push(`${images} images`);
+          if (music > 0) parts.push(`${music} tracks`);
+          if (soundEffects > 0) parts.push(`${soundEffects} SFX`);
+          if (animations > 0) parts.push(`${animations} anims`);
+          if (storyTurns > 0) parts.push(`${storyTurns} story turns`);
+          if (voicedTurns > 0) parts.push(`${voicedTurns} voiced turns`);
+          if (storageGb > 0) parts.push(`${storageGb} GB/mo`);
+          breakdownEl.innerText =
+            parts.length > 0 ? parts.join(' + ') : 'Enter quantities above to estimate cost';
         }
       }
     } catch (error: unknown) {
@@ -1128,19 +1147,19 @@ export function initializeTheaterCreation(): TheaterCreationController | null {
 
   for (const calcInputId of [
     'calcStoryTurnsInput',
+    'calcCharacterVoicingInput',
     'calcInteractiveCanvasInput',
     'calcToolCallsInput',
     'calcImagesInput',
     'calcMusicInput',
+    'calcSoundEffectsInput',
+    'calcAnimationsInput',
     'calcStorageInput',
   ]) {
     getEl(calcInputId)?.addEventListener('input', () => {
       void calculateLivePricingEstimate();
     });
   }
-  getEl('calcCharacterVoicingInput')?.addEventListener('change', () => {
-    void calculateLivePricingEstimate();
-  });
 
   window.addEventListener('narratron:auth-changed', (event: Event) => {
     const detail = event instanceof CustomEvent ? event.detail : undefined;

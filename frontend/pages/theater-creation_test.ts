@@ -29,6 +29,7 @@ interface DeployRouteState {
   deletedTheaters: string[];
   deployments: Record<string, string>[];
   fetchLog: Array<{ type: 'stop_agent' | 'delete_theater'; url: string }>;
+  pricingQueries: Record<string, string>[];
 }
 
 function buildPreMergeSharedShim(filename: string): string {
@@ -156,6 +157,7 @@ async function setupDeployHarness(
     deletedTheaters: [],
     deployments: [],
     fetchLog: [],
+    pricingQueries: [],
   };
 
   await canvas.serveRoute(
@@ -224,19 +226,44 @@ async function setupDeployHarness(
         state.theaters = state.theaters.filter((t) => t.theater_id !== theaterId);
         await route.fulfill({ json: { status: 'ok', theater_id: theaterId } });
       } else if (pathname === '/api/pricing') {
+        const params = Object.fromEntries(url.searchParams.entries());
+        if (Object.keys(params).length > 0) {
+          state.pricingQueries.push(params);
+        }
+        const toolCalls = Number(params.live_agent_tool_calls ?? 0);
+        const images = Number(params.images_created ?? 0);
+        const music = Number(params.music_created ?? 0);
+        const soundEffects = Number(params.sound_effects_used ?? 0);
+        const animations = Number(params.layered_animations_created ?? 0);
+        const storyPlans = Number(params.story_plans ?? 0);
+        const voicedTurns = Number(params.character_voiced_turns ?? 0);
+        const canvasUses = Number(params.interactive_canvas_used ?? 0);
+        const gbAmount = Number(params.gb_amount ?? 0);
+        const days = Number(params.days ?? 30);
+        const usageCredits =
+          toolCalls * 0.1 +
+          images * 4.0 +
+          music * 2.0 +
+          soundEffects * 0.2 +
+          animations * 6.5 +
+          storyPlans * 0.5 +
+          voicedTurns * 0.25 +
+          canvasUses * 0.25;
+        const storageCredits = gbAmount * days * 0.1;
         await route.fulfill({
           json: {
+            credits_per_usd: 20.0,
             usd_per_credit: 0.05,
             live_agent_tool_call_credit_rate: 0.1,
-            story_plan_credit_rate: 1.0,
-            character_voiced_turn_credit_rate: 0.5,
-            interactive_canvas_credit_rate: 1.0,
+            story_planning_credit_rate: 0.5,
+            character_voicing_turn_credit_rate: 0.25,
+            interactive_canvas_tool_credit_rate: 0.25,
             image_credit_rate: 4.0,
             music_credit_rate: 2.0,
             sound_effect_credit_rate: 0.2,
             layered_animation_credit_rate: 6.5,
             storage_gb_daily_rate: 0.1,
-            calculation: { usage_credits: 10, storage_credits: 3 },
+            calculation: { usage_credits: usageCredits, storage_credits: storageCredits },
           },
         });
       } else {
@@ -594,4 +621,65 @@ test('adventure preset preview shows Game and age rating indicators from metadat
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('#presetCardPills .preset-age-rating')).toBeVisible();
+});
+
+test('pricing modal uses rate card grid with hover info tooltips and inline calculation', async ({
+  canvas,
+  page,
+}) => {
+  const { state } = await setupDeployHarness(canvas, page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  await page.evaluate(() => window.openPricingModal?.());
+  await expect(page.locator('#pricingModal')).toHaveClass('modal-overlay active');
+
+  // Separate calculator panel and verbose list rows are removed.
+  await expect(page.locator('.pricing-calculator')).toHaveCount(0);
+  await expect(page.locator('.pricing-rate-row')).toHaveCount(0);
+
+  // All 9 rate cards render in a 3-column grid on desktop.
+  const cards = page.locator('#pricingCardGrid .pricing-rate-card');
+  await expect(cards).toHaveCount(9);
+  const box0 = await cards.nth(0).boundingBox();
+  const box1 = await cards.nth(1).boundingBox();
+  const box2 = await cards.nth(2).boundingBox();
+  const box3 = await cards.nth(3).boundingBox();
+  expect(box0).not.toBeNull();
+  expect(box1).not.toBeNull();
+  expect(box2).not.toBeNull();
+  expect(box3).not.toBeNull();
+  if (box0 && box1 && box2 && box3) {
+    expect(Math.abs(box0.y - box1.y)).toBeLessThanOrEqual(4);
+    expect(Math.abs(box1.y - box2.y)).toBeLessThanOrEqual(4);
+    expect(box0.x).toBeLessThan(box1.x);
+    expect(box1.x).toBeLessThan(box2.x);
+    expect(box3.y).toBeGreaterThan(box0.y);
+  }
+
+  // Extra detail tooltips stay hidden until hovering the info button.
+  const imageTooltip = page.locator('#tooltipImage');
+  await expect(imageTooltip).not.toBeVisible();
+  await page.getByRole('button', { name: 'Image generation info' }).hover();
+  await expect(imageTooltip).toBeVisible();
+  await expect(imageTooltip).toContainText('Imagen / Flash scene images');
+
+  // Entering quantities directly on the rate cards updates the live estimate.
+  await expect(page.locator('#calcTotalCredits')).toHaveText('⚡ 57.0 Cr');
+  await page.locator('#calcSoundEffectsInput').fill('5');
+  await page.locator('#calcAnimationsInput').fill('2');
+  await page.locator('#calcCharacterVoicingInput').fill('4');
+
+  await expect.poll(() => {
+    const latest = state.pricingQueries[state.pricingQueries.length - 1];
+    return latest
+      ? `${latest.sound_effects_used}:${latest.layered_animations_created}:${latest.character_voiced_turns}`
+      : '';
+  }).toBe('5:2:4');
+
+  // 57.0 + (5 * 0.2 = 1.0) + (2 * 6.5 = 13.0) + (4 * 0.25 = 1.0) = 72.0 Cr
+  await expect(page.locator('#calcTotalCredits')).toHaveText('⚡ 72.0 Cr');
+  await expect(page.locator('#calcTotalUsd')).toHaveText('~$3.60 USD');
+  await expect(page.locator('#calcBreakdownText')).toContainText('5 SFX');
+  await expect(page.locator('#calcBreakdownText')).toContainText('2 anims');
+  await expect(page.locator('#calcBreakdownText')).toContainText('4 voiced turns');
 });
