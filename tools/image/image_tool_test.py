@@ -379,6 +379,49 @@ class TestImageTools(BaseTestCase):
         self.assertIn("Error", tools.show_image(path))
 
     @patch("tools.image.image_tool.get_image_provider")
+    def test_prompt_tags_format_scene_and_character_references_in_brackets(
+        self, mock_get_provider: MagicMock
+    ) -> None:
+        theater = self.manager.theater("tagged_scene_and_character")
+        (theater.characters_dir() / "Arthur Modella").mkdir(parents=True)
+        Image.new("RGB", (8, 8), "green").save(theater.characters_dir() / "Arthur Modella" / "1.png")
+        (theater.scenes_dir() / "Moonlit Pier").mkdir(parents=True)
+        Image.new("RGB", (8, 8), "blue").save(theater.scenes_dir() / "Moonlit Pier" / "1.webp", "WEBP")
+        reference_manager = ReferenceManager(
+            theater,
+            text_response_provider=MagicMock(spec=TextResponseProvider),
+            story_state=StoryState(),
+        )
+        provider = mock_get_provider.return_value
+        provider.generate.return_value = self._provider_result()
+        tools = self.make_image_tools(
+            self.config,
+            theater_id=theater.theater_id,
+            theater_manager=self.manager,
+            reference_manager=reference_manager,
+        )
+        prompt = "<Arthur Modella> stands at <Moonlit Pier>."
+        tools.create_image(prompt, image_name="pier_arrival", display=True)
+        tools.join_generation()
+
+        visual = tools.canvas_manager.visual
+        self.assertIsNotNone(visual)
+        self.assertIn("References: <Arthur Modella>, <Moonlit Pier>", visual.shown_image_prompt)
+        self.assertNotIn("1.webp", visual.shown_image_prompt)
+        self.assertNotIn("1.png", visual.shown_image_prompt)
+
+        payload_prompt = str(visual.payload().get("prompt") or "")
+        self.assertIn("References: <Arthur Modella>, <Moonlit Pier>", payload_prompt)
+        self.assertNotIn("1.webp", payload_prompt)
+
+        image_files = list(theater.image_artifacts_dir().glob("*.webp"))
+        self.assertEqual(len(image_files), 1)
+        from utils.image_utils import extract_image_prompt
+        metadata = extract_image_prompt(str(image_files[0]))
+        self.assertIn("References: <Arthur Modella>, <Moonlit Pier>", metadata)
+        self.assertNotIn("1.webp", metadata)
+
+    @patch("tools.image.image_tool.get_image_provider")
     def test_pinned_canvas_blocks_image_generation_and_display(self, mock_get_provider):
         tools = self.make_image_tools(self.config, theater_id="pinned", theater_manager=self.manager)
         tools.visual.set_pinned(True)

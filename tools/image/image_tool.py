@@ -386,15 +386,17 @@ class ImageTools(BaseTools):
                         filepath = os.path.join(out_folder, filename)
                          
                         ref_names: list[str] = []
-                        character_names = {
-                            re.sub(r"[\W_]+", " ", name).strip().casefold(): name
-                            for name in self.reference_manager.available_character_images()
-                        } if self.reference_manager is not None else {}
+                        named_references: dict[str, str] = {}
+                        if self.reference_manager is not None:
+                            for name in self.reference_manager.available_scene_images():
+                                named_references[re.sub(r"[\W_]+", " ", name).strip().casefold()] = name
+                            for name in self.reference_manager.available_character_images():
+                                named_references[re.sub(r"[\W_]+", " ", name).strip().casefold()] = name
                         for ref in provider_references:
                             ref_name = ref.name.strip()
-                            character_name = character_names.get(re.sub(r"[\W_]+", " ", ref.label or "").strip().casefold())
-                            if character_name is not None:
-                                ref_name = f"<{character_name}>"
+                            matched_name = named_references.get(re.sub(r"[\W_]+", " ", ref.label or "").strip().casefold())
+                            if matched_name is not None:
+                                ref_name = f"<{matched_name}>"
                             if ref_name and ref_name not in ref_names:
                                 ref_names.append(ref_name)
 
