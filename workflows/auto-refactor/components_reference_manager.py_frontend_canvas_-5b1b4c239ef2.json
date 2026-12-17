@@ -1,0 +1,20 @@
+{
+  "findings_pushed": true,
+  "last_run_head_sha": "18e0beedb9fde0b64467cb9a2bf8640bc56f5dad",
+  "outcome": "findings_pushed",
+  "recorded_at": "2026-12-17T00:49:44Z",
+  "schema_version": 1,
+  "scope_key": "components_reference_manager.py_frontend_canvas_-5b1b4c239ef2",
+  "summary": "Live asset handles and canvas titles https://github.com/siddtheshah/narratron-buddy/pull/6",
+  "target_scope": [
+    "components/reference_manager.py",
+    "frontend/canvas/asset-manager.ts",
+    "frontend/canvas/asset-manager_test.ts",
+    "services/live_agent.py",
+    "tools/music_tool.py",
+    "tools/music_tool_test.py",
+    "tools/reference_tool.py",
+    "tools/reference_tool_test.py"
+  ],
+  "workflow": "auto-refactor"
+}
