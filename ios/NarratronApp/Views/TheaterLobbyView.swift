@@ -821,7 +821,7 @@ private struct AdventureCatalogView: View {
                 Capsule()
                     .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
             )
-            .disabled(isLoading || sessionStore.currentUser == nil || adventure.votes.myVote != 0 || votingIDs.contains(adventure.id))
+            .disabled(isLoading || sessionStore.currentUser == nil || votingIDs.contains(adventure.id))
         }
     }
 
@@ -852,9 +852,8 @@ private struct AdventureCatalogView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(adventure.votes.myVote != 0 && !selected ? 0.45 : 1)
         .accessibilityLabel("\(up ? "Upvote" : "Downvote") \(adventure.name)")
-        .accessibilityHint("One final vote per adventure")
+        .accessibilityHint(selected ? "Double tap to remove your vote" : "Double tap to \(up ? "upvote" : "downvote")")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

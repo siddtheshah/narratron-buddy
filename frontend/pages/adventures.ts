@@ -254,7 +254,7 @@ export function initAdventuresPage(): AdventuresController | null {
       btn.append(createThumbSvg(direction, 15));
       const label = direction === 'up' ? 'Upvote' : 'Downvote';
       btn.setAttribute('aria-label', label);
-      btn.title = `${label} · One final vote per adventure`;
+      btn.title = label;
       btn.addEventListener('click', () => void vote(direction));
       return btn;
     }
@@ -286,7 +286,10 @@ export function initAdventuresPage(): AdventuresController | null {
       }
       up.setAttribute('aria-pressed', String(result.my_vote === 1));
       down.setAttribute('aria-pressed', String(result.my_vote === -1));
-      up.disabled = down.disabled = result.my_vote !== 0;
+      up.title = result.my_vote === 1 ? 'Remove upvote' : 'Upvote';
+      down.title = result.my_vote === -1 ? 'Remove downvote' : 'Downvote';
+      up.disabled = false;
+      down.disabled = false;
     }
 
     async function vote(direction: 'up' | 'down'): Promise<void> {

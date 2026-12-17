@@ -1002,19 +1002,31 @@ class _DatabaseManagerBase:
             }
 
     def vote_on_adventure(self, adventure_id: str, user_id: int, vote: int) -> AdventureScore:
-        """Keep the first vote, returning the stored choice even on concurrent retries."""
+        """Toggle or update a user's vote for an adventure and return the updated tally."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                """INSERT INTO adventure_votes (adventure_id, user_id, vote)
-                   VALUES (?, ?, ?) ON CONFLICT (adventure_id, user_id) DO NOTHING""",
-                (adventure_id, user_id, vote),
+                "SELECT vote FROM adventure_votes WHERE adventure_id = ? AND user_id = ?",
+                (adventure_id, user_id),
             )
+            existing = cursor.fetchone()
+            if existing is not None and existing["vote"] == vote:
+                cursor.execute(
+                    "DELETE FROM adventure_votes WHERE adventure_id = ? AND user_id = ?",
+                    (adventure_id, user_id),
+                )
+            else:
+                cursor.execute(
+                    """INSERT INTO adventure_votes (adventure_id, user_id, vote)
+                       VALUES (?, ?, ?)
+                       ON CONFLICT (adventure_id, user_id) DO UPDATE SET vote = excluded.vote""",
+                    (adventure_id, user_id, vote),
+                )
             cursor.execute(
-                """SELECT SUM(vote) AS score,
+                """SELECT COALESCE(SUM(vote), 0) AS score,
                           COUNT(*) FILTER (WHERE vote = 1) AS upvotes,
                           COUNT(*) AS total_votes,
-                          MAX(vote) FILTER (WHERE user_id = ?) AS my_vote
+                          COALESCE(MAX(vote) FILTER (WHERE user_id = ?), 0) AS my_vote
                    FROM adventure_votes WHERE adventure_id = ?""",
                 (user_id, adventure_id),
             )

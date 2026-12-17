@@ -96,6 +96,7 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
   let failCatalog = true;
   const html = loadPreparedAdventuresHtml("window.currentUser = {id: 7, username: 'adventurer'};");
   const votes: string[] = [];
+  let stationMyVote: -1 | 0 | 1 = 0;
 
   await canvas.serveRoute(
     (url: URL) => url.origin === CANVAS_ORIGIN && !url.pathname.startsWith('/static/'),
@@ -111,8 +112,16 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
         await route.fulfill({ json: SAMPLE_ADVENTURES });
       } else if (pathname === '/api/adventures/starfall-station/vote') {
         expect(route.request().method()).toBe('POST');
-        votes.push(route.request().postDataJSON().direction);
-        await route.fulfill({ json: { score: 3, upvotes: 4, total_votes: 5, my_vote: 1 } });
+        const direction = route.request().postDataJSON().direction as 'up' | 'down';
+        votes.push(direction);
+        const requestedVote: -1 | 1 = direction === 'up' ? 1 : -1;
+        stationMyVote = stationMyVote === requestedVote ? 0 : requestedVote;
+        const upvotes = 3 + (stationMyVote === 1 ? 1 : 0);
+        const totalVotes = 4 + (stationMyVote === 0 ? 0 : 1);
+        const score = 2 + stationMyVote;
+        await route.fulfill({
+          json: { score, upvotes, total_votes: totalVotes, my_vote: stationMyVote },
+        });
       } else if (pathname === '/api/adventures/starfall-station/cover') {
         await route.fulfill({ status: 404, body: 'missing' });
       } else if (pathname.startsWith('/api/adventures/') && pathname.endsWith('/cover')) {
@@ -164,7 +173,8 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
   await expect(fjord.locator('.adventure-votes')).toHaveAttribute('data-rating-state', 'rotten');
   await expect(fjord.locator('.vote-percent')).toHaveText('0%');
   await expect(fjord.locator('.vote-total')).toHaveText('1 vote');
-  await expect(fjord.getByRole('button', { name: 'Downvote', pressed: true })).toBeDisabled();
+  await expect(fjord.getByRole('button', { name: 'Downvote', pressed: true })).toBeEnabled();
+  await expect(fjord.getByRole('button', { name: 'Upvote', pressed: false })).toBeEnabled();
   await expect(keep.locator('.adventure-votes')).toHaveAttribute('data-rating-state', 'unrated');
   await expect(keep.locator('.vote-percent')).toHaveText('—');
   await expect(keep.locator('.vote-total')).toHaveText('No votes yet');
@@ -174,8 +184,19 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
   await station.getByRole('button', { name: 'Upvote' }).click();
   await expect(station.locator('.vote-percent')).toHaveText('80%');
   await expect(station.locator('.vote-total')).toHaveText('5 votes');
-  await expect(station.getByRole('button', { name: 'Downvote' })).toBeDisabled();
-  expect(votes).toEqual(['up']);
+  await expect(station.getByRole('button', { name: 'Upvote', pressed: true })).toBeEnabled();
+  await expect(station.getByRole('button', { name: 'Downvote', pressed: false })).toBeEnabled();
+  await station.getByRole('button', { name: 'Downvote' }).click();
+  await expect(station.locator('.vote-percent')).toHaveText('60%');
+  await expect(station.locator('.vote-total')).toHaveText('5 votes');
+  await expect(station.getByRole('button', { name: 'Downvote', pressed: true })).toBeEnabled();
+  await expect(station.getByRole('button', { name: 'Upvote', pressed: false })).toBeEnabled();
+  await station.getByRole('button', { name: 'Downvote' }).click();
+  await expect(station.locator('.vote-percent')).toHaveText('75%');
+  await expect(station.locator('.vote-total')).toHaveText('4 votes');
+  await expect(station.getByRole('button', { name: 'Downvote', pressed: false })).toBeEnabled();
+  await expect(station.getByRole('button', { name: 'Upvote', pressed: false })).toBeEnabled();
+  expect(votes).toEqual(['up', 'down', 'down']);
   await expect(page.locator('#card-starfall-station .meta-pill-age')).toHaveText('13+');
   await expect(page.locator('#card-starfall-station .meta-pill-age')).not.toHaveClass(/meta-pill-age-mature/);
   await expect(page.locator('#card-starfall-station .meta-pill-game')).toContainText('Game');
@@ -229,9 +250,10 @@ test('adventures page loads catalog, filters by search and tag, escapes content,
   await expect(page.locator('#searchInput')).toHaveValue('');
   await expect(page.getByRole('button', { name: 'All Adventures', exact: true })).toHaveClass(/active/);
   await expect(page.locator('#adventuresGrid .card')).toHaveCount(3);
-  await expect(station.locator('.vote-percent')).toHaveText('80%');
-  await expect(station.locator('.vote-total')).toHaveText('5 votes');
-  await expect(station.getByRole('button', { name: 'Upvote', pressed: true })).toBeDisabled();
+  await expect(station.locator('.vote-percent')).toHaveText('75%');
+  await expect(station.locator('.vote-total')).toHaveText('4 votes');
+  await expect(station.getByRole('button', { name: 'Downvote', pressed: false })).toBeEnabled();
+  await expect(station.getByRole('button', { name: 'Upvote', pressed: false })).toBeEnabled();
 });
 
 test('voting and playing prompt login, only play resumes automatically after login', async ({
