@@ -372,13 +372,13 @@ class StoryEngine:
                     events.extend(self._response_completion_events(members, turn))
         self.recording_journal.complete_history(events)
 
-    def _wait_for_previous_recorder(self, timeout: float = 60.0) -> Exception | None:
+    def _wait_for_previous_recorder(self, timeout: float | None = None) -> Exception | None:
         with self._recorder_lock:
             future = self._recorder_future
         err: Exception | None = None
         if future is not None:
             logger.debug(
-                "[StoryEngine] Waiting for previous recorder future (done=%s, timeout=%.1fs)",
+                "[StoryEngine] Waiting for previous recorder future (done=%s, timeout=%s)",
                 future.done(),
                 timeout,
             )
@@ -388,7 +388,7 @@ class StoryEngine:
             except FutureTimeoutError as exc:
                 if not future.done():
                     # Still running: keep the future so later waits observe its real outcome.
-                    logger.warning("[StoryEngine] Previous recorder call still running after %.1fs", timeout)
+                    logger.warning("[StoryEngine] Previous recorder call still running after %ss", timeout)
                     return exc
                 logger.warning("[StoryEngine] Previous recorder call failed: %s", exc)
                 self._last_recorder_error = exc
@@ -530,6 +530,11 @@ class StoryEngine:
             target_id = owner.turn_id if owner is not None else turns[0].turn_id
             logger.exception("Story recorder failed for turn %s: %s", target_id, exc)
             self._last_recorder_error = exc
+            if spoken and owner is not None:
+                self._notify_scene_reaction({
+                    "error": "Story recording failed. Progress is saved and will retry on the next action.",
+                    "story_turn_id": target_id,
+                })
             raise
 
     def _catch_up_recorder(self) -> None:
@@ -588,6 +593,11 @@ class StoryEngine:
         if unbound:
             logger.debug("[StoryEngine] Binding unbound turns into cycle %s: %s", unbound[0], unbound)
             self.turn_journal.bind_cycle(unbound)
+        # Only this single consumer submits recordings. Join the prior task
+        # before reading progress so a stale turn cannot queue a duplicate.
+        # Each model stage has its own deadline. A mixed batch can span
+        # several stages, so an observer's timeout must not release this gate.
+        self._wait_for_previous_recorder()
         groups: dict[str, list[StoryTurn]] = {}
         accepted = self.turn_journal.turns()
         selected_cycles = {turn.cycle_id for turn in accepted if turn.position <= boundary and turn.cycle_id is not None}
@@ -905,7 +915,14 @@ class StoryEngine:
         if not self.response_module.adventure_mode:
             raise ValueError("Adventure Mode is not enabled for this theater.")
         for pending in self.turn_journal.turns():
-            if not pending.foreground_ready and pending.ingress == "communicated_action" and pending.action == action and pending.nudge == nudge:
+            # Once narration is delivered, a changed model hint cannot
+            # revise it. Retry recording the original action only.
+            if (
+                not pending.foreground_ready
+                and pending.ingress == "communicated_action"
+                and pending.action == action
+                and (pending.nudge == nudge or pending.delivered)
+            ):
                 logger.info("[StoryEngine] Reusing existing pending turn for duplicate action: %s", _turn_summary(pending))
                 return pending.turn_id, self._schedule_turn(pending)
         if require_input and not self.response_module.consume_user_input():
@@ -933,7 +950,7 @@ class StoryEngine:
         if rec_err is not None:
             logger.warning("[StoryEngine] resolve_action returning recorder error for turn_id=%s: %s", turn_id, rec_err)
             self._last_recorder_error = None
-            return {"error": str(rec_err), "story_turn_id": turn_id}
+            return {"error": str(rec_err) or type(rec_err).__name__, "story_turn_id": turn_id}
         if drain:
             self.wait_for_pending_events(300)
         return result

@@ -428,6 +428,12 @@ def test_structured_output_tool_preserves_explicit_null_narration_skip(tmp_path:
         decision = GameControlDecision.model_validate_json(raw)
         assert decision.narration_request is None
         assert decision.reason == "Routine move."
+        recorder.replies.append(types.Content(role="model", parts=[
+            types.Part(text="Internal analysis", thought=True),
+            types.Part(text='{"reason":"Next move."}'),
+        ]))
+        raw = shared.run("recorder", "Record the next move.")
+        assert GameControlDecision.model_validate_json(raw).reason == "Next move."
     finally:
         shared.close()
 

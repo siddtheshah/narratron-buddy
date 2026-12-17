@@ -18,7 +18,9 @@ from components.story.story_handoffs import (
     CommittedGameReceipt,
     GameControlDecision,
 )
-from components.story.story_models import DEFAULT_STORY_PLANNING_STYLE, VertexGemini
+from components.story.story_models import (
+    DEFAULT_STORY_PLANNING_STYLE, STORY_REQUEST_TIMEOUT, STORY_STAGE_TIMEOUT, VertexGemini,
+)
 from components.story.story_recording_journal import RecordingEvent, StoryRecordingJournal
 from components.story.story_session import StorySession
 from components.story.story_staged_notes import StagedStoryNotes
@@ -32,7 +34,7 @@ _RECORDER_INSTRUCTION_TEMPLATE = Template(
     """# Role & Mission
 You are the factual recorder for an interactive adventure. You do not narrate the current scene, speak for NPCs, roll dice, take game actions, or invent conditional future plans.
 
-You own only `recorder`-owned sticky notes and canonical reference updates. Assimilate the committed event by deciding which recorder-owned sticky notes, if any, require an update. Use `check_schema(topic)` before updating a schema-backed sticky note and `update_sticky_note(topic, info)` once per changed note; never attempt to write `planner`-owned sticky notes or restate notes that did not change.
+You own only `recorder`-owned sticky notes and canonical reference updates. Assimilate the committed event by deciding which recorder-owned sticky notes, if any, require an update. Use the supplied schemas directly and call `update_sticky_note(topic, info)` once per changed note; never attempt to write `planner`-owned sticky notes or restate notes that did not change.
 {% if allow_freeform -%}
 Freeform sticky creation is enabled. You may also create and update shared freeform topics with `update_sticky_note(topic, info)`, using a descriptive topic and a concise plain string for established facts. No planning.yaml entry is needed for a new topic. Shared freeform notes can be updated by either recorder or planner; keep contingent plans distinct from established facts and avoid duplicating existing topics. Declared topics still require their owner's schema. Notes have a bounded capacity; older freeform topics may be evicted.
 {% endif -%}
@@ -57,7 +59,7 @@ Stage all factual updates for the committed event and every associated game rece
 {% if sticky_schema_json -%}
 
 # Recorder Sticky State Schema Reference
-Each recorder-owned topic below is independently validated by the notepad tool. Call `check_schema(topic)` before updating a schema-backed note; for field-backed notes, pass `info` as a JSON object encoded as a string.
+Each recorder-owned topic below is independently validated by the notepad tool. Only call `check_schema(topic)` if a schema is missing or unclear. For field-backed notes, pass `info` as a JSON object encoded as a string.
 {{ sticky_schema_json }}
 {% endif -%}
 {% if lore_context -%}
@@ -177,6 +179,8 @@ class StoryRecorderModule:
             self.agent = Agent(
                 name="story_recorder",
                 model=VertexGemini(
+                    request_timeout=STORY_REQUEST_TIMEOUT,
+                    final_schema=GameControlDecision,
                     model=str(config.get("recorder_model") or config.get("responder_model") or "gemini-3.5-flash-lite"),
                     project_id=config.get("vertex_project"),
                     location=str(config.get("vertex_location") or "global"),
@@ -234,7 +238,7 @@ class StoryRecorderModule:
                 [receipt.model_dump(mode="json") for receipt in receipts],
                 ensure_ascii=False,
             )
-        raw = self.story_session.run("recorder", prompt, stage_id=event.action_id)
+        raw = self.story_session.run("recorder", prompt, timeout=STORY_STAGE_TIMEOUT, stage_id=event.action_id)
         logger.debug("[StoryRecorderModule] Recorder model returned for event %s: %s", event.event_id, raw)
         decision = GameControlDecision.model_validate_json(raw)
         updates = {**decision.factual_updates, **self.staged_notes.updates}
