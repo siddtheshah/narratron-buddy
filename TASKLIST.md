@@ -1,6 +1,7 @@
 # Narratron Task List
 
 ## Adventures
+- [x] [Completed: Antigravity] Recover story recording from slow model calls without duplicate work and stress test the adventure CLI.
 - [x] [Completed: Codex] Replace adventure resource counts with one vote per registered user and a public score on web and iOS.
 
 

@@ -273,8 +273,9 @@ class StorySession:
             )
             return result
         except Exception as exc:
+            future.cancel()
             logger.warning(
-                "[StorySession] run() failed (role=%s, stage_id=%s, elapsed=%.3fs): %s",
+                "[StorySession] run() failed (role=%s, stage_id=%s, elapsed=%.3fs): %r",
                 role,
                 stage_id,
                 time.perf_counter() - started,
@@ -336,7 +337,9 @@ class StorySession:
                                     dict(part.function_call.args or {})
                                 )
                         if event.is_final_response():
-                            final_text = "".join(part.text or "" for part in event.content.parts or [])
+                            final_text = "".join(
+                                part.text or "" for part in event.content.parts or [] if not part.thought
+                            )
                             logger.debug(
                                 "[StorySession] %s final response received (text_len=%d, has_structured_args=%s)",
                                 invocation_id,

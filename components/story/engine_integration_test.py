@@ -24,7 +24,7 @@ import json
 from pathlib import Path
 from threading import Event, Lock
 import time
-from typing import Literal
+from typing import Literal, cast
 from unittest.mock import patch
 
 from google.genai import errors as genai_errors
@@ -37,6 +37,7 @@ from components.canvas.canvas_state_manager import CanvasStateManager
 from components.lore_library import LoreLibrary
 from components.reference_manager import ReferenceManager
 from components.story.engine import StoryEngine
+from components.story.story_models import VertexGemini
 from components.story.story_handoffs import (
     CanonicalReferenceUpdate,
     GameControlDecision,
@@ -355,10 +356,21 @@ class _FakeAioNamespace:
         self.models = _FakeAsyncModels(client)
 
 
+@dataclass(frozen=True)
+class ModelFault:
+    """A scripted SDK outcome. Delay runs on the event loop and can be cancelled."""
+
+    delay: float = 0.0
+    failure: Literal["timeout", "unavailable", "malformed", "invalid_text"] | None = None
+
+
 class FakeGenAIClient:
     """Fake google.genai.Client injected into ``VertexGemini.api_client``."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, recorder: Sequence[ModelFault] = (), planner: Sequence[ModelFault] = (),
+    ) -> None:
+        self._scripts = {"recorder": iter(recorder), "planner": iter(planner)}
         self.vertexai: bool = True
         self.aio = _FakeAioNamespace(self)
         self._lock = Lock()
@@ -418,6 +430,17 @@ class FakeGenAIClient:
             )
             delay = self.recorder_delay_seconds if role == "recorder" else self.planner_delay_seconds
             handler = self.recorder_handler if role == "recorder" else self.planner_handler
+            fault = next(self._scripts[role], ModelFault())
+        if fault.delay:
+            await asyncio.sleep(fault.delay)
+        if fault.failure == "timeout":
+            raise TimeoutError("Simulated model timeout")
+        if fault.failure == "unavailable":
+            raise make_server_error()
+        if fault.failure == "malformed":
+            return make_genai_malformed_response()
+        if fault.failure == "invalid_text":
+            return make_genai_text_response("default_api:set_model_response{reason:Recorded}")
         if delay > 0.0:
             await asyncio.sleep(delay)
         # Run handler in a worker thread so blocking Event.wait() barriers in tests
@@ -1599,8 +1622,11 @@ def test_slow_background_recorder_delivers_canvas_immediately_but_serializes_nex
         assert bundle.canvas.story.narration == "You forge the rusty key into a silver key."
 
         # Submit Turn 2 while Turn 1 ADK recorder is still blocked
+        first_recording = bundle.engine._recorder_future
         bundle.engine.process_user_action("Unlock the inner sanctum")
         assert not resp2_started.wait(0.15)
+        assert bundle.engine._wait_for_previous_recorder(timeout=0.01) is not None
+        assert bundle.engine._recorder_future is first_recording
 
         # Release Turn 1 recorder -> Turn 2 responder unblocks and MUST see "Silver Key"!
         rec1_release.set()
@@ -1611,8 +1637,86 @@ def test_slow_background_recorder_delivers_canvas_immediately_but_serializes_nex
         assert "Silver Key" in resp2_prompts[0]
         assert "Rusty key" not in resp2_prompts[0]
         assert bundle.engine.notepad.snapshot().notes["Location"] == "Inner Sanctum"
+        assert rec_calls == 2
     finally:
         rec1_release.set()
+
+
+def test_unreliable_story_backend_stress(integration_harness: StoryEngineIntegrationHarness) -> None:
+    """Submit the next turn immediately after delivery, while recording is still pending."""
+    client = FakeGenAIClient(
+        recorder=[
+            ModelFault(delay=10), ModelFault(), ModelFault(failure="unavailable"),
+            ModelFault(), ModelFault(failure="timeout"), ModelFault(failure="malformed"),
+        ],
+        planner=[ModelFault(failure="timeout"), ModelFault(delay=0.05)],
+    )
+    client.recorder_delay_seconds = 0.01
+    integration_harness.genai_client = client
+    bundle = integration_harness.start_engine(integration_harness.prepare_theater())
+    engine = bundle.engine
+    agent = engine.recorder_module.agent
+    assert agent is not None
+    model = cast(VertexGemini, agent.model)
+    model.request_timeout = 0.5
+    count = 25
+    for index in range(count):
+        _, delivered = engine.submit_action(f"Inspect lock {index}")
+        assert "error" not in delivered.result(timeout=8)
+    assert engine.wait_for_pending_events(10)
+    turns = engine.turn_journal.turns()
+    assert len(turns) == len(bundle.scene_reactions) == count
+    assert all(turn.completed and turn.delivered for turn in turns)
+    assert len(client.calls_for("recorder")) == count + 4
+    assert len(integration_harness.text_provider.calls_for("responder")) == count
+    assert engine.recording_journal.pending() == []
+
+
+@pytest.mark.parametrize("failure", ["timeout", "invalid_text"])
+def test_unreliable_continuation_keeps_staged_notes(
+    integration_harness: StoryEngineIntegrationHarness, failure: Literal["timeout", "invalid_text"],
+) -> None:
+    client = FakeGenAIClient(recorder=[ModelFault(), ModelFault(failure=failure)])
+    integration_harness.genai_client = client
+
+    def record(
+        contents: list[types.Content], config: types.GenerateContentConfig | None,
+    ) -> types.GenerateContentResponse:
+        if "staged." not in flatten_genai_contents(contents):
+            return make_genai_tool_call_response(
+                "update_sticky_note", {"topic": "Inventory", "info": "Lantern"}, "stage-once",
+            )
+        return recorder_set_model_response()
+
+    client.recorder_handler = record
+    bundle = integration_harness.start_engine(integration_harness.prepare_theater())
+    assert "error" not in bundle.engine.resolve_action("Pick up the lantern", drain=True)
+    first, interrupted, retried = client.calls_for("recorder")
+    assert first.contents != interrupted.contents
+    assert interrupted.contents == retried.contents
+    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Lantern"
+    assert len(bundle.scene_reactions) == 1
+
+
+def test_exhausted_recorder_retries_preserve_delivery(integration_harness: StoryEngineIntegrationHarness) -> None:
+    client = FakeGenAIClient(recorder=[ModelFault(failure="timeout")] * 3)
+    integration_harness.genai_client = client
+    bundle = integration_harness.start_engine(integration_harness.prepare_theater())
+    engine = bundle.engine
+    result = engine.resolve_action("Light the torch")
+    assert result["error"]
+    assert len(client.calls_for("recorder")) == 3
+    assert len(engine.recording_journal.pending()) == 1
+    assert not engine.turn_journal.turns()[0].recorder_completed
+    recovered = engine.resolve_action("Light the torch", nudge="Output valid JSON only.", drain=True)
+    assert "error" not in recovered
+    assert len(engine.turn_journal.turns()) == 1
+    assert len(integration_harness.text_provider.calls_for("responder")) == 1
+    assert "error" not in engine.resolve_action("Raise the torch", drain=True)
+    assert len([r for r in bundle.scene_reactions if "error" not in r]) == 2
+    assert bundle.scene_reactions[1]["story_turn_id"] == result["story_turn_id"]
+    assert len(client.calls_for("recorder")) == 5
+    assert engine.recording_journal.pending() == []
 
 
 def test_input_batching_and_output_dwell_supersession_under_real_timers(

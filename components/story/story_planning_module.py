@@ -49,6 +49,8 @@ from components.story.story_models import (
     DEFAULT_COMPACTION_TARGET_TOKENS,
     DEFAULT_COMPACTION_TRIGGER_TOKENS,
     DEFAULT_STORY_PLANNING_STYLE,
+    STORY_REQUEST_TIMEOUT,
+    STORY_STAGE_TIMEOUT,
     VertexGemini,
 )
 
@@ -58,7 +60,7 @@ DEFAULT_DEEP_THINKING_BUDGET = 2048
 DEFAULT_DEEP_MAX_OUTPUT_TOKENS = 6144
 DEFAULT_TOKEN_BUDGET_PER_EVENT = 16384
 DEFAULT_SCRATCHPAD_CHARACTER_LIMIT = 12000
-DEFAULT_DEEP_PLANNER_TIMEOUT_SECONDS = 45.0
+DEFAULT_DEEP_PLANNER_TIMEOUT_SECONDS = STORY_STAGE_TIMEOUT
 DEFAULT_DEEP_HEARTBEAT_SECONDS = 1.0
 DEFAULT_DEEP_HEARTBEAT_FAILURE_RETRIES = 2
 STORY_LOG_CONTEXT_LINES = 200
@@ -70,7 +72,7 @@ _DEEP_PLANNING_INSTRUCTION_TEMPLATE = Template(
 """# Role & Mission
 You are the deep planner for an interactive adventure. You do not narrate the current scene and you never choose actions, speech, thoughts, or feelings for the player. Take a broad view of the player's accumulated actions, established lore, unresolved setups, off-screen actors, deadlines, and world consequences.
 
-You own only `planner`-owned sticky notes. Assimilate incoming story updates by deciding which planner-owned notes, if any, need an update. Planning runs in the background, independently of input gathering and output display cycles. New player intentions, responder outputs, and recorded outcomes may arrive while you work; reconcile your staged plans with the latest context. Finish when there is nothing useful left to plan within your remaining token budget. Use `check_schema(topic)` before updating a schema-backed sticky note and `update_sticky_note(topic, info)` once per changed note; never attempt to write `recorder`-owned sticky notes or restate notes that did not change.
+You own only `planner`-owned sticky notes. Assimilate incoming story updates by deciding which planner-owned notes, if any, need an update. Planning runs in the background, independently of input gathering and output display cycles. New player intentions, responder outputs, and recorded outcomes may arrive while you work; reconcile your staged plans with the latest context. Finish when there is nothing useful left to plan within your remaining token budget. Use the supplied schemas directly and call `update_sticky_note(topic, info)` once per changed note; never attempt to write `recorder`-owned sticky notes or restate notes that did not change.
 Your 'planner' owned sticky notes are your communication channel to the other story roles. Use their schema to publish concise guidance, conditional plans, and contingency notes.
 {% if allow_freeform -%}
 Freeform sticky creation is enabled. You may also create and update shared freeform topics with `update_sticky_note(topic, info)`, using a descriptive topic and a concise plain string for contingent plans. No planning.yaml entry is needed for a new topic. Shared freeform notes can be updated by either recorder or planner; preserve established facts and avoid duplicating existing topics. Declared topics still require their owner's schema. Notes have a bounded capacity; older freeform topics may be evicted.
@@ -130,7 +132,7 @@ After tool calls, respond with a brief confirmation. Do not include a sticky-not
 {% if sticky_schema_json -%}
 
 # Sticky State Schema Reference
-Each planner-owned topic below is independently validated by the notepad tool. Do not attempt to publish a complete `sticky_notes` object. Call `check_schema(topic)` immediately before each schema-backed update; for field-backed notes, its `info` argument must be a JSON object encoded as a string. Never attempt to write recorder-owned sticky notes.
+Each planner-owned topic below is independently validated by the notepad tool. Do not attempt to publish a complete `sticky_notes` object. Only call `check_schema(topic)` if a schema is missing or unclear. For field-backed notes, its `info` argument must be a JSON object encoded as a string. Never attempt to write recorder-owned sticky notes.
 {{ sticky_schema_json }}
 {% endif -%}
 {% if lore_context -%}
@@ -659,6 +661,7 @@ class StoryPlanningModule:
             name="story_deep_planner",
             description="Long-horizon story planner and owner of planner-owned sticky notes.",
             model=VertexGemini(
+                request_timeout=STORY_REQUEST_TIMEOUT,
                 model=self.deep_planner_model,
                 project_id=self.vertex_project,
                 location=self.vertex_location,

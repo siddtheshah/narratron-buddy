@@ -146,6 +146,26 @@ uv run pytest -n 4 adventures
 
 ---
 
+#### Story recorder stress tests
+
+Run the offline fault scenarios with the real engine, ADK tools and SQLite journals.
+
+```bash
+uv run pytest -n 0 components/story/engine_integration_test.py -k "unreliable or exhausted_recorder or slow_background_recorder"
+```
+
+Before starting an engine, set `integration_harness.genai_client` to a
+`FakeGenAIClient` with independent `recorder` and `planner` lists of `ModelFault`.
+Each SDK request consumes one entry, including retries and tool continuations.
+`ModelFault(delay=0.1)` delays the normal handler by 100 ms. Set `failure` to
+`"timeout"`, `"unavailable"` (503), `"malformed"` (tool error), or `"invalid_text"`
+(a tool call written as plain text) to inject a failure.
+An empty entry or exhausted script uses the normal fake handler.
+
+For a separate live run that uses configured model credentials and incurs provider charges, run
+`uv run python -m testlab.labs.adventure_runner --adventure umbral-dungeon --autoplay --turns 10`.
+Autoplay waits for each turn. The offline stress test sends new actions while recording is pending.
+
 ### Canvas TypeScript Layout & Testing Patterns
 
 See [`frontend/README.md`](../../frontend/README.md) for the current browser
