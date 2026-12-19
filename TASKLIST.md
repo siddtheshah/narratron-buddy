@@ -3,6 +3,18 @@
 ## Adventures
 - [x] [Completed: Antigravity] Recover story recording from slow model calls without duplicate work and stress test the adventure CLI.
 - [x] [Completed: Codex] Replace adventure resource counts with one vote per registered user and a public score on web and iOS.
+- [ ] Fix `pantheon-of-hearts` recorder validation failures on `Player Activity Log`.
+  - Live 6-turn benchmark hit `Sticky note divider count mismatch` on Turn 1 and `Invalid sticky value length` on Turn 4/5, blocking subsequent turns and driving 19 recorder calls.
+- [ ] Fix responder `SceneReaction` `proposed_factual_changes[].info` 500-char validation failures.
+  - Observed on `umbral-dungeon` Turns 6–7 in baseline runs (`String should have at most 500 characters`), causing full responder + decision selection retries.
+- [ ] Investigate low/zero cross-turn prefix caching across `planner`, `responder`, and `recorder`.
+  - Live benchmarks showed `cached=0` on almost all calls for all three roles (only one run hit 3,595 cached tokens on `responder`); audit static/history/volatile prompt ordering and implicit cache thresholds.
+- [ ] Tune planner `read_lore` / `search_lore` fallback and `deep_planning.depth` prompting on lore-heavy adventures.
+  - On `pantheon-of-hearts` (`depth=2`), `gemini-3.5-flash-lite` returned `done=True read=[] search=[]` on T1–T4 even when relevant lore fell just outside the top 6 `PredicateQuestion` picks (e.g. Medusa scored 0.45 on T3).
+- [ ] Update legacy ADK/tool wording in adventure `PLANNER.md` files.
+  - `adventures/pantheon-of-hearts/lore/PLANNER.md` (lines 3 & 5) still references checking sticky schemas before updating and "eight lore reads and eight searches per run."
+- [ ] Investigate missing-lore warning for `lore/nemesis_and_rooms_palette.md` in `umbral-dungeon`.
+  - Baseline run logged `Lore document was not found` twice during Turn 1 reads despite the file existing in `adventures/umbral-dungeon/lore/`.
 
 
 ## Auth, Security & Monetization
@@ -121,28 +133,6 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
 - [ ] Run the reviewer walkthrough against production on a physical iPhone and iPad using the signed TestFlight build.
   - Verify live voice and microphone permission recovery, a 15-minute background and lock-screen session, call interruption, Wi-Fi-to-cellular handoff, AirPods mute, Action Button, widget controls, AirPlay/HDMI mirroring, and Picture-in-Picture. Select the verified build and submit after the open review requirements are addressed.
 
-## Sound Effects
-
-- [x] [Completed: Antigravity] Integrate non-adventure sound effects generation and music-synchronized browser playback.
-
-- [x] [Completed: Codex] Add Sonilo v1.1 to the sound effects bench and select it by default.
-
-Build a standalone Sound Effects generation, reusable catalog, and `testlab`
-benchmarking foundation. Keep this work self-contained — do not integrate sound
-effects into the rest of the application yet.
-
-- [x] [Completed: Antigravity] Create a `SoundEffectsProvider` abstraction and provider registry wiring.
-  - Define a provider-neutral contract in `providers/` (mirroring `providers/music_provider.py`) with request/result dataclasses, normalized provider error type, abstract provider base class, and registry lookup in `providers/registry.py`.
-  - Include unit tests covering request validation, error handling, and registry wiring.
-- [x] [Completed: Antigravity] Create a reusable `SoundEffectsCatalog` service modeled on `MusicCatalog`.
-  - Implement `SoundEffectsCatalog` in `services/` with the same reusability semantics as `services/music_catalog.py`: persistent catalog storage, TF-IDF candidate nomination, LLM/decision-provider match approval, and config-driven initialization.
-  - Include unit tests covering catalog storage, reuse matching, threshold/approval behavior, and misses.
-- [x] [Completed: Codex] Set up a Sound Effects benchmark in `testlab`.
-  - Add a sound effects benchmark module under `testlab/benchmarks/` (mirroring `testlab/benchmarks/music_benchmark.py`) and wire it into `testlab` (`testlab/server.py` and `testlab/frontend/`) for prompt evaluation, latency measurement, and audio playback without integrating into the main app.
-  - Include unit tests for the benchmark runner and `testlab` endpoints.
-- [x] [Completed: Codex] Wire up a FAL sound effects model as a `SoundEffectsProvider` and connect it to the `testlab` benchmark.
-  - Implement a FAL-backed `SoundEffectsProvider` in `providers/` (using `FAL_API_KEY` and following existing `providers/fal_*` conventions), register it in `providers/registry.py`, and expose it in the `testlab` sound effects benchmark so it can be tried out.
-  - Include unit tests with mocked HTTP responses covering request payloads, audio download/decoding, and error handling.
 
 ## Quality Testing
 - [ ] Test Deepseek V4.1-flash as an alternative to gemini.
