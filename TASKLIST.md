@@ -3,7 +3,7 @@
 ## Adventures
 - [x] [Completed: Antigravity] Recover story recording from slow model calls without duplicate work and stress test the adventure CLI.
 - [x] [Completed: Codex] Replace adventure resource counts with one vote per registered user and a public score on web and iOS.
-- [ ] [Claimed: Codex | Deadline: 2026-12-19T08:39:22Z] Fix `pantheon-of-hearts` recorder validation failures on `Player Activity Log`.
+- [x] [Completed: Codex] Fix `pantheon-of-hearts` recorder validation failures on `Player Activity Log`.
   - Live 6-turn benchmark hit `Sticky note divider count mismatch` on Turn 1 and `Invalid sticky value length` on Turn 4/5, blocking subsequent turns and driving 19 recorder calls.
 - [ ] Fix responder `SceneReaction` `proposed_factual_changes[].info` 500-char validation failures.
   - Observed on `umbral-dungeon` Turns 6–7 in baseline runs (`String should have at most 500 characters`), causing full responder + decision selection retries.

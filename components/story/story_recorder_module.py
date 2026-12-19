@@ -14,7 +14,7 @@ from providers.decision_provider import MAX_CHOICE_OPTIONS, ChoiceQuestion, Deci
 from providers.text_response_provider import TextResponseProvider, TextResponseProviderError, TextResponseRequest
 
 from components.lore_library import LoreLibrary, ROLE_DOCUMENTS
-from components.notepad import Notepad, NoteSnapshot
+from components.notepad import MAX_STICKY_NOTE_INFO_CHARS, Notepad, NoteSnapshot
 from components.reference_manager import ReferenceManager
 from components.story.recorder_batch import RecorderBatch, RecorderDecision
 from components.story.story_handoffs import (
@@ -49,6 +49,7 @@ Follow your pinned RECORDER.md for adventure-specific recording rules. The respo
 - Reconcile responder `proposed_factual_changes` (each with `topic`, `info`, and supporting `evidence`) against established sticky notes, lore rules, actual dice results, and committed game receipts. Proposals are claims for verification, not automatic mutations: reject proposals that treat unverified intentions as outcomes or that contradict validated game state.
 - Independently audit the entire committed event (player action, narration, dialogue, dice results, `planning_signals`, and game receipts) so required updates to inventory, location, stats, resources, or status are recorded even if omitted from `proposed_factual_changes`.
 - Preserve causal continuity and never count a single action or its costs twice.
+- Keep each complete sticky within {{ sticky_limit }} characters including field names and JSON punctuation. Do not add pipe characters inside fields. For chronological logs, summarize older events and separate entries with newlines, oldest first.
 
 # Completion
 Use the supplied context to verify the event. Prior outcomes and conditional plans are context only, never new facts to apply again.
@@ -103,6 +104,7 @@ def build_recorder_instructions(
     allow_freeform: bool = False,
 ) -> str:
     return _RECORDER_INSTRUCTION_TEMPLATE.render(
+        sticky_limit=MAX_STICKY_NOTE_INFO_CHARS,
         style=style,
         sticky_schema_json=sticky_schema_json,
         lore_context=lore_context,

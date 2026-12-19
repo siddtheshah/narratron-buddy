@@ -1641,6 +1641,51 @@ def test_unreliable_continuation_keeps_staged_notes(
     assert len(bundle.scene_reactions) == 1
 
 
+def test_growing_activity_log_does_not_block_later_turns(integration_harness: StoryEngineIntegrationHarness) -> None:
+    topic = "Player Activity Log"
+    theater = integration_harness.prepare_theater(planning_schema={
+        topic: {"owner": "recorder", "fields": {
+            "entries": {"description": "Chronological record of actions", "initial": "Session start"},
+        }},
+        "Inventory": {"owner": "recorder", "initial": "Empty"},
+    })
+    client = integration_harness.text_provider
+    latest = 'Asked about the "golden chariot" 🐎'
+    logs = iter(["Arrived | Gave a compliment", ("Older date.\n" * 45) + latest, latest + "; Left"])
+
+    def record(request: TextResponseRequest) -> TextResponseResult:
+        return recorder_response(
+            structured=[NotePatch(topic=topic, fields=[FieldPatch(name="entries", value=next(logs))])],
+            factual_updates={"Inventory": "Invitation"},
+        )
+
+    client.recorder_handler = record
+    engine = integration_harness.start_engine(theater).engine
+    assert "error" not in engine.resolve_action("Compliment her earrings", drain=True)
+    assert engine.notepad.snapshot().structured_notes[topic] == {"entries": "Arrived ; Gave a compliment"}
+    assert "error" not in engine.resolve_action("Is your golden chariot fast?", drain=True)
+    snapshot = engine.notepad.snapshot()
+    assert snapshot.notes[topic].startswith("entries: … Older date.\n")
+    assert snapshot.notes[topic].endswith(latest)
+    assert snapshot.notes["Inventory"] == "Invitation"
+    assert "error" not in engine.resolve_action("Leave", drain=True)
+    assert len(client.calls_for("recorder")) == len(client.calls_for("responder")) == 3
+    assert engine.recording_journal.pending() == []
+    assert all(turn.recorder_completed for turn in engine.turn_journal.turns())
+
+
+def test_new_action_recovers_failed_recording_before_responding(integration_harness: StoryEngineIntegrationHarness) -> None:
+    client = integration_harness.text_provider
+    client.recorder_faults = iter([ModelFault(failure="timeout")] * 3)
+    engine = integration_harness.start_engine(integration_harness.prepare_theater()).engine
+    assert engine.resolve_action("Light the torch")["error"]
+    assert "error" not in engine.resolve_action("Raise the torch", drain=True)
+    assert len(client.calls_for("responder")) == 2
+    assert len(client.calls_for("recorder")) == 5
+    assert engine.recording_journal.pending() == []
+    assert all(turn.recorder_completed for turn in engine.turn_journal.turns())
+
+
 def test_exhausted_recorder_retries_preserve_delivery(integration_harness: StoryEngineIntegrationHarness) -> None:
     client = integration_harness.text_provider
     client.recorder_faults = iter([ModelFault(failure="timeout")] * 3)
