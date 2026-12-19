@@ -14,9 +14,33 @@ from components.reference_manager import ReferenceManager
 from services.audio_codecs import LiveAudioDecoder
 
 if TYPE_CHECKING:
+    from components.canvas.audio_state import AudioState
+    from components.canvas.visual_state import VisualState
     from services.live_agent_manager import LiveAgentSessionManager
 
 logger = logging.getLogger(__name__)
+
+
+def format_reminder_media_state(
+    visual: VisualState,
+    audio: AudioState,
+) -> str:
+    """Format current image and music state for live agent tool reminders.
+
+    Never exposes local filesystem paths or filenames.
+    """
+    if visual.shown_image_path is not None:
+        image_desc = visual.shown_image_prompt or "shown (no description)"
+    else:
+        image_desc = "none"
+
+    music_id = audio.current_music_id or audio.current_playlist
+    if music_id:
+        music_desc = f"{music_id} (paused)" if audio.music_paused else music_id
+    else:
+        music_desc = "none"
+
+    return f"Current image: {image_desc} | Current music: {music_desc}"
 
 
 def format_canvas_state(

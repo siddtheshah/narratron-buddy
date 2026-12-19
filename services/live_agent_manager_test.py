@@ -249,7 +249,9 @@ def canvas_observability_fixture(image_path=None, collaboration_enabled=False, d
     canvas.story.adventure_mode = False
     canvas.visual.shown_image_path = image_path
     canvas.visual.shown_image_prompt = None
+    canvas.audio.current_music_id = None
     canvas.audio.current_playlist = None
+    canvas.audio.music_paused = False
     canvas.ui.viewer_collab_enabled = collaboration_enabled
     canvas.chat.consume_top_suggestion.return_value = None
     canvas.doodles.snapshot_batches.return_value = doodles or []
@@ -2278,6 +2280,26 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         self.assertTrue(session.send_live_tool_reminder())
         content = session.live_request_queue.send_content.call_args.args[0]
         self.assertIn("tool-call budget", content.parts[0].text)
+        self.assertIn("Current image: none | Current music: none", content.parts[0].text)
+
+        session.canvas_state_manager.visual.shown_image_path = "/private/images/secret.png"
+        session.canvas_state_manager.visual.shown_image_prompt = "A storm-lit lighthouse"
+        session.canvas_state_manager.audio.current_music_id = "storm_theme"
+        session.canvas_state_manager.audio.music_paused = False
+        session.live_request_queue.send_content.reset_mock()
+        self.assertTrue(session.send_live_tool_reminder())
+        content = session.live_request_queue.send_content.call_args.args[0]
+        self.assertIn(
+            "Current image: A storm-lit lighthouse | Current music: storm_theme",
+            content.parts[0].text,
+        )
+        self.assertNotIn("secret.png", content.parts[0].text)
+
+        session.canvas_state_manager.audio.music_paused = True
+        session.live_request_queue.send_content.reset_mock()
+        self.assertTrue(session.send_live_tool_reminder())
+        content = session.live_request_queue.send_content.call_args.args[0]
+        self.assertIn("Current music: storm_theme (paused)", content.parts[0].text)
 
         session.live_request_queue.live_tool_window_active = False
         session.live_request_queue.send_content.reset_mock()

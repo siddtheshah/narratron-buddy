@@ -32,6 +32,7 @@ from services.live_agent import build_live_agent_config, build_run_config
 from services.disk_artifact_service import DiskArtifactService
 from services.live_stream_service import (
     format_canvas_state,
+    format_reminder_media_state,
     get_bound_tool_instance,
 )
 from services.preloaded_in_memory_artifact_service import PreloadedInMemoryArtifactService
@@ -1118,8 +1119,15 @@ class LiveAgentSession:
         """Remind the model to use tools while its post-user-input budget remains."""
         if not self.is_alive or not self.live_request_queue.live_tool_window_active:
             return False
+        media_state = format_reminder_media_state(
+            self.canvas_state_manager.visual,
+            self.canvas_state_manager.audio,
+        )
         content = types.Content(parts=[types.Part(
-            text="[System Notification] The speaker is silent and you still have tool-call budget. You may use your available tools now."
+            text=(
+                "[System Notification] The speaker is silent and you still have tool-call budget. "
+                f"You may use your available tools now. {media_state}"
+            )
         )])
         return self.send_content(content)
 

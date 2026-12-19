@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt
 from components.canvas.audio_state import AudioState
 from components.canvas.canvas_state_manager import CanvasStateManager
 from components.canvas.visual_state import VisualState
+from services.live_stream_service import format_reminder_media_state
 
 logger = logging.getLogger(__name__)
 
@@ -160,9 +161,13 @@ class SceneStagingReminders:
         elif tool_name in MUSIC_STAGING_TOOL_NAMES:
             self.reset_music()
 
-    @staticmethod
-    def _build_content(triggered_messages: list[str]) -> types.Content:
-        message = "[System Notification] [Scene Staging Reminder]\n" + "\n".join(triggered_messages)
+    def _build_content(self, triggered_messages: list[str]) -> types.Content:
+        media_state = format_reminder_media_state(self._visual_state, self._audio_state)
+        message = (
+            "[System Notification] [Scene Staging Reminder]\n"
+            + "\n".join(triggered_messages)
+            + f"\n{media_state}"
+        )
         return types.Content(role="system", parts=[types.Part(text=message)])
 
     def on_session_started(self) -> types.Content | None:

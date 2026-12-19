@@ -438,6 +438,32 @@ async def test_live_agent_session_injects_staging_reminder_on_start(tmp_path: Pa
             assert "[Scene Staging Reminder]" in text
             assert SESSION_START_IMAGE_REMINDER_TEXT in text
             assert SESSION_START_MUSIC_REMINDER_TEXT in text
+            assert "Current image: none | Current music: none" in text
             assert session.live_request_queue._current_non_audio_queue.empty()
         finally:
             session.close()
+
+
+def test_scene_staging_reminder_includes_current_image_and_music(tmp_path: Path) -> None:
+    canvas = _make_canvas(tmp_path)
+    canvas.visual.shown_image_path = "/private/images/tower.png"
+    canvas.visual.shown_image_prompt = "Mossy stone tower at dusk"
+    canvas.audio.current_music_id = "evening_flute"
+    canvas.audio.music_paused = False
+
+    reminders = SceneStagingReminders(
+        config=SceneStagingReminderConfig(image_turn_interval=1, music_turn_interval=1),
+        canvas_state_manager=canvas,
+    )
+    content = reminders.on_story_turn_completed()
+    assert content is not None
+    text = _content_text(content)
+    assert "Current image: Mossy stone tower at dusk | Current music: evening_flute" in text
+    assert "tower.png" not in text
+
+    canvas.audio.music_paused = True
+    paused_content = reminders.on_story_turn_completed()
+    assert paused_content is not None
+    paused_text = _content_text(paused_content)
+    assert "Current music: evening_flute (paused)" in paused_text
+    reminders.close()
