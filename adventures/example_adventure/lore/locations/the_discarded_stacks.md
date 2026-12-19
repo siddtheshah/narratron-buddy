@@ -1,3 +1,15 @@
+---
+type: Location
+title: The Discarded Stacks
+description: Vaulted mahogany library halls filled with floating parchment pages, the Hall of Discarded Drafts, the Marginalia Gallery, and the Desk of Origins.
+tags:
+  - library
+  - stacks
+  - parchment
+  - marginalia
+  - desk-of-origins
+status: active
+---
 # Location: The Discarded Stacks
 
 1. OVERVIEW:

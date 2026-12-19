@@ -19,8 +19,8 @@ The player has wandered into the Library through an open book spine.
 - **Phase 3 (Resolution)**: Choose whether to help give the abandoned concept a new ending, or leave it in peaceful preservation within the Library.
 
 ## Lore Directory Roadmap
-- `characters/the_caretaker.txt`: The masked archivist who organizes the forgotten pages (`references/the_caretaker.jpg`).
-- `locations/the_discarded_stacks.txt`: Floating parchment bridges and unwritten chapters.
+- `characters/the_caretaker.md`: The masked archivist who organizes the forgotten pages (`references/the_caretaker.jpg`).
+- `locations/the_discarded_stacks.md`: Floating parchment bridges and unwritten chapters.
 
 ## Victory & Resolution Conditions
 - **Creative Rekindling**: Successfully write or imagine a conclusion for a discarded plot, breathing life back into it.

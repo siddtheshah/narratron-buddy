@@ -38,9 +38,9 @@ example_adventure/
 │   ├── RECORDER.md          # Pinned factual-recording instructions
 │   ├── PLANNER.md           # Pinned background-planning instructions
 │   ├── characters/         # NPC dossiers
-│   │   └── the_caretaker.txt
+│   │   └── the_caretaker.md
 │   └── locations/          # Room layouts and sensory details
-│       └── the_discarded_stacks.txt
+│       └── the_discarded_stacks.md
 ├── references/             # Visual assets & cover art used by image tools
 │   ├── characters/         # Character reference portraits
 │   │   └── The Caretaker/

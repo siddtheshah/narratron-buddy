@@ -1,3 +1,15 @@
+---
+type: Character
+title: The Caretaker
+description: Cloaked archivist of the Library of Origins who curates discarded drafts, welcomes gentle travelers, and loves playing checkers.
+resource: references/the_caretaker.jpg
+tags:
+  - archivist
+  - checkers
+  - npc
+  - library
+status: active
+---
 # Character: The Caretaker
 
 IMAGE_REFERENCE: The Caretaker

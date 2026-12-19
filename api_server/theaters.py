@@ -58,6 +58,7 @@ from services.generation_billing import (
 from utils.auth_cache import auth_session_cache
 from api_server.theater_access_cache import theater_access_cache
 from components.theater_manager import (
+    LORE_TEXT_EXTENSIONS,
     MAX_LORE_DOCUMENT_BYTES,
     TheaterMetadata,
     TheaterScene,
@@ -1806,8 +1807,8 @@ async def create_and_deploy_theater(request: Request):
                             playlists_data[pl_name] = []
                         playlists_data[pl_name].append((clean_name, content))
                     elif "lore" in parts:
-                        if not clean_name.lower().endswith(".txt"):
-                            raise HTTPException(status_code=400, detail="Lore documents must be .txt files.")
+                        if not clean_name.lower().endswith(LORE_TEXT_EXTENSIONS):
+                            raise HTTPException(status_code=400, detail="Lore documents must be .txt or .md files.")
                         if len(content) > MAX_LORE_DOCUMENT_BYTES:
                             raise HTTPException(
                                 status_code=400,

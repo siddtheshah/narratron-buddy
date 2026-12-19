@@ -209,6 +209,153 @@ class TestLoreLibrary(unittest.TestCase):
         self.assertFalse(hasattr(self.library, "deep_search_lore"))
         self.assertFalse(hasattr(self.library, "reset_lore_call_counts"))
 
+    def test_okf_frontmatter_parsing_and_validation(self) -> None:
+        from components.lore_library import parse_okf_frontmatter
+
+        # Minimal valid OKF frontmatter (type only)
+        fm, body = parse_okf_frontmatter("---\ntype: Concept\n---\n# Title\nBody text.")
+        self.assertIsNotNone(fm)
+        assert fm is not None
+        self.assertEqual(fm.type, "Concept")
+        self.assertIsNone(fm.title)
+        self.assertEqual(body, "# Title\nBody text.")
+
+        # Full OKF fields + unknown extra field tolerated
+        full_doc = (
+            "---\n"
+            "type: Character\n"
+            "title: The Caretaker\n"
+            "description: Cloaked archivist of the library.\n"
+            "resource: references/the_caretaker.jpg\n"
+            "tags:\n"
+            "  - archivist\n"
+            "  - checkers\n"
+            "status: active\n"
+            "custom_okf_field: preserved\n"
+            "---\n"
+            "Body paragraph.\n"
+        )
+        fm, body = parse_okf_frontmatter(full_doc)
+        assert fm is not None
+        self.assertEqual(fm.type, "Character")
+        self.assertEqual(fm.title, "The Caretaker")
+        self.assertEqual(fm.description, "Cloaked archivist of the library.")
+        self.assertEqual(fm.resource, "references/the_caretaker.jpg")
+        self.assertEqual(fm.tags, ("archivist", "checkers"))
+        self.assertEqual(fm.status, "active")
+        self.assertEqual(body, "Body paragraph.\n")
+        self.assertEqual(
+            fm.format_for_selector(),
+            "[Character] The Caretaker — Cloaked archivist of the library. (tags: archivist, checkers)",
+        )
+
+        # No frontmatter returns (None, content)
+        plain_fm, plain_body = parse_okf_frontmatter("Just plain text.")
+        self.assertIsNone(plain_fm)
+        self.assertEqual(plain_body, "Just plain text.")
+
+        # Empty frontmatter block raises ValueError
+        with self.assertRaises(ValueError):
+            parse_okf_frontmatter("---\n---\nBody.")
+
+        # Missing required 'type' field raises ValueError
+        with self.assertRaises(ValueError):
+            parse_okf_frontmatter("---\ntitle: Missing Type\n---\nBody.")
+
+    def test_tfidf_indexes_frontmatter_and_extracts_body_snippets(self) -> None:
+        self.documents.append("characters/caretaker.md")
+        self.contents["characters/caretaker.md"] = (
+            "---\n"
+            "type: Character\n"
+            "title: Porcelain Archivist\n"
+            "description: Keeper of origami lantern vaults.\n"
+            "tags:\n"
+            "  - checkers\n"
+            "  - curator\n"
+            "---\n"
+            "Walks quietly beneath vaulted mahogany shelves."
+        )
+        self.library.clear_lore_cache()
+
+        # Search by tag that only appears in frontmatter
+        matches = self.library.match_lore("origami curator", limit=3)
+        self.assertEqual(matches[0].document, "characters/caretaker.md")
+        self.assertIsNotNone(matches[0].frontmatter)
+        assert matches[0].frontmatter is not None
+        self.assertEqual(matches[0].frontmatter.type, "Character")
+        # Snippet must come from body, not raw YAML frontmatter
+        self.assertNotIn("---", matches[0].snippet)
+        self.assertIn("Walks quietly", matches[0].snippet)
+
+        # search_lore output includes frontmatter summary
+        search_output = self.library.search_lore("origami")
+        self.assertIn("[Character] Porcelain Archivist", search_output)
+        self.assertIn("(tags: checkers, curator)", search_output)
+
+        # format_candidate_summary uses cached frontmatter
+        self.assertEqual(
+            self.library.format_candidate_summary("characters/caretaker.md"),
+            "- characters/caretaker.md: [Character] Porcelain Archivist — Keeper of origami lantern vaults. (tags: checkers, curator)",
+        )
+        self.assertEqual(
+            self.library.format_candidate_summary("bestiary.txt"),
+            "- bestiary.txt",
+        )
+
+    def test_read_lore_and_pinned_context_strip_okf_frontmatter(self) -> None:
+        self.documents.append("characters/caretaker.md")
+        self.contents["characters/caretaker.md"] = (
+            "---\n"
+            "type: Character\n"
+            "title: Porcelain Archivist\n"
+            "description: Secret frontmatter description.\n"
+            "tags:\n"
+            "  - hidden-tag\n"
+            "---\n"
+            "Body-only character lore."
+        )
+        self.contents["PLANNER.md"] = (
+            "---\n"
+            "type: Guide\n"
+            "title: Planner Guide\n"
+            "tags:\n"
+            "  - planner-tag\n"
+            "---\n"
+            "Planner body instructions."
+        )
+        self.library.clear_lore_cache()
+
+        read_result = self.library.read_lore("characters/caretaker.md")
+        self.assertIn("Body-only character lore.", read_result)
+        self.assertNotIn("---", read_result)
+        self.assertNotIn("type: Character", read_result)
+        self.assertNotIn("hidden-tag", read_result)
+        self.assertNotIn("Secret frontmatter description.", read_result)
+
+        context_result = self.library.get_lore_context(role="planner")
+        self.assertIn("Planner body instructions.", context_result)
+        self.assertNotIn("---", context_result)
+        self.assertNotIn("type: Guide", context_result)
+        self.assertNotIn("planner-tag", context_result)
+
+    def test_example_adventure_lore_files_have_valid_okf_frontmatter(self) -> None:
+        from pathlib import Path
+        from components.lore_library import ROLE_FILENAMES, parse_okf_frontmatter
+
+        lore_root = Path(__file__).resolve().parent.parent / "adventures" / "example_adventure" / "lore"
+        non_role_files = [
+            path for path in sorted(lore_root.rglob("*"))
+            if path.is_file() and path.name.casefold() not in ROLE_FILENAMES
+        ]
+        self.assertGreaterEqual(len(non_role_files), 2)
+        for path in non_role_files:
+            self.assertEqual(path.suffix, ".md", f"Expected markdown lore file: {path}")
+            fm, body = parse_okf_frontmatter(path.read_text(encoding="utf-8"))
+            self.assertIsNotNone(fm, f"Missing OKF frontmatter in {path}")
+            assert fm is not None
+            self.assertTrue(fm.type)
+            self.assertTrue(body.strip())
+
 
 if __name__ == "__main__":
     unittest.main()

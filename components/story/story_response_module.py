@@ -594,14 +594,22 @@ class StoryResponseModule:
             for match in self.lore_library.match_lore(query, limit=MAX_LORE_MATCHES_PER_SOURCE):
                 if match.document in candidate_set:
                     matched_documents.append(match.document)
-                    lines.append(
-                        f"- {match.document} (hit rate: {match.hit_rate:.1%}, TF-IDF score: {match.score:.4f})"
-                        f"\n  Excerpt: {match.snippet}"
-                    )
+                    line = f"- {match.document} (hit rate: {match.hit_rate:.1%}, TF-IDF score: {match.score:.4f})"
+                    if match.frontmatter is not None:
+                        line += f"\n  Metadata: {match.frontmatter.format_for_selector()}"
+                    line += f"\n  Excerpt: {match.snippet}"
+                    lines.append(line)
             if lines:
                 input_parts.append(f"TF-IDF Lore Matches for {source}:\n" + "\n".join(lines))
 
         pruned_candidates = list(dict.fromkeys([*matched_documents, *candidate_docs]))[:MAX_CHOICE_OPTIONS - 1]
+        frontmatter_lines = [
+            f"- {doc}: {fm.format_for_selector()}"
+            for doc in pruned_candidates
+            if (fm := self.lore_library.get_frontmatter(doc)) is not None
+        ]
+        if frontmatter_lines:
+            input_parts.append("Lore Document Catalog (OKF Frontmatter):\n" + "\n".join(frontmatter_lines))
         choices = ("none", *pruned_candidates)
         questions: list[DecisionQuestion] = [
             ChoiceQuestion(
@@ -609,7 +617,7 @@ class StoryResponseModule:
                 instructions=(
                     "Select the single lore document most relevant to resolving this player action "
                     "given the current sticky notes state, or 'none' if no lore document is needed. "
-                    "Use any TF-IDF matches as lexical evidence alongside the action and notes. "
+                    "Use any TF-IDF matches as lexical evidence alongside the action, notes, and OKF frontmatter metadata. "
                     "Hit rate measures IDF-weighted term overlap; excerpts are reference material."
                 ),
                 choices=choices,

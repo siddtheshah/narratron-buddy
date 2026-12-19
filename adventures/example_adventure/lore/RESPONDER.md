@@ -11,9 +11,9 @@ You own immediate action resolution, narration, NPC dialogue, authored dice roll
 ## Lore Directory Layout
 Consult the following lore files and subdirectories when adjudicating scenes and referencing canon:
 - `lore/characters/`:
-  - `the_caretaker.txt`: The porcelain-masked archivist who curates discarded drafts, maintains the balance between resting manuscripts, and guides lost travelers. Reference visual: `references/the_caretaker.jpg`.
+  - `the_caretaker.md`: The porcelain-masked archivist who curates discarded drafts, maintains the balance between resting manuscripts, and guides lost travelers. Reference visual: `references/the_caretaker.jpg`.
 - `lore/locations/`:
-  - `the_discarded_stacks.txt`: Floating parchment staircases, labyrinthine mahogany shelves, shifting corridors of forgotten prose, and drifting marginalia.
+  - `the_discarded_stacks.md`: Floating parchment staircases, labyrinthine mahogany shelves, shifting corridors of forgotten prose, and drifting marginalia.
 - `lore/scenes/`:
   - Scene staging references and environmental vignettes for quiet contemplation or surreal narrative anomalies.
 

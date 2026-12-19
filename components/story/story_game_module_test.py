@@ -619,6 +619,77 @@ def test_single_pass_text_response_provider_commits_game_actions_and_preloads_lo
         journal.close()
 
 
+def test_collect_relevant_lore_ranks_with_tfidf_and_includes_okf_frontmatter(
+    pad: Notepad, tmp_path: Path
+) -> None:
+    theater = Mock(spec=Theater)
+    theater.theater_id = "game-okf-lore"
+    target_doc = "rules/zzz_checkers_endgame.md"
+    theater.lore_documents.return_value = [
+        "GAME.md",
+        *(f"filler/{index:03}.md" for index in range(254)),
+        target_doc,
+    ]
+    contents = {
+        "GAME.md": "Game guide.",
+        target_doc: (
+            "---\n"
+            "type: Rules\n"
+            "title: Checkers Endgame\n"
+            "description: Rules for kinging and obsidian crown concessions.\n"
+            "tags:\n"
+            "  - checkers\n"
+            "  - concession\n"
+            "---\n"
+            "Conceding yields the match immediately."
+        ),
+    }
+    theater.read_lore_document.side_effect = lambda doc: contents.get(doc, "Routine filler note.")
+    lore_library = LoreLibrary(theater)
+    decision_provider = Mock(spec=DecisionProvider)
+    decision_provider.decide.return_value = DecisionResult(
+        provider="mock",
+        model="fast-decide",
+        answers={
+            "primary_lore_document": ChoiceAnswer(
+                name="primary_lore_document", choice=target_doc
+            ),
+            "secondary_lore_document": ChoiceAnswer(
+                name="secondary_lore_document", choice="none"
+            ),
+        },
+    )
+    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
+    game_module = StoryGameModule(
+        pad,
+        journal,
+        lore_library=lore_library,
+        game_state=Mock(spec=GameState),
+        text_response_provider=Mock(spec=TextResponseProvider),
+        decision_provider=decision_provider,
+    )
+    try:
+        event = RecordingEvent(
+            event_id="game-okf-1",
+            action_id="player-1",
+            kind="committed_game_action",
+            source_revision=0,
+            payload={"action": {"name": "narratron_concede"}, "note": "obsidian crown"},
+        )
+        lore = game_module.collect_relevant_lore(event)
+        req: DecisionRequest = decision_provider.decide.call_args[0][0]
+        assert req.questions[0].to_wire_dict()["choices"][1] == {"value": target_doc}
+        assert "TF-IDF Lore Matches for Committed Event:" in req.input_text
+        assert "Metadata: [Rules] Checkers Endgame — Rules for kinging and obsidian crown concessions." in req.input_text
+        assert "Lore Document Catalog (OKF Frontmatter):" in req.input_text
+        assert f"## Lore Document: {target_doc}" in lore
+        assert "Conceding yields the match immediately." in lore
+        assert "type: Rules" not in lore
+        assert "Rules for kinging and obsidian crown concessions." not in lore
+    finally:
+        journal.close()
+
+
 def _rejecting_game_module(
     pad: Notepad, tmp_path: Path, decisions: list[GameControlDecision], commits: list[dict[str, JsonValue] | Exception],
 ) -> tuple[StoryGameModule, Mock, Mock, StoryRecordingJournal]:

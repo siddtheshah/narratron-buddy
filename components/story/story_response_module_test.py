@@ -1302,6 +1302,66 @@ class TestStoryResponseLoreDecisionProvider(unittest.TestCase):
         self.assertIn("## Lore Document: locations/the_discarded_stacks.txt", lore)
         self.assertIn("The discarded stacks contain forgotten grimoires.", lore)
 
+    def test_collect_relevant_lore_includes_okf_frontmatter_and_tfidf_ranking(self) -> None:
+        self.theater.lore_documents.return_value = [
+            "characters/the_caretaker.md",
+            "locations/the_discarded_stacks.md",
+        ]
+        contents = {
+            "characters/the_caretaker.md": (
+                "---\n"
+                "type: Character\n"
+                "title: The Caretaker\n"
+                "description: Hooded archivist who enjoys checkers.\n"
+                "tags:\n"
+                "  - archivist\n"
+                "  - checkers\n"
+                "---\n"
+                "The Caretaker oversees the ancient archives."
+            ),
+            "locations/the_discarded_stacks.md": (
+                "---\n"
+                "type: Location\n"
+                "title: The Discarded Stacks\n"
+                "description: Vaulted halls of floating parchment.\n"
+                "tags:\n"
+                "  - library\n"
+                "---\n"
+                "Soaring arches lined with mahogany shelves."
+            ),
+        }
+        self.theater.read_lore_document.side_effect = contents.__getitem__
+        self.lore_library.clear_lore_cache()
+
+        mock_decision_provider = MagicMock(spec=DecisionProvider)
+        mock_decision_provider.decide.return_value = DecisionResult(
+            provider="test_provider",
+            model="test_model",
+            answers={
+                "primary_lore_document": ChoiceAnswer(
+                    name="primary_lore_document", choice="characters/the_caretaker.md"
+                ),
+                "secondary_lore_document": ChoiceAnswer(
+                    name="secondary_lore_document", choice="none"
+                ),
+            },
+        )
+        self.module.decision_provider = mock_decision_provider
+
+        lore = self.module.collect_relevant_lore(user_action="I challenge someone to checkers.")
+        req: DecisionRequest = mock_decision_provider.decide.call_args[0][0]
+        self.assertIn("TF-IDF Lore Matches for Player Action:", req.input_text)
+        self.assertIn("Metadata: [Character] The Caretaker — Hooded archivist who enjoys checkers.", req.input_text)
+        self.assertIn("Lore Document Catalog (OKF Frontmatter):", req.input_text)
+        self.assertIn(
+            "- locations/the_discarded_stacks.md: [Location] The Discarded Stacks — Vaulted halls of floating parchment.",
+            req.input_text,
+        )
+        self.assertIn("## Lore Document: characters/the_caretaker.md", lore)
+        self.assertIn("The Caretaker oversees the ancient archives.", lore)
+        self.assertNotIn("type: Character", lore)
+        self.assertNotIn("Hooded archivist who enjoys checkers.", lore)
+
     def test_collect_relevant_lore_when_decision_provider_returns_none(self) -> None:
         mock_decision_provider = MagicMock(spec=DecisionProvider)
         mock_decision_provider.decide.return_value = DecisionResult(

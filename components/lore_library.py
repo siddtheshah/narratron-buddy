@@ -11,6 +11,9 @@ from threading import Lock
 from typing import List, Literal
 from pathlib import PurePosixPath
 
+from pydantic import BaseModel, ConfigDict, field_validator
+import yaml
+
 from components.theater_manager import Theater
 
 logger = logging.getLogger(__name__)
@@ -35,9 +38,94 @@ PROSE_STOP_WORDS = frozenset(
 )
 
 
+_FRONTMATTER_OPEN_RE = re.compile(r"\A---[ \t]*\r?\n")
+_FRONTMATTER_CLOSE_RE = re.compile(r"^---[ \t]*(?:\r?\n|\Z)", re.MULTILINE)
+
+
+class LoreFrontmatter(BaseModel):
+    """Open Knowledge Format (OKF) YAML frontmatter for theater lore documents."""
+
+    model_config = ConfigDict(extra="allow", frozen=True)
+
+    type: str
+    title: str | None = None
+    description: str | None = None
+    resource: str | None = None
+    tags: tuple[str, ...] = ()
+    status: str | None = None
+
+    @field_validator("type")
+    @classmethod
+    def _validate_type(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("OKF frontmatter 'type' must be a non-empty string.")
+        return stripped
+
+    @field_validator("title", "description", "resource", "status")
+    @classmethod
+    def _strip_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @field_validator("tags")
+    @classmethod
+    def _normalize_tags(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(tag.strip() for tag in value if tag.strip())
+
+    def search_text(self) -> str:
+        """Return text representation of frontmatter fields for TF-IDF indexing."""
+        parts: list[str] = [self.type]
+        if self.title:
+            parts.append(self.title)
+        if self.description:
+            parts.append(self.description)
+        if self.resource:
+            parts.append(self.resource)
+        if self.tags:
+            parts.extend(self.tags)
+        if self.status:
+            parts.append(self.status)
+        return " ".join(parts)
+
+    def format_for_selector(self) -> str:
+        """Format a compact single-line summary for decision-model prompts."""
+        header = f"[{self.type}]"
+        if self.title:
+            header = f"{header} {self.title}"
+        parts = [header]
+        if self.description:
+            parts.append(self.description)
+        summary = " — ".join(parts)
+        if self.tags:
+            summary = f"{summary} (tags: {', '.join(self.tags)})"
+        return summary
+
+
+def parse_okf_frontmatter(content: str) -> tuple[LoreFrontmatter | None, str]:
+    """Parse an optional leading OKF YAML frontmatter block and return (frontmatter, body)."""
+    open_match = _FRONTMATTER_OPEN_RE.match(content)
+    if open_match is None:
+        return None, content
+    close_match = _FRONTMATTER_CLOSE_RE.search(content, open_match.end())
+    if close_match is None:
+        return None, content
+    raw_yaml = content[open_match.end():close_match.start()]
+    parsed = yaml.safe_load(raw_yaml)
+    if parsed is None:
+        raise ValueError("OKF frontmatter block cannot be empty; 'type' is required.")
+    frontmatter = LoreFrontmatter.model_validate(parsed)
+    body = content[close_match.end():]
+    return frontmatter, body
+
+
 @dataclass(frozen=True)
 class _IndexedLoreDocument:
     content: str
+    body: str
+    frontmatter: LoreFrontmatter | None
     counts: Counter[str]
     length: int
 
@@ -57,6 +145,7 @@ class LoreMatch:
     score: float
     hit_rate: float
     snippet: str
+    frontmatter: LoreFrontmatter | None = None
 
 
 class LoreLibrary:
@@ -119,9 +208,17 @@ class LoreLibrary:
                     content = self.theater.read_lore_document(doc_path)
                 except Exception:
                     continue
-                tokens = re.findall(r"\w+", content.lower())
+                frontmatter, body = parse_okf_frontmatter(content)
+                index_text = f"{frontmatter.search_text()}\n{body}" if frontmatter is not None else body
+                tokens = re.findall(r"\w+", index_text.lower())
                 counts = Counter(tokens)
-                documents[doc_path] = _IndexedLoreDocument(content, counts, len(tokens))
+                documents[doc_path] = _IndexedLoreDocument(
+                    content=content,
+                    body=body,
+                    frontmatter=frontmatter,
+                    counts=counts,
+                    length=len(tokens),
+                )
                 document_frequencies.update(counts.keys())
             self._lore_index_cache = _LoreCorpus(documents, document_frequencies)
             return self._lore_index_cache
@@ -158,9 +255,28 @@ class LoreLibrary:
             hit_rate = sum(idf[term] for term in matched_terms) / total_query_weight
             strongest_term = max(matched_terms, key=idf.__getitem__)
             matches.append(LoreMatch(
-                path, score, hit_rate, self.extract_snippet(document.content, [strongest_term]),
+                path,
+                score,
+                hit_rate,
+                self.extract_snippet(document.body, [strongest_term]),
+                frontmatter=document.frontmatter,
             ))
         return matches
+
+    def get_frontmatter(self, document: str) -> LoreFrontmatter | None:
+        """Return parsed OKF frontmatter for a visible lore document, if present."""
+        if not self.theater_id:
+            return None
+        corpus = self._get_lore_corpus()
+        indexed = corpus.documents.get(document)
+        return indexed.frontmatter if indexed is not None else None
+
+    def format_candidate_summary(self, document: str) -> str:
+        """Return a decision-model summary line combining the path and OKF frontmatter."""
+        frontmatter = self.get_frontmatter(document)
+        if frontmatter is None:
+            return f"- {document}"
+        return f"- {document}: {frontmatter.format_for_selector()}"
 
     def clear_lore_cache(self) -> None:
         """Clear cached lore search index and cached query results."""
@@ -244,8 +360,9 @@ class LoreLibrary:
             self.theater_id,
             len(content),
         )
-        excerpt = content[:MAX_LORE_DOCUMENT_CONTEXT_CHARS]
-        suffix = "\n[Excerpt truncated for planner context.]" if len(content) > len(excerpt) else ""
+        _, body = parse_okf_frontmatter(content)
+        excerpt = body[:MAX_LORE_DOCUMENT_CONTEXT_CHARS]
+        suffix = "\n[Excerpt truncated for planner context.]" if len(body) > len(excerpt) else ""
         return f"Lore document: {clean_doc}\n\n{excerpt}{suffix}"
 
     def search_lore(self, query: str) -> str:
@@ -286,8 +403,14 @@ class LoreLibrary:
         else:
             results_lines = [f"Lore search results for query '{clean_query}':"]
             for doc_path, score in scores[:10]:
-                snippet = self.extract_snippet(corpus.documents[doc_path].content, unique_query_terms)
-                results_lines.append(f"- {doc_path} (score: {score:.4f})")
+                indexed_doc = corpus.documents[doc_path]
+                snippet = self.extract_snippet(indexed_doc.body, unique_query_terms)
+                if indexed_doc.frontmatter is not None:
+                    results_lines.append(
+                        f"- {doc_path} (score: {score:.4f}) — {indexed_doc.frontmatter.format_for_selector()}"
+                    )
+                else:
+                    results_lines.append(f"- {doc_path} (score: {score:.4f})")
                 if snippet:
                     results_lines.append(f"  Snippet: {snippet}")
             res_str = "\n".join(results_lines)
@@ -318,7 +441,8 @@ class LoreLibrary:
             parts = doc.split("/")
             if role is not None and doc == ROLE_DOCUMENTS[role]:
                 content = self.theater.read_lore_document(doc)
-                expanded_files.append(f"# Pinned {role.title()} Instructions ({doc})\n{content}")
+                _, body = parse_okf_frontmatter(content)
+                expanded_files.append(f"# Pinned {role.title()} Instructions ({doc})\n{body}")
             else:
                 if len(parts) == 1:
                     top_level_files.append(doc)

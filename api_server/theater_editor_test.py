@@ -464,7 +464,7 @@ def test_flat_dump_upload_is_organized_and_invalid_batch_is_rejected(builder: Bu
     ])
     assert result.status_code == 200, result.text
     paths = {item["path"] for item in result.json()["files"]}
-    assert {"references/hero.png", "playlists/default/rain.mp3", "lore/guide.txt"} <= paths
+    assert {"references/hero.png", "playlists/default/rain.mp3", "lore/guide.md"} <= paths
     revision = result.json()["draft"]["revision"]
     bad = builder.client.post(f"{base}/upload", data={"revision": revision}, files=[("files", ("new.png", b"ok")), ("files", ("../bad.png", b"bad"))])
     assert bad.status_code == 400

@@ -98,7 +98,7 @@ def test_avatar_shaders_allowed_and_preserved_without_arbitrary_scripts(tmp_path
     ("stamp_orc.png", False, "stamps/stamp_orc.png"),
     ("token_hero.png", False, "stamps/token_hero.png"),
     ("rain.mp3", False, "playlists/default/rain.mp3"),
-    ("notes.md", False, "lore/notes.txt"),
+    ("notes.md", False, "lore/notes.md"),
     ("RESPONDER.md", False, "lore/RESPONDER.md"),
     ("PLANNER.md", False, "lore/PLANNER.md"),
     ("RECORDER.md", False, "lore/RECORDER.md"),

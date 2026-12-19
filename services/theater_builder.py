@@ -155,7 +155,7 @@ def upload_path(filename: str, folder: bool, bucket: bool = False) -> str:
     if suffix in AUDIO_EXTENSIONS:
         return f"playlists/default/{name}"
     if suffix in {".txt", ".md"}:
-        return f"lore/{PurePosixPath(name).stem}.txt"
+        return f"lore/{PurePosixPath(name).stem}{suffix}"
     raise IneligibleAssetError(f"Unsupported theater asset: {name}")
 
 

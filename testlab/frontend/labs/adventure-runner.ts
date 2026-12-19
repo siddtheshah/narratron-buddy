@@ -362,7 +362,7 @@ export function initAdventureRunner(): AdventureRunnerController | null {
           }
 
           const docName = item.document;
-          const isViewable = Boolean(docName && docName.endsWith('.txt'));
+          const isViewable = Boolean(docName && /\.(?:txt|md)$/i.test(docName));
 
           return `
             <div class="lore-item-card">

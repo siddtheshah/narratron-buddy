@@ -269,11 +269,20 @@ class StoryRecorderModule:
             for character in profiles.characters:
                 candidates[f"character {character.name}"] = character.model_dump_json()
         docs: dict[str, str] = {}
+        lore_match_lines: list[str] = []
         if self.lore_library is not None:
             visible = self.lore_library._visible_documents("recorder")
             docs = {f"lore {doc}": doc for doc in visible if not doc.endswith("/") and doc != ROLE_DOCUMENTS["recorder"]}
             matches = self.lore_library.match_lore(prompt, limit=8)
-            ranked = [f"lore {match.document}" for match in matches if f"lore {match.document}" in docs]
+            ranked: list[str] = []
+            for match in matches:
+                key = f"lore {match.document}"
+                if key in docs:
+                    ranked.append(key)
+                    line = f"- {key} (hit rate: {match.hit_rate:.1%}, TF-IDF score: {match.score:.4f})"
+                    if match.frontmatter is not None:
+                        line += f" — {match.frontmatter.format_for_selector()}"
+                    lore_match_lines.append(line)
             docs = {key: docs[key] for key in [*ranked, *docs]}
         # Keep the selector small even in adventures with hundreds of references.
         options = [*list(docs)[:16], *list(candidates)[:24], *list(scenes)[:12]][:MAX_CHOICE_OPTIONS - 1]
@@ -284,7 +293,16 @@ class StoryRecorderModule:
             instructions="Select a distinct source needed to verify factual changes, or none.",
             choices=("none", *options),
         ) for index in range(min(MAX_RECORDER_CONTEXT_SOURCES, len(options))))
-        previews = [f"{key}: {value[:160]}" for key, value in candidates.items() if key in options]
+        previews: list[str] = []
+        if lore_match_lines:
+            previews.append("TF-IDF Lore Matches:\n" + "\n".join(lore_match_lines))
+        if self.lore_library is not None:
+            for key, doc_path in docs.items():
+                if key in options:
+                    fm = self.lore_library.get_frontmatter(doc_path)
+                    if fm is not None:
+                        previews.append(f"{key}: {fm.format_for_selector()}")
+        previews.extend(f"{key}: {value[:160]}" for key, value in candidates.items() if key in options)
         result = decisions.decide(DecisionRequest(input_text="\n".join([prompt, *previews]), questions=questions))
         selected = dict.fromkeys(result.get_choice(q.name).choice for q in questions)
         sections: list[str] = []
