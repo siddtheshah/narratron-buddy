@@ -2,7 +2,7 @@
 
 from components.lore_library import LoreLibrary
 from components.notepad import Notepad
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Protocol
 import asyncio
@@ -409,7 +409,7 @@ def test_planner_backlog_uses_latest_bounded_updates(harness: TurnHarness) -> No
         assert not tool.wait_for_deep_planning(5)
     contexts: list[dict[str, JsonValue]] = []
 
-    def plan(handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str) -> dict[str, str]:
+    def plan(handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str = "", should_interrupt: Callable[[], bool] | None = None) -> dict[str, str]:
         contexts.append(handoff)
         return {"Ambush": "Plan from the newest established outcome"}
 
@@ -1073,7 +1073,7 @@ def test_planning_does_not_hold_the_next_action_or_cycle(harness: TurnHarness) -
     started, release = Event(), Event()
     sources: list[int] = []
 
-    def plan(handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str) -> dict[str, str]:
+    def plan(handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str = "", should_interrupt: Callable[[], bool] | None = None) -> dict[str, str]:
         sources.append(source.revision)
         if len(sources) == 1:
             started.set()
@@ -1128,7 +1128,7 @@ def test_next_turn_recording_wins_over_overrunning_planner(harness: TurnHarness)
     started, release = Event(), Event()
     attempts: list[int] = []
 
-    def plan(handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str) -> dict[str, str]:
+    def plan(handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str = "", should_interrupt: Callable[[], bool] | None = None) -> dict[str, str]:
         attempts.append(source.revision)
         if len(attempts) == 1:
             started.set()
@@ -1220,7 +1220,7 @@ def test_active_planner_assimilates_new_context_and_replenishes_budget(harness: 
     started, release = Event(), Event()
     seen_handoffs: list[dict[str, JsonValue]] = []
 
-    def plan(handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str) -> dict[str, str]:
+    def plan(handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str = "", should_interrupt: Callable[[], bool] | None = None) -> dict[str, str]:
         seen_handoffs.append(handoff)
         if len(seen_handoffs) == 1:
             tool.planning_module._story_tokens_remaining = 0
