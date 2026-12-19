@@ -229,7 +229,8 @@ class MusicCatalog:
             "model": model,
         }
         self.directory.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source_path, self.directory / entry["filename"])
+        # GCS FUSE can reject metadata updates after the audio has been written.
+        shutil.copyfile(source_path, self.directory / entry["filename"])
         self.database_manager.add_music_catalog_track(
             entry["id"], entry["filename"], prompt, provider, model, Counter(self._tokens(prompt))
         )

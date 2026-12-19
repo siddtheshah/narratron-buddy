@@ -1,7 +1,7 @@
 # Narratron Task List
 
 ## Music
-- [ ] [Claimed: Codex | Deadline: 2026-12-19T18:44:54Z] Restore music catalog indexing and reuse on mounted storage
+- [x] [Completed: Codex] Restore music catalog indexing and reuse on mounted storage
 
 ## Adventures
 - [x] [Completed: Antigravity] Recover story recording from slow model calls without duplicate work and stress test the adventure CLI.

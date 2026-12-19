@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from components.theater_manager import TheaterManager
 from components.canvas.canvas_state_service import CanvasStateService
@@ -283,9 +283,8 @@ class TestMusicTools(BaseTestCase):
                 assert tools.canvas_manager.tool_response.activity_payload()["music_generating"] is False
                 assert [call.kwargs["active"] for call in activity.call_args_list] == [True, False]
 
-    def test_create_music_reuses_private_catalog_without_provider_call(self):
-        # The local TF-IDF pass nominates the candidate; a deterministic
-        # decision provider avoids a network dependency while testing private copying.
+    @patch("shutil.copy2", side_effect=PermissionError("Mounted storage rejects metadata writes"))
+    def test_create_music_reuses_private_catalog_without_provider_call(self, copy_metadata: MagicMock) -> None:
         decision_provider = MagicMock(spec=DecisionProvider)
         self.music_tools.music_catalog = MusicCatalog(
             directory=self.catalog_dir,
@@ -308,7 +307,10 @@ class TestMusicTools(BaseTestCase):
         provider.id = "lyria"
         self.music_tools.music_provider = provider
 
-        result = self.music_tools.create_music("calm forest ambience", handle="forest")
+        with self.assertLogs("tools.music_tool", level="INFO") as logs:
+            result = self.music_tools.create_music("calm forest ambience", handle="forest")
+        copy_metadata.assert_not_called()
+        self.assertIn("Catalog lookup outcome=hit elapsed_ms=", " ".join(logs.output))
 
         self.assertIn("Reused a matching private catalog track", result)
         decision_provider.decide.assert_called_once()
