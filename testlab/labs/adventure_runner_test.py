@@ -196,6 +196,30 @@ def test_game_narration_finishes_before_return_and_state_serializes(sample_adven
         session.cleanup()
 
 
+def test_runner_follows_app_story_models_and_respects_overrides(sample_adventure: Path) -> None:
+    config = {"story_planning": {"responder_model": "test-response", "planner_model": "test-plan"}}
+    with (
+        patch.object(adventure_runner, "get_app_config", return_value=config),
+        patch("utils.config_loader.get_app_config", return_value=config),
+    ):
+        session = AdventureSession(str(sample_adventure))
+        try:
+            assert session.agent.model.model == "test-response"
+            assert session.story_tool.response_module.responder_model == "test-response"
+            assert session.story_tool.planning_module.deep_planner_model == session.planner_model == "test-plan"
+            assert AutoPlayer().model == "test-response"
+        finally:
+            session.cleanup()
+        session = AdventureSession(str(sample_adventure), agent_model="agent-override", planner_model="plan-override")
+        try:
+            assert session.agent.model.model == "agent-override"
+            assert session.story_tool.response_module.responder_model == "plan-override"
+            assert session.story_tool.planning_module.deep_planner_model == session.planner_model == "plan-override"
+            assert AutoPlayer(model="player-override").model == "player-override"
+        finally:
+            session.cleanup()
+
+
 def test_synchronous_action_uses_production_order_before_deterministic_drain(sample_adventure: Path) -> None:
     session = AdventureSession(adventure_id_or_path="synthetic-test-adventure")
     reaction = {"turn_id": 1, "narration": "The hearing begins.", "dialogue": [], "planning_signals": []}
@@ -899,6 +923,7 @@ def test_run_autoplay_execution(sample_adventure, tmp_path):
 
         # Mock player decision
         mock_player = MagicMock(spec=AutoPlayer)
+        mock_player.model = "test-player"
         mock_player.instructions = "Be zany and try to break the game"
         mock_player.game_action = None
         mock_player.decide_action.return_value = (

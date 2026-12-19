@@ -453,6 +453,32 @@ def load_adventure_config(adventure_id_or_path: str) -> Tuple[Dict[str, Any], Pa
     return config, adv_path, adv_id
 
 
+def default_text_model() -> str:
+    """Use the app's story text model for simulated text roles, never its realtime voice model."""
+    config = get_app_config().get("story_planning", {})
+    return str(config.get("responder_model") or "gemini-3.5-flash-lite")
+
+
+class _RunnerTheaterManager(TheaterManager):
+    """Keep explicit test models local when the engine reloads application settings."""
+
+    def __init__(self, root: Path, planner_override: str | None) -> None:
+        super().__init__(base_theaters_dir=root)
+        self.planner_override = planner_override
+
+    def get_theater_config(self, theater_id: str) -> dict[str, JsonValue]:
+        config = super().get_theater_config(theater_id)
+        if self.planner_override:
+            _override_story_models(config, self.planner_override)
+        return config
+
+
+def _override_story_models(config: dict[str, JsonValue], model: str) -> None:
+    deep_merge(config, {"story_planning": {
+        "responder_model": model, "planner_model": model, "deep_planning": {"model": model},
+    }})
+
+
 class AdventureSession:
     """Manages an isolated text-agent session running an adventure with a real StoryTool."""
 
@@ -479,7 +505,7 @@ class AdventureSession:
 
         # Setup TheaterManager workspace populated from adventure lore and references
         self.theaters_root = THEATERS_DIR / f"_temp_runner_{self.session_id}"
-        self.theater_manager = TheaterManager(base_theaters_dir=self.theaters_root)
+        self.theater_manager = _RunnerTheaterManager(self.theaters_root, planner_model)
 
         self._init_components()
 
@@ -487,12 +513,10 @@ class AdventureSession:
         """Load configs from disk, populate workspace, and build tools and agents."""
         self.config, self.adventure_path, self.adventure_id = load_adventure_config(self.adventure_id_or_path)
 
-        if self.agent_model_override:
-            self.config.setdefault("live_agent", {})["model_id"] = self.agent_model_override
+        self.agent_model = self.agent_model_override or default_text_model()
+        self.config.setdefault("live_agent", {})["model_id"] = self.agent_model
         if self.planner_model_override:
-            story_config = self.config.setdefault("story_planning", {})
-            story_config["responder_model"] = self.planner_model_override
-            story_config.setdefault("deep_planning", {})["model"] = self.planner_model_override
+            _override_story_models(self.config, self.planner_model_override)
 
         self._populate_theater_workspace()
 
@@ -500,14 +524,20 @@ class AdventureSession:
 
         # Initialize the real StoryTool
         sp_config = self.config.get("story_planning", {})
-        planner_model_name = str(
+        responder_model = str(
             sp_config.get("responder_model")
             or sp_config.get("model")
-            or "gemini-3.8-flash"
+            or default_text_model()
+        )
+        self.planner_model = str(
+            sp_config.get("deep_planning", {}).get("model")
+            or sp_config.get("deep_planner_model")
+            or sp_config.get("planner_model")
+            or responder_model
         )
         story_planning_text_provider = get_text_response_provider(
             str(sp_config.get("text_provider", "gemini-3")),
-            {"model": planner_model_name},
+            {"model": responder_model},
         )
         import object_registry
 
@@ -748,13 +778,6 @@ class AdventureSession:
             text_only_output=bool(self.config.get("live_agent", {}).get("text_only_output", False)),
         ).strip()
 
-        app_internal = get_app_config().get("live_agent", {})
-        model_id = (
-            self.config.get("live_agent", {}).get("model_id")
-            or app_internal.get("model_id")
-            or app_internal.get("model", "gemini-3.8-flash")
-        )
-
         vertex_project = (
             self.config.get("vertex_project")
             or self.config.get("gcloud", {}).get("project_id")
@@ -767,7 +790,7 @@ class AdventureSession:
         return Agent(
             name="adventure_text_agent",
             model=VertexGemini(
-                model=model_id,
+                model=self.agent_model,
                 project_id=vertex_project,
                 location=vertex_location,
             ),
@@ -1023,7 +1046,7 @@ class AutoPlayer:
         adventure_title: str = "",
         adventure_description: str = "",
         instructions: str = "",
-        model: str = "gemini-3.8-flash",
+        model: str | None = None,
         provider_id: str = "gemini-3",
         text_provider: TextResponseProvider | None = None,
         include_stickies: bool = False,
@@ -1033,7 +1056,7 @@ class AutoPlayer:
         self.instructions = (
             instructions.strip() if instructions and instructions.strip() else self.DEFAULT_INSTRUCTIONS
         )
-        self.model = model
+        self.model = model or default_text_model()
         self.provider_id = provider_id
         self.include_stickies = include_stickies
         self.game_action: GameAction | None = None
@@ -1457,7 +1480,7 @@ def run_autoplay(
     session: AdventureSession,
     instructions: str = "",
     max_turns: int = 10,
-    autoplay_model: str = "gemini-3.8-flash",
+    autoplay_model: str | None = None,
     log_path: Optional[str | Path] = None,
     delay: float = 0.0,
     player: Optional[AutoPlayer] = None,
@@ -1485,23 +1508,14 @@ def run_autoplay(
             include_stickies=include_stickies,
         )
 
-    agent_model_name = str(
-        session.agent_model_override or session.config.get("live_agent", {}).get("model_id") or "gemini-3.8-flash"
-    )
-    planner_model_name = str(
-        session.planner_model_override
-        or session.config.get("story_planning", {}).get("planner_model")
-        or "gemini-3.8-flash"
-    )
-
     logger_inst = AutoplayLogger(
         adventure_id=session.adventure_id,
         adventure_title=title,
         session_id=session.session_id,
         instructions=player.instructions,
-        agent_model=agent_model_name,
-        planner_model=planner_model_name,
-        autoplay_model=autoplay_model,
+        agent_model=session.agent_model,
+        planner_model=session.planner_model,
+        autoplay_model=player.model,
         max_turns=max_turns,
         log_path=log_path,
     )
@@ -1616,8 +1630,8 @@ def run_autoplay(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Local Adventure Runner for narrative consistency testing.")
     parser.add_argument("--adventure", default="example_adventure", help="Adventure folder name or path.")
-    parser.add_argument("--agent-model", default="gemini-3.8-flash", help="Model ID for text agent.")
-    parser.add_argument("--planner-model", default="gemini-3.8-flash", help="Model ID for story planner.")
+    parser.add_argument("--agent-model", help="Override the app story text model for the text agent.")
+    parser.add_argument("--planner-model", help="Override the configured story responder and planner models.")
     parser.add_argument("--nodes", type=int, default=3, help="Nodes ahead buffer.")
     parser.add_argument("--smoke", action="store_true", help="Run a single automated smoke action and exit.")
     parser.add_argument("--action", default="", help="Optional single action to execute.")
@@ -1645,8 +1659,7 @@ def main() -> int:
         "--autoplay-model",
         "--autoplay_model",
         dest="autoplay_model",
-        default="gemini-3.8-flash",
-        help="Model ID for the autoplay player agent (default: gemini-3.8-flash).",
+        help="Override the app story text model for the autoplay player.",
     )
     parser.add_argument(
         "--autoplay-log",
@@ -1679,7 +1692,6 @@ def main() -> int:
     print("\n========================================================")
     print("  NARRATRON LOCAL ADVENTURE RUNNER")
     print(f"  Adventure: {args.adventure}")
-    print(f"  Agent Model: {args.agent_model} | Planner: {args.planner_model}")
     print("========================================================\n")
 
     try:
@@ -1693,6 +1705,7 @@ def main() -> int:
         print(f"Failed to initialize adventure session: {e}")
         return 1
 
+    print(f"  Agent Model: {session.agent_model} | Planner: {session.planner_model}")
     state = session.get_state()
     print(f"Loaded adventure '{args.adventure}' successfully.")
     print(f"Active Sticky Notes ({len(state['sticky_notes'])}):")
