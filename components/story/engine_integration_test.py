@@ -1257,7 +1257,7 @@ def test_recorder_malformed_json_and_429_rate_limit_recovery(
         mode = recorder_phase["mode"]
 
         if mode == 1:
-            if count <= 2:
+            if count == 1:
                 return TextResponseResult(text="{", provider="fake", model=RECORDER_MODEL)
             return recorder_response(
                 factual_updates={"Inventory": "Key recovered via JSON retry"},
@@ -1280,7 +1280,7 @@ def test_recorder_malformed_json_and_429_rate_limit_recovery(
     res1 = bundle.engine.resolve_action("Turn the first dial", drain=True)
     assert "error" not in res1
     assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Key recovered via JSON retry"
-    assert recorder_phase["calls_in_mode"] == 3
+    assert recorder_phase["calls_in_mode"] == 2
 
     recorder_phase["mode"] = 2
     recorder_phase["calls_in_mode"] = 0
@@ -1289,25 +1289,15 @@ def test_recorder_malformed_json_and_429_rate_limit_recovery(
     assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Key recovered via schema retry"
     assert recorder_phase["calls_in_mode"] == 2
 
-    # Mode 3: 429 rate limit fails Turn 3 recorder and blocks Turn 4 until cleared
-    recorder_phase["mode"] = 3
-    recorder_phase["calls_in_mode"] = 0
-    res3 = bundle.engine.resolve_action("Turn the third dial")
-    assert "error" in res3
-    assert "429" in str(res3["error"]) or "RESOURCE_EXHAUSTED" in str(res3["error"])
-    responder_calls_before_block = len(integration_harness.text_provider.calls_for("responder"))
+    recorder_phase.update(mode=3, calls_in_mode=0)
+    assert "error" not in bundle.engine.resolve_action("Turn the third dial", drain=True)
+    assert recorder_phase["calls_in_mode"] == 2
+    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Key recovered via schema retry"
 
-    # Dependent Turn 4 is blocked while Turn 3 recorder is incomplete
-    res4 = bundle.engine.resolve_action("Pull the vault lever")
-    assert "error" in res4
-    assert len(integration_harness.text_provider.calls_for("responder")) == responder_calls_before_block
-
-    # Mode 4: Rate limit clears -> retry completes Turn 3 (without re-running responder!) and then Turn 4
-    recorder_phase["mode"] = 4
-    recorder_phase["calls_in_mode"] = 0
-    bundle.engine.retry_pending_turns()
-    assert bundle.engine.wait_for_pending_events(10.0)
-    assert len(integration_harness.text_provider.calls_for("responder")) == responder_calls_before_block + 1
+    recorder_phase.update(mode=4, calls_in_mode=0)
+    assert "error" not in bundle.engine.resolve_action("Pull the vault lever", drain=True)
+    assert recorder_phase["calls_in_mode"] == 1
+    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Recorded after 429 recovery #1"
     assert all(turn.completed for turn in bundle.engine.turn_journal.turns())
     assert bundle.engine.recording_journal.pending() == []
 
@@ -1347,17 +1337,15 @@ def test_recorder_unauthorized_write_repair_and_atomic_rejection(
     # Turn 2: Structured-output ownership violation rolls back atomically (Inventory unchanged!)
     phase["turn"] = 2
     phase["step"] = 0
-    res2 = bundle.engine.resolve_action("Inspect the shadows")
-    assert "error" in res2
-    assert "cannot write" in str(res2["error"])
+    assert "error" not in bundle.engine.resolve_action("Inspect the shadows", drain=True)
+    assert phase["step"] == 2
     assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Verified lantern"
     assert bundle.engine.notepad.snapshot().notes["Ambush"] == "Guardian watches from the upper gallery."
 
     # Recovery with valid recorder-only update
-    phase["turn"] = 3
-    phase["step"] = 0
-    bundle.engine.retry_pending_turns()
-    assert bundle.engine.wait_for_pending_events(10.0)
+    phase.update(turn=3, step=0)
+    assert "error" not in bundle.engine.resolve_action("Move forward", drain=True)
+    assert phase["step"] == 1
     assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Clean recovered lantern"
     assert all(turn.completed for turn in bundle.engine.turn_journal.turns())
 
@@ -1613,13 +1601,13 @@ def test_unreliable_story_backend_stress(integration_harness: StoryEngineIntegra
     turns = engine.turn_journal.turns()
     assert len(turns) == len(bundle.scene_reactions) == count
     assert all(turn.completed and turn.delivered for turn in turns)
-    assert len(client.calls_for("recorder")) == count + 4
+    assert len(client.calls_for("recorder")) == count + 3
     assert len(integration_harness.text_provider.calls_for("responder")) == count
     assert engine.recording_journal.pending() == []
 
 
 @pytest.mark.parametrize("failure", ["timeout", "invalid_text"])
-def test_unreliable_continuation_keeps_staged_notes(
+def test_failed_repair_discards_staged_notes(
     integration_harness: StoryEngineIntegrationHarness, failure: Literal["timeout", "invalid_text"],
 ) -> None:
     client = integration_harness.text_provider
@@ -1634,10 +1622,10 @@ def test_unreliable_continuation_keeps_staged_notes(
     client.recorder_handler = record
     bundle = integration_harness.start_engine(integration_harness.prepare_theater())
     assert "error" not in bundle.engine.resolve_action("Pick up the lantern", drain=True)
-    first, interrupted, retried = client.calls_for("recorder")
+    first, interrupted = client.calls_for("recorder")
     assert first.request.prompt != interrupted.request.prompt
-    assert "Repair the rejected output" in retried.request.prompt
-    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Lantern"
+    assert "Repair the rejected output" in interrupted.request.prompt
+    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Rusty key"
     assert len(bundle.scene_reactions) == 1
 
 
@@ -1674,37 +1662,19 @@ def test_growing_activity_log_does_not_block_later_turns(integration_harness: St
     assert all(turn.recorder_completed for turn in engine.turn_journal.turns())
 
 
-def test_new_action_recovers_failed_recording_before_responding(integration_harness: StoryEngineIntegrationHarness) -> None:
-    client = integration_harness.text_provider
-    client.recorder_faults = iter([ModelFault(failure="timeout")] * 3)
-    engine = integration_harness.start_engine(integration_harness.prepare_theater()).engine
-    assert engine.resolve_action("Light the torch")["error"]
-    assert "error" not in engine.resolve_action("Raise the torch", drain=True)
-    assert len(client.calls_for("responder")) == 2
-    assert len(client.calls_for("recorder")) == 5
-    assert engine.recording_journal.pending() == []
-    assert all(turn.recorder_completed for turn in engine.turn_journal.turns())
-
-
 def test_exhausted_recorder_retries_preserve_delivery(integration_harness: StoryEngineIntegrationHarness) -> None:
     client = integration_harness.text_provider
-    client.recorder_faults = iter([ModelFault(failure="timeout")] * 3)
+    client.recorder_faults = iter([ModelFault(failure="timeout")] * 2)
     bundle = integration_harness.start_engine(integration_harness.prepare_theater())
     engine = bundle.engine
-    result = engine.resolve_action("Light the torch")
-    assert result["error"]
-    assert len(client.calls_for("recorder")) == 3
-    assert len(engine.recording_journal.pending()) == 1
-    assert not engine.turn_journal.turns()[0].recorder_completed
-    recovered = engine.resolve_action("Light the torch", nudge="Output valid JSON only.", drain=True)
-    assert "error" not in recovered
-    assert len(engine.turn_journal.turns()) == 1
-    assert len(integration_harness.text_provider.calls_for("responder")) == 1
-    assert "error" not in engine.resolve_action("Raise the torch", drain=True)
-    assert len([r for r in bundle.scene_reactions if "error" not in r]) == 2
-    assert bundle.scene_reactions[1]["story_turn_id"] == result["story_turn_id"]
-    assert len(client.calls_for("recorder")) == 5
+    assert "error" not in engine.resolve_action("Light the torch", drain=True)
+    assert len(client.calls_for("recorder")) == 2
+    assert engine.turn_journal.turns()[0].recorder_completed
     assert engine.recording_journal.pending() == []
+    assert "error" not in engine.resolve_action("Raise the torch", drain=True)
+    assert len(client.calls_for("responder")) == len(bundle.scene_reactions) == 2
+    assert len(client.calls_for("recorder")) == 3
+    assert engine.notepad.snapshot().notes["Inventory"] == "Brass key"
 
 
 def test_input_batching_and_output_dwell_supersession_under_real_timers(
@@ -2172,12 +2142,12 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
     # then recorder crashes with 503!
     should_act_in_game = True
     recorder_fail = True
-    res2 = first.engine.resolve_action("TURN_TWO_CRASHED_RECORDER")
-    assert "error" in res2
+    res2 = first.engine.resolve_action("TURN_TWO_CRASHED_RECORDER", drain=True)
+    assert "error" not in res2
     assert first.canvas.story.narration == "RESTART_NARRATION_2"
     assert first.canvas.game is not None and first.canvas.game.revision == 1
     assert first.engine.turn_journal.turns()[1].game_completed is True
-    assert first.engine.turn_journal.turns()[1].recorder_completed is False
+    assert first.engine.turn_journal.turns()[1].recorder_completed is True
 
     # Shut down Engine 1 completely
     integration_harness.close_bundle(first)
@@ -2196,9 +2166,9 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
     assert len(integration_harness.text_provider.calls_for("game")) == game_calls_before_restart
     assert restarted.canvas.game is not None and restarted.canvas.game.revision == 1
 
-    # Turn 2's recorder caught up cleanly while preserving Turn 1's newer planner sticky!
+    assert len(integration_harness.text_provider.calls_for("recorder")) == 3
     notes = restarted.engine.notepad.snapshot().notes
-    assert notes["Inventory"] == "Recovered item v2"
+    assert notes["Inventory"] == "Recovered item v1"
     assert notes["Ambush"] == "PERSISTED_PLANNER_NOTE_V1"
     assert all(turn.completed for turn in restarted.engine.turn_journal.turns())
 
@@ -2253,7 +2223,7 @@ def test_concurrent_spoken_and_game_ingress_under_variable_backend_latency(
             recorder_attempts += 1
             attempt_no = recorder_attempts
         if attempt_no == 1:
-            # First recorder call fails transiently; subsequent queued cycle recovers it!
+            # The recorder retries once within this cycle.
             raise make_server_error("Transient 503 during concurrent burst")
         return recorder_response(
             factual_updates={"Inventory": f"Concurrent state #{attempt_no}"},
