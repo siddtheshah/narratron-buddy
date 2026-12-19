@@ -148,7 +148,7 @@ uv run pytest -n 4 adventures
 
 #### Story recorder stress tests
 
-Run the offline fault scenarios with the real engine, ADK tools and SQLite journals.
+Run the offline fault scenarios with the real engine, decision-based context selection, single-pass structured recorder (with up to two repair attempts), and SQLite journals:
 
 ```bash
 uv run pytest -n 0 components/story/engine_integration_test.py -k "unreliable or exhausted_recorder or slow_background_recorder"
@@ -162,9 +162,25 @@ Each SDK request consumes one entry, including retries and tool continuations.
 (a tool call written as plain text) to inject a failure.
 An empty entry or exhausted script uses the normal fake handler.
 
-For a separate live run that uses configured model credentials and incurs provider charges, run
-`uv run python -m testlab.labs.adventure_runner --adventure umbral-dungeon --autoplay --turns 10`.
-Autoplay waits for each turn. The offline stress test sends new actions while recording is pending.
+#### Adventure runner CLI (live playtesting & profiling)
+
+For a separate live run that uses configured model credentials and incurs provider charges, always invoke the runner as a module (`-m testlab.labs.adventure_runner`):
+
+```bash
+# Single-turn smoke test
+uv run python -m testlab.labs.adventure_runner --adventure umbral-dungeon --smoke
+
+# 10-turn autonomous playtest (defaults to story_planning models in app.yaml)
+uv run python -m testlab.labs.adventure_runner --adventure umbral-dungeon --autoplay --turns 10
+
+# Override individual story role models
+uv run python -m testlab.labs.adventure_runner --adventure umbral-dungeon --autoplay --turns 6 \
+    --responder-model gemini-3.5-flash-lite \
+    --planner-model gemini-3.5-flash-lite \
+    --recorder-model gemini-3.5-flash-lite
+```
+
+Autoplay waits for each turn, writes session logs (`.md` and `.json`) to `evaluation_results/`, and records per-role token usage, prompt cache hit percentages, and per-turn timing/profiling breakdowns. The offline stress test sends new actions while recording is pending.
 
 ### Canvas TypeScript Layout & Testing Patterns
 

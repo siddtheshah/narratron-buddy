@@ -27,11 +27,12 @@ adventures/<adventure-slug>/
 ├── lore/                   # Worldbuilding, DM screen, character dossiers, locations, and rules
 │   ├── RESPONDER.md         # Pinned immediate-response instructions (narration, dialogue, dice)
 │   ├── PLANNER.md           # Pinned background-planning instructions (milestones, pacing, encounters)
-│   ├── RECORDER.md          # Pinned factual recording instructions (state reconciliation, game actions)
-│   ├── characters/         # NPC dossiers with image references and behavior guidelines
-│   ├── locations/          # Regional descriptions, local commodities, and hazards
-│   ├── factions/           # Agendas, rivalries, and allegiances
-│   └── rules/              # Reusable game mechanics, economies, and relationship tiers
+│   ├── RECORDER.md          # Pinned factual recording instructions (sticky note reconciliation)
+│   ├── GAME.md              # (Optional) Pinned game-control instructions when game/ is present
+│   ├── characters/          # NPC dossiers (OKF Markdown preferred) with image references and behavior guidelines
+│   ├── locations/           # Regional descriptions, local commodities, and hazards
+│   ├── factions/            # Agendas, rivalries, and allegiances
+│   └── rules/               # Reusable game mechanics, economies, and relationship tiers
 ├── references/             # Cover art, portraits, scenes, and environment concepts
 │   ├── characters/         # One folder per character containing portraits and traits
 │   │   └── Keeper Orun/
@@ -68,15 +69,15 @@ When creating a new adventure, follow this sequence:
 1. **Scaffold the Package**: Create `adventures/<adventure-slug>/` with `lore/`, `references/characters/`, `references/scenes/`, `references/`, and `playlists/` folders.
 2. **Author `metadata.json`**: Configure the display title, slug ID, genre, difficulty, player count, and cover image.
 3. **Configure `theater.yaml` & `planning.yaml`**: Set `adventure_mode: true` and configure live-agent persona, art, and music direction in `theater.yaml`. Define structured sticky notes, field schemas, explicit ownership (`owner: recorder` or `owner: planner`), and initial values in `planning.yaml`.
-4. **Write Independent Role Guides**: Put opening scene, tone, action-resolution rules, and dice rules in `lore/RESPONDER.md`; put campaign milestones, hidden consequences, and planner sticky tracking in `lore/PLANNER.md`; put factual note reconciliation and game actions in `lore/RECORDER.md`. Each module has only its own complete guide pinned and cannot read the others. Put shared mechanics and facts in separate lore documents.
+4. **Write Independent Role Guides**: Put opening scene, tone, action-resolution rules, and dice rules in `lore/RESPONDER.md`; put campaign milestones, hidden consequences, and planner sticky tracking in `lore/PLANNER.md`; put factual note reconciliation in `lore/RECORDER.md`. If the adventure includes a `game/` package, put game-control rules, Narratron opponent strategy, and narration gating in `lore/GAME.md`. Each module has only its own complete guide pinned and cannot read the others. Put shared mechanics and facts in separate lore documents (prefer `.md` with Open Knowledge Format YAML frontmatter).
 5. **Flesh Out Modular Lore**: Create character dossiers, location profiles, and faction files. Annotate characters with their canonical name (`image_reference: Keeper Orun`); annotate locations with their canonical scene name (`image_reference: The Desk of Origins`); other assets can use `image_reference: references/<filename>`.
 6. **Add Assets**:
    - Place character portraits in `references/characters/<Character Name>/1.webp` with `character.yaml` (each character requires its own subfolder; loose images directly under `references/characters/` are unsupported).
    - Place scene imagery in `references/scenes/<Scene Name>/1.webp` with `scene.yaml` (each scene requires its own subfolder; loose images directly under `references/scenes/` are unsupported).
    - Place cover/location references in `references/`, optional tactical tokens in `stamps/`, and loopable tracks in `playlists/<Mood>/`.
    - **Asset Lifecycle**: At session initialization, the manager reads authored portraits, scene imagery, and trait files directly from `references/` without copying or duplicating them into output. During play, visual evolutions and appearance changes create new numbered iterations under `output/artifacts/updated_references/characters/` and `output/artifacts/updated_references/scenes/`. The live agent uses `<Character Name>` tags in visual prompts to bind the latest portrait. Authors can manually copy session updates back into authored folders if permanent evolution is desired.
-7. **Test Locally**: Run unit tests (`uv run pytest -n 0 adventures/<adventure-slug>`), smoke tests (`--smoke`), and interactive/autoplay sessions using `testlab/labs/adventure_runner.py`.
-8. **Final Verification**: Upload the folder to [narratron.app/deploy](https://narratron.app/deploy) for live verification.
+7. **Test Locally**: Run unit tests (`uv run pytest -n 0 adventures/<adventure-slug>`), smoke tests (`--smoke`), and interactive/autoplay sessions using `uv run python -m testlab.labs.adventure_runner`.
+8. **Final Verification**: Upload the folder via the [Theater Builder](https://narratron.app/theater-editor) (also reachable from [narratron.app/deploy](https://narratron.app/deploy)) for live verification.
 
 ---
 
@@ -163,6 +164,14 @@ story_planning:
     input_cycle_duration: 15         # Batch input window in seconds (default: 15; 0 for immediate)
     output_cycle_duration: 15        # Scene display duration in seconds (default: 15; 0 for immediate)
     require_user_input: true
+    scene_staging_reminders:         # Optional reminders when image/music tools go unused (0 disables)
+        image_turn_interval: 5
+        music_turn_interval: 15
+
+# Optional 3D companion avatar package
+# avatar:
+#     enabled: true
+#     package: light-cube
 
 chat:
     cooldown_duration: 10            # Seconds between chat responses (default: 10)
@@ -171,6 +180,7 @@ speech:
     voice_language_code: "en-US"
     accent_augmentation: true        # Amplifies character accent voice tags into explicit delivery instructions
     gender_augmentation: true        # Amplifies character gender voice tags into explicit delivery instructions
+    narration_voicing: false         # Set true to synthesize scene narration using the speech provider
 
 user_help:
     enabled: true
@@ -181,9 +191,11 @@ user_help:
 ### Understanding `theater.yaml` Defaults & Sections
 - **`live_agent`**: Always use `live_agent` for live agent settings. The obsolete `agent` and `agent_internal` sections are no longer supported.
 - **`story_planning` Timing**: Story planning uses `input_cycle_duration` (batching user inputs) and `output_cycle_duration` (scene display duration), **not** `cooldown_duration`.
+- **`story_planning.scene_staging_reminders`**: Optional intervals (`image_turn_interval`, `music_turn_interval`) that inject contextual reminders into the live agent queue when image or music tools go unused across story turns. Set either interval to `0` to disable.
+- **`story_planning` Runtime Controls (`app.yaml`)**: Operational model selection (`responder_model`, `planner_model`, `recorder_model`), history window (`history_event_limit: 20`, `history_chunk_size`), and `deep_planning` settings (`depth: 1` for single-pass planning, `token_budget_per_event: 16384`, `scratchpad_character_limit: 12000`) are configured application-wide in `app.yaml`.
 - **`enforce_structured`**: When `enforce_structured: true` (standard for Adventure Mode), `planning.yaml` must be present and nonempty. All declared topics are required and pinned in contract order. Freeform notes are prohibited. When set to `false`, the recorder and planner may also create and update shared freeform topics without contract entries, while declared topics retain their schema and ownership.
 - **`notepad` Section Ignored in Adventure Mode**: The top-level `notepad` section (`initial_stickies`, `max_stickies`, `required_stickies`, `hidden_stickies`) applies solely to normal narration theaters. In Adventure Mode, all sticky contracts and visibility are configured in `planning.yaml`.
-- **`game_tool`**: `game_tool.enabled` is off by default and is only needed for live-agent game play outside Adventure Mode. In Adventure Mode, declarative games authored under `game/` are managed through the story orchestration engine and the recorder role.
+- **`game_tool`**: `game_tool.enabled` is off by default and is only needed for live-agent game play outside Adventure Mode. In Adventure Mode, declarative games authored under `game/` are managed by `StoryGameModule` and `lore/GAME.md`.
 
 ---
 
@@ -261,37 +273,67 @@ Adventures use `planning.yaml` to define persistent state, structured field sche
 
 The `lore/` folder is the core storytelling engine. Proven architectural patterns for structuring interactive adventure lore ensure high narrative consistency, deep player agency, and reliable tool calling.
 
-### 5.1. Pinned Role Instructions: `RESPONDER.md`, `PLANNER.md`, and `RECORDER.md`
+### 5.1. Pinned Role Instructions: `RESPONDER.md`, `PLANNER.md`, `RECORDER.md`, and `GAME.md`
 
-Every adventure requires all three files at the top level of `lore/`. The runtime pins the full `RESPONDER.md` only for the responder, the full `PLANNER.md` only for the planner, and the full `RECORDER.md` only for the recorder. **None of the modules can list, read, or search the others' guides.** Other `.txt` and `.md` lore files in the folder are indexed and fetched on demand; no filename-prefix preloading is supported.
+Every adventure requires `RESPONDER.md`, `PLANNER.md`, and `RECORDER.md` at the top level of `lore/`, plus `lore/GAME.md` when a `game/` package is present. The runtime pins each full guide only for its own module. **None of the modules can list, read, or search the others' guides.** Other `.md` and `.txt` lore files in the folder are indexed and fetched on demand; no filename-prefix preloading is supported.
 
-| Role | Guide File | Responsibilities & Boundaries | Call Budget per Run | Authorized Writes |
+| Role | Guide File | Responsibilities & Boundaries | Context & Call Budget per Run | Authorized Writes |
 | :--- | :--- | :--- | :--- | :--- |
 | **Responder** | `lore/RESPONDER.md` | Owns immediate action resolution, opening scenes, narrative prose, NPC dialogue, authored dice rolls, and scene sensory feedback. Emits `planning_signals`. Does **not** write sticky notes or take game actions. | **3 reads, 3 searches** | Narration, dialogue, planning signals (no direct sticky writes) |
-| **Planner** | `lore/PLANNER.md` | Owns campaign milestones, pacing, opposition intentions, off-screen clocks, and planner-owned stickies (e.g., `Upcoming Encounter Suggestion`). Reads game state and action schemas. Does **not** mutate game state or roll responder dice. | **8 reads, 8 searches** | Planner-owned stickies (`owner: planner`) |
-| **Recorder** | `lore/RECORDER.md` | Reconciles completed responses and committed events against established facts. Owns recorder-owned stickies and executes validated Narratron game actions through the game runtime. | **4 reads, 4 searches** | Recorder-owned stickies (`owner: recorder`), game state mutations |
+| **Planner** | `lore/PLANNER.md` | Single-pass long-horizon planner (`deep_planning.depth: 1` by default) with decision-based context selection and a private persistent scratchpad (`scratchpad_character_limit: 12000`, warn at 80%). Owns campaign milestones, pacing, opposition intentions, off-screen clocks, and planner-owned stickies (e.g., `Upcoming Encounter Suggestion`). Does **not** mutate game state or roll responder dice. | **Up to 6 reads, 6 searches** (decision-selected up to 6 sources; `token_budget_per_event: 16384`) | Planner-owned stickies (`owner: planner`), private scratchpad |
+| **Recorder** | `lore/RECORDER.md` | Reconciles completed responses and committed game receipts against established facts. Uses a decision request to select supplementary sources, then emits one structured response with all note patches and canonical references (up to 2 repair attempts). Does **not** execute game actions. | **Up to 4 reads, 4 searches** (decision-selected up to 4 sources + latest 4 history positions) | Recorder-owned stickies (`owner: recorder`), canonical character/scene references |
+| **Game Module** *(optional)* | `lore/GAME.md` | Evaluates game state and story outcomes in a single pass, submits validated Narratron `game_actions`, and decides whether a root player move warrants immediate story narration. | Single-pass game state & action contract | Validated Narratron game actions, narration gating decisions |
 
 #### Timing & Action Resolution Loop
-The planner begins immediately on a Player Action event, before responder completion. Treat that initial event as unresolved intent: research and prepare, but await the separate Responder Response event before committing costs, clocks, or consequences. Never count the two events as two player actions. The recorder runs after the responder to reconcile completed turns, update factual notes, and take necessary game actions.
+`StoryInputGatheringCycle` batches accepted spoken actions and committed game receipts before the foreground worker runs `StoryGameModule`, `StoryResponderModule`, and `StoryRecorderModule`. `BackgroundPlanning` runs independently on a durable stream of accepted player intentions, committed game actions, generated responses, and recorded outcomes. Treat an initial Player Action event as unresolved intent: research and prepare, but await the separate Responder Response or committed game event before committing costs, clocks, or consequences. Never count the two events as two player actions.
+
+#### Open Knowledge Format (OKF) Lore Frontmatter
+Shared lore documents (prefer `.md`) may include a leading YAML frontmatter block parsed by `LoreLibrary`. Frontmatter fields are indexed for TF-IDF search and shown as compact summaries (`[type] Title — description (tags: ...)`) to decision-model selectors and search results, while stripped from full document excerpts returned to models:
+
+```markdown
+---
+type: Character
+title: Keeper Orun
+description: Brass automaton archivist who tends the celestial archives and values careful cataloging.
+resource: references/characters/Keeper Orun/1.webp
+tags:
+  - archivist
+  - npc
+  - spire
+status: active
+---
+```
+
+When frontmatter is present, `type` is required (non-empty string); `title`, `description`, `resource`, `tags`, and `status` are optional.
 
 #### Content to Distribute by Role
-1. **Premise & Core Philosophy**: Include central conflict and thematic foundation in all three guides.
+1. **Premise & Core Philosophy**: Include central conflict and thematic foundation in all core guides.
 2. **Narrative Arc & Timeline Progression**: Put act progression, multi-day milestones, and escalation in `lore/PLANNER.md`.
 3. **Lore Directory Layout**: Put an explicit table of contents in `lore/RESPONDER.md` and `lore/PLANNER.md` detailing subdirectories (`characters/`, `locations/`, `rules/`, `factions/`) so roles know where canonical facts live.
 4. **Victory & Failure Conditions**: Clear, non-trivial resolution states in `lore/PLANNER.md` and `lore/RECORDER.md`.
 5. **State Tracking Instructions**: Explicit instructions on which sticky notes each role maintains, reminding them to update existing dedicated notes rather than creating new stickies for minor events.
-6. **DM Guidelines & Disclosure Pacing**: Guidance on pacing revelations, rewarding player inquiry, and avoiding early spoilers.
+6. **Game Control Instructions**: When `game/` is present, put side assignments, Narratron action rules, and `narration_request` gating rules in `lore/GAME.md`.
+7. **DM Guidelines & Disclosure Pacing**: Guidance on pacing revelations, rewarding player inquiry, and avoiding early spoilers.
 
 ---
 
 ### 5.2. Character Dossier Pattern
 
-Characters should be placed in `lore/characters/` (e.g., `lore/characters/keeper_orun.txt`). Use this standardized character profile structure:
+Characters should be placed in `lore/characters/` (prefer `.md` with OKF frontmatter, e.g., `lore/characters/keeper_orun.md`). Use this standardized character profile structure:
 
-```text
-================================================================================
-CHARACTER: KEEPER ORUN (ARCHIVIST OF THE SPIRE)
-================================================================================
+```markdown
+---
+type: Character
+title: Keeper Orun
+description: Seven-foot-tall brass automaton archivist of the Spire who values proper cataloging and protects the celestial archives.
+resource: references/characters/Keeper Orun/1.webp
+tags:
+  - archivist
+  - automaton
+  - npc
+status: active
+---
+# Character: Keeper Orun (Archivist of the Spire)
 IMAGE_REFERENCE: Keeper Orun
 VOICE_TAG: deep, rhythmic, brass resonance
 ARCHETYPE: Melancholy Automaton / Forgotten Scholar
@@ -476,9 +518,10 @@ uv run pytest -n 0 adventures/<adventure-folder-name>
 Verify that the adventure loads, parses configuration, and completes an initial narrative turn:
 
 ```bash
-uv run python testlab/labs/adventure_runner.py --adventure <adventure-folder-name> --smoke
+uv run python -m testlab.labs.adventure_runner --adventure <adventure-folder-name> --smoke
 ```
 
+- Always invoke with `-m testlab.labs.adventure_runner` (running the script path directly fails to import `components`).
 - Returns exit code `0` on success.
 - Prints active sticky notes, opening agent response, and staged peripheral calls.
 
@@ -486,7 +529,7 @@ uv run python testlab/labs/adventure_runner.py --adventure <adventure-folder-nam
 Play through multiple turns directly in the terminal to evaluate dialogue, state updates, and pacing:
 
 ```bash
-uv run python testlab/labs/adventure_runner.py --adventure <adventure-folder-name>
+uv run python -m testlab.labs.adventure_runner --adventure <adventure-folder-name>
 ```
 
 - Type player actions at the `Player > ` prompt.
@@ -498,10 +541,10 @@ Stress-test pacing, edge cases, lore adherence, and sticky note stability withou
 
 ```bash
 # Basic 10-turn autonomous run:
-uv run python testlab/labs/adventure_runner.py --adventure <adventure-folder-name> --autoplay
+uv run python -m testlab.labs.adventure_runner --adventure <adventure-folder-name> --autoplay
 
 # Custom duration and persona:
-uv run python testlab/labs/adventure_runner.py --adventure <adventure-folder-name> \
+uv run python -m testlab.labs.adventure_runner --adventure <adventure-folder-name> \
     --autoplay \
     --turns 20 \
     --autoplay-instructions "Play in a realistic style: act as a grounded, pragmatic mortal assistant prioritizing survival, diplomatic leverage, and careful protocol."
@@ -511,7 +554,7 @@ uv run python testlab/labs/adventure_runner.py --adventure <adventure-folder-nam
 - The `AutoPlayer` agent queries Gemini to evaluate recent scene narration, spoken dialogue, and available game actions (if a declarative game exists under `game/`).
 - Each turn produces an internal tactical **thought** and an in-character **action** (or declarative game control).
 - By default, sticky notes are hidden from the player to prevent metagaming. Pass `--autoplay-include-stickies` to expose active stickies to the player agent.
-- **Output Artifacts**: Session chronicles and structured JSON summaries are automatically saved in `evaluation_results/autoplay_<adventure>_<timestamp>.md` and `.json`.
+- **Output Artifacts & Profiling**: Session chronicles and structured JSON summaries are automatically saved in `evaluation_results/autoplay_<adventure>_<timestamp>.md` and `.json`, including per-role token usage, prompt cache hit percentages, and per-turn timing/profiling breakdowns.
 
 #### CLI Flags Reference
 
@@ -522,13 +565,15 @@ uv run python testlab/labs/adventure_runner.py --adventure <adventure-folder-nam
 | `--autoplay` | — | `False` | Enables autonomous player mode. |
 | `--turns` | `-n`, `--autoplay-turns`, `--autoplay_turns` | `10` | Maximum number of turns to execute in autoplay mode. |
 | `--autoplay-instructions` | `--autoplay_instructions` | `""` | Directives, persona, or behavioral constraints for the player agent. |
-| `--autoplay-model` | `--autoplay_model` | `gemini-3.8-flash` | Gemini model ID driving the autonomous player agent. |
+| `--autoplay-model` | `--autoplay_model` | `app.yaml` story model | Override the app story text model for the autonomous player agent (defaults to `story_planning.planner_model` / `responder_model`, currently `gemini-3.5-flash-lite`). |
 | `--autoplay-log` | `--autoplay_log`, `--log-file`, `--log_file` | `evaluation_results/...` | Destination path for the session log file (`.md` and `.json`). |
 | `--autoplay-delay` | `--autoplay_delay` | `0.0` | Pause in seconds between turns to pace API requests. |
 | `--autoplay-include-stickies` | `--autoplay_include_stickies` | `False` | Expose active sticky notes in the player agent's prompt context. |
 | `--action` | — | `""` | Optional single action to execute, or override starting action for turn 1. |
-| `--agent-model` | — | `gemini-3.8-flash` | Model ID for the live text agent. |
-| `--planner-model` | — | `gemini-3.8-flash` | Model ID for the story planner and deep planning engine. |
+| `--agent-model` | — | `app.yaml` | Override the text agent model (defaults to `app.yaml`). |
+| `--responder-model` | — | `app.yaml` | Override only `story_planning.responder_model`. |
+| `--planner-model` | — | `app.yaml` | Override only `story_planning.planner_model` and `deep_planning.model`. |
+| `--recorder-model` | — | `app.yaml` | Override only `story_planning.recorder_model`. |
 | `--nodes` | — | `3` | Nodes ahead buffer for story planning. |
 
 ### 7.4. Browser Diagnostic Harness (Test Lab)
@@ -577,10 +622,10 @@ Before packaging your adventure for players or deploying to a live session:
   - [ ] Includes hidden planner sticky `"Upcoming Encounter Suggestion"` (`owner: planner`, `hidden: true`) with fields `encounter`, `story_goal`, `drama`.
   - [ ] `story_planning.enforce_structured: true` has a nonempty contract.
 - [ ] **`lore/` Architecture**:
-  - [ ] Contains independent `lore/RESPONDER.md`, `lore/PLANNER.md`, and `lore/RECORDER.md` guides.
-  - [ ] Role boundaries are respected: responder owns immediate narration, dialogue, and dice; planner owns campaign milestones and pacing; recorder owns factual note reconciliation and game actions.
+  - [ ] Contains independent `lore/RESPONDER.md`, `lore/PLANNER.md`, and `lore/RECORDER.md` guides (plus `lore/GAME.md` when a `game/` package is present).
+  - [ ] Role boundaries are respected: responder owns immediate narration, dialogue, and dice; planner owns campaign milestones, scratchpad continuity, and pacing; recorder owns factual note reconciliation; game module owns Narratron game actions.
   - [ ] Each role guide is standalone; no module depends on reading private peer guides.
-  - [ ] Shared lore files (`characters/`, `locations/`, `rules/`, `factions/`) contain reusable canon and mechanics.
+  - [ ] Shared lore files (`characters/`, `locations/`, `rules/`, `factions/`) contain reusable canon and mechanics (OKF YAML frontmatter in `.md` preferred).
 - [ ] **Assets**:
   - [ ] Cover image exists in `references/`.
   - [ ] Character folders in `references/characters/<Name>/` include numbered portraits (`1.webp`) and `character.yaml`.
@@ -588,11 +633,11 @@ Before packaging your adventure for players or deploying to a live session:
   - [ ] `playlists/` contain valid audio files organized by mood subdirectories, with optional `description.txt`.
 - [ ] **Testing**:
   - [ ] Adventure unit tests pass (if present): `uv run pytest -n 0 adventures/<slug>`.
-  - [ ] CLI smoke test passes: `uv run python testlab/labs/adventure_runner.py --adventure <slug> --smoke`.
+  - [ ] CLI smoke test passes: `uv run python -m testlab.labs.adventure_runner --adventure <slug> --smoke`.
   - [ ] Interactive multi-turn CLI test succeeds without unhandled errors.
-  - [ ] Autonomous multi-turn playtest passes: `uv run python testlab/labs/adventure_runner.py --adventure <slug> --autoplay --turns 10`.
+  - [ ] Autonomous multi-turn playtest passes: `uv run python -m testlab.labs.adventure_runner --adventure <slug> --autoplay --turns 10`.
   - [ ] Logs in `evaluation_results/` show clean sticky note updates without note sprawl.
-  - [ ] Live `/deploy` session verified on [narratron.app/deploy](https://narratron.app/deploy).
+  - [ ] Live verification completed via [narratron.app/theater-editor](https://narratron.app/theater-editor) (or [narratron.app/deploy](https://narratron.app/deploy)).
 
 ---
 

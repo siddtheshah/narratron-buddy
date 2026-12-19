@@ -257,12 +257,12 @@ Files in `lore/` are indexed and made available to the Gemini story planner to g
 Every adventure has three core independent instruction files in `lore/`—plus an optional fourth guide (`lore/GAME.md`) when the adventure includes a `game/` package. Each module has only its own complete guide pinned in its instructions (`RESPONDER.md` for the responder, `PLANNER.md` for the planner, `RECORDER.md` for the recorder, and `GAME.md` for the game module). Each module cannot list, search, or read the others' guides. Give each file its own priorities and enough context to perform its role independently.
 
 - **`lore/RESPONDER.md`**: Premise, opening scene, tone, immediate action resolution, dice rules, disclosure limits, local lore roadmap, and factual planning signals. The responder owns narration and NPC dialogue and never writes sticky notes or takes game actions.
-- **`lore/PLANNER.md`**: Campaign milestones, off-screen motives, clocks, consequences, outcomes, and planner-owned sticky notes. The planner never narrates a parallel scene, rolls dice, or takes game actions.
-- **`lore/RECORDER.md`**: Factual note reconciliation, recorder-owned sticky tracking, and canonical character/scene reference updates. The recorder reconciles completed responses and committed player/game events against established facts and never mutates game state.
+- **`lore/PLANNER.md`**: Campaign milestones, off-screen motives, clocks, consequences, outcomes, and planner-owned sticky notes. Uses single-pass decision-based planning (`story_planning.deep_planning.depth: 1` by default in `app.yaml`) with a private persistent scratchpad (`scratchpad_character_limit: 12000`, warn at 80%). The planner never narrates a parallel scene, rolls dice, or takes game actions.
+- **`lore/RECORDER.md`**: Factual note reconciliation, recorder-owned sticky tracking, and canonical character/scene reference updates. Uses a decision request to select supplementary sources, then emits one structured response with all note patches and canonical references (with up to two repair attempts). The recorder reconciles completed responses and committed player/game events against established facts and never mutates game state.
 - **`lore/GAME.md`** *(optional, for adventures with a `game/` package)*: Game-specific rules, Narratron opponent strategy, validated Narratron game actions, and game-to-story narration gating handled by the dedicated game module.
-- **Shared lore (`.txt` or `.md`)**: World facts, detailed mechanics, NPCs, locations, and factions that roles may fetch on demand. Put shared rules here rather than linking one private guide from another.
+- **Shared lore (`.md` or `.txt`)**: World facts, detailed mechanics, NPCs, locations, and factions that roles may fetch on demand. Put shared rules here rather than linking one private guide from another. Prefer Markdown (`.md`) with optional **Open Knowledge Format (OKF)** YAML frontmatter (`type` required; `title`, `description`, `resource`, `tags`, and `status` optional): `LoreLibrary` indexes frontmatter for TF-IDF search and displays compact summaries to decision-model selectors while stripping frontmatter from full document excerpts.
 
-The planner starts immediately when `StoryTool.process_user_action` receives an action. The initial event is unresolved player intent: research and preparation can begin, but action-dependent changes await the responder's separate result event. Reconcile that result once; these events do not represent two player turns. Each planner run allows eight lore reads and eight searches; the recorder allows four of each; and the responder retains three of each. Ordinary lore is indexed and fetched on demand, with no filename-prefix preloading.
+`StoryInputGatheringCycle` batches accepted spoken actions and committed game receipts before foreground roles run (`StoryGameModule`, `StoryResponderModule`, `StoryRecorderModule`). `BackgroundPlanning` runs independently on accepted player intentions, committed game actions, generated responses, and recorded outcomes. An initial player-action event is unresolved intent: research and preparation can begin, but action-dependent changes await the responder's separate result event or committed game receipt. Reconcile that result once; these events do not represent two player turns. Per-run lore budgets are: planner up to **6** reads and **6** searches (decision-selected up to 6 sources), recorder up to **4** reads and **4** searches (decision-selected up to 4 sources plus the latest 4 history positions), and responder **3** reads and **3** searches. Ordinary lore is indexed and fetched on demand, with no filename-prefix preloading.
 
 #### Best Practices for Authoring Lore
 
@@ -284,9 +284,9 @@ The planner starts immediately when `StoryTool.process_user_action` receives an 
    - `lore/PLANNER.md`: Pinned campaign and tracking guide.
    - `lore/RECORDER.md`: Pinned factual note reconciliation and reference tracking guide.
    - `lore/GAME.md`: *(Optional)* Pinned game-control and story-to-game integration guide when using a `game/` package.
-   - `lore/characters/*.txt`: Key NPCs, personalities, secrets, dialogue habits, and their annotated `image_reference`.
-   - `lore/locations/*.txt`: Sensory descriptions, secrets, hazard triggers, and interactable elements.
-   - `lore/factions/*.txt`: Groups, motives, rivalries, and allegiances.
+   - `lore/characters/*.md`: Key NPCs, personalities, secrets, dialogue habits, OKF frontmatter, and their annotated `image_reference`.
+   - `lore/locations/*.md`: Sensory descriptions, secrets, hazard triggers, and interactable elements.
+   - `lore/factions/*.md`: Groups, motives, rivalries, and allegiances.
 
 3. **Keep Text Punchy & Structured**:
    Use bullet points, clear headings, and concise summaries. Dense blocks of prose dilute prompt attention and consume unnecessary context.
@@ -387,8 +387,9 @@ Make sure your `.env` has `GEMINI_API_KEY` set, then run:
 
 #### Interactive CLI REPL
 ```powershell
-uv run python testlab/labs/adventure_runner.py --adventure my-custom-adventure
+uv run python -m testlab.labs.adventure_runner --adventure my-custom-adventure
 ```
+*(Always invoke with `-m testlab.labs.adventure_runner`; running the script path directly fails to import `components`.)*
 You can type player actions at the `Player > ` prompt and inspect:
 - The story planner's scene reaction and narrative response.
 - Active sticky notes updating in real time.
@@ -398,7 +399,7 @@ You can type player actions at the `Player > ` prompt and inspect:
 #### Automated Smoke Test
 To verify that the adventure initializes cleanly and resolves an opening turn:
 ```powershell
-uv run python testlab/labs/adventure_runner.py --adventure my-custom-adventure --smoke
+uv run python -m testlab.labs.adventure_runner --adventure my-custom-adventure --smoke
 ```
 This executes a single turn, checks that story beats generate properly, and exits with code `0` on success.
 
@@ -412,12 +413,12 @@ When authoring complex narratives, manually typing 20 turns to test edge cases o
 1. **Per-Turn Decision Loop**: On each turn, the autonomous player inspects the adventure's premise, recent narrative chronicle, and active dialogue (and active sticky notes if `--autoplay-include-stickies` is passed).
 2. **Dual-Channel Output**: The player produces an internal strategic **thought** (its tactical intent or comedic reasoning) and a concrete in-character **action** (1–3 sentences).
 3. **Engine Execution**: The player's action is submitted to the Narratron adventure session, advancing the story planner, triggering lore lookups, updating sticky notes, and staging peripherals (music, images, canvas).
-4. **Session Logging**: Each turn is incrementally streamed to console and saved as a persistent Markdown chronicle and structured JSON summary under `evaluation_results/`.
+4. **Session Logging & Profiling**: Each turn is incrementally streamed to console and saved as a persistent Markdown chronicle and structured JSON summary under `evaluation_results/`, including per-role token usage, prompt cache hit percentages, and per-turn timing/profiling breakdowns.
 
 #### Basic Autoplay Run
 Run a default 10-turn autonomous session:
 ```powershell
-uv run python testlab/labs/adventure_runner.py --adventure my-custom-adventure --autoplay
+uv run python -m testlab.labs.adventure_runner --adventure my-custom-adventure --autoplay
 ```
 
 #### Tailoring the Playstyle Persona (`--autoplay-instructions`)
@@ -425,17 +426,17 @@ Direct the player's behavior, tactical focus, and personality using `--autoplay-
 
 - **Realistic & Pragmatic** (Grounded survival and bureaucratic diplomacy):
   ```powershell
-  uv run python testlab/labs/adventure_runner.py --adventure the-overlords-assistant --autoplay --turns 20 --autoplay-instructions "Play in a realistic style: act as a grounded, pragmatic, and cautious mortal assistant in Overlord Malakor's court. Prioritize personal survival, use realistic bureaucratic diplomacy and workplace leverage, be observant and respectful of lethal power dynamics, and avoid absurd, reckless, or cartoonish actions."
+  uv run python -m testlab.labs.adventure_runner --adventure the-overlords-assistant --autoplay --turns 20 --autoplay-instructions "Play in a realistic style: act as a grounded, pragmatic, and cautious mortal assistant in Overlord Malakor's court. Prioritize personal survival, use realistic bureaucratic diplomacy and workplace leverage, be observant and respectful of lethal power dynamics, and avoid absurd, reckless, or cartoonish actions."
   ```
 
 - **Zany & Boundary-Testing** (Stress-testing story planner resilience against chaotic choices):
   ```powershell
-  uv run python testlab/labs/adventure_runner.py --adventure groove-space-odyssey --autoplay --turns 15 --autoplay-instructions "Be zany, audacious, and test edge cases. Attempt unexpected solutions, talk to inanimate objects, and bend the rules."
+  uv run python -m testlab.labs.adventure_runner --adventure space-funk-odyssey --autoplay --turns 15 --autoplay-instructions "Be zany, audacious, and test edge cases. Attempt unexpected solutions, talk to inanimate objects, and bend the rules."
   ```
 
 - **Methodical Investigator** (Deep lore probing and clue verification):
   ```powershell
-  uv run python testlab/labs/adventure_runner.py --adventure my-custom-adventure --autoplay --turns 12 --autoplay-instructions "Act as a meticulous, inquisitive detective. Prioritize examining clues, interrogating witnesses on contradictions, and recording evidence."
+  uv run python -m testlab.labs.adventure_runner --adventure my-custom-adventure --autoplay --turns 12 --autoplay-instructions "Act as a meticulous, inquisitive detective. Prioritize examining clues, interrogating witnesses on contradictions, and recording evidence."
   ```
 
 #### Command-Line Flags Reference
@@ -443,11 +444,13 @@ Direct the player's behavior, tactical focus, and personality using `--autoplay-
 - **`--autoplay`** *(default: `False`)*: Enables autonomous player mode.
 - **`--autoplay-instructions`** / `--autoplay_instructions` *(default: default explorer)*: Directives, persona, or behavioral constraints for the player agent.
 - **`--turns`** / `-n` / `--autoplay-turns` / `--autoplay_turns` *(default: `10`)*: Maximum number of turns to execute in the session.
-- **`--autoplay-model`** / `--autoplay_model` *(default: `gemini-3.8-flash`)*: Gemini model ID driving the autonomous player agent.
+- **`--autoplay-model`** / `--autoplay_model` *(default: `app.yaml` story model)*: Override the app story text model for the autonomous player agent (defaults to `story_planning.planner_model` / `responder_model`, currently `gemini-3.5-flash-lite`).
 - **`--autoplay-log`** / `--autoplay_log` / `--log-file` / `--log_file` *(default: `evaluation_results/autoplay_<id>_<timestamp>.md`)*: Destination path for the session log file (supports `.md` and `.json`).
 - **`--autoplay-delay`** / `--autoplay_delay` *(default: `0.0`)*: Pause in seconds between turns to pace API requests.
 - **`--autoplay-include-stickies`** / `--autoplay_include_stickies` *(default: `False`)*: Include active sticky notes in the prompt presented to the autonomous player (hidden by default).
 - **`--action`** *(default: `""`)*: Optional custom starting action to override turn 1.
+- **`--agent-model`** *(default: `app.yaml`)*: Override the text agent model.
+- **`--responder-model`**, **`--planner-model`**, **`--recorder-model`** *(default: `app.yaml`)*: Override only a single story role's model (`story_planning.responder_model`, `story_planning.planner_model` + `deep_planning.model`, or `story_planning.recorder_model`).
 
 #### Evaluating Autoplay Artifacts
 Logs are saved automatically to `evaluation_results/autoplay_<adventure_id>_<timestamp>.md`. Review the generated log to verify:
@@ -492,11 +495,11 @@ When your adventure is ready to be featured for everyone on **narratron.app**:
 - [ ] `lore/RESPONDER.md`, `lore/PLANNER.md`, and `lore/RECORDER.md` (plus `lore/GAME.md` if including a `game/` package) define independent priorities, role boundaries, and lore roadmaps; shared rules live in separate lore documents.
 - [ ] The adventure passes the smoke test:
   ```powershell
-  uv run python testlab/labs/adventure_runner.py --adventure <your-adventure-folder> --smoke
+  uv run python -m testlab.labs.adventure_runner --adventure <your-adventure-folder> --smoke
   ```
 - [ ] The adventure passes an autonomous multi-turn playtest session (10+ turns) verifying narrative consistency and peripheral triggers:
   ```powershell
-  uv run python testlab/labs/adventure_runner.py --adventure <your-adventure-folder> --autoplay --turns 10
+  uv run python -m testlab.labs.adventure_runner --adventure <your-adventure-folder> --autoplay --turns 10
   ```
 - [ ] Final verification: Uploaded the folder via the [Theater Builder](/theater-editor) and successfully completed an interactive play session in the full Narratron app.
 
