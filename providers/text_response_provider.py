@@ -93,6 +93,9 @@ class TextResponseRequest:
     response_schema: type[BaseModel] | Any | None = None
     response_json_schema: Mapping[str, Any] | None = None
     attachments: Sequence[TextResponseAttachment] = ()
+    cache_key: str | None = None
+    cache_prefix: str | None = None
+    cache_ttl_seconds: int = 900
 
     def __post_init__(self) -> None:
         if not self.prompt or not self.prompt.strip():
@@ -103,6 +106,12 @@ class TextResponseRequest:
             raise ValueError("max_output_tokens must be positive.")
         if self.response_schema is not None and self.response_json_schema is not None:
             raise ValueError("Specify either response_schema or response_json_schema, not both.")
+        if self.cache_ttl_seconds <= 0:
+            raise ValueError("cache_ttl_seconds must be positive.")
+        if self.cache_prefix is not None and not self.cache_key:
+            raise ValueError("cache_key is required when cache_prefix is specified.")
+        if self.cache_prefix is not None and not self.prompt.startswith(self.cache_prefix):
+            raise ValueError("Text response prompt must start with cache_prefix.")
         for attachment in self.attachments:
             if not isinstance(attachment, TextResponseAttachment):
                 raise ValueError("Text response attachments must be TextResponseAttachment instances.")
@@ -136,3 +145,11 @@ class TextResponseProvider(ABC):
     def validate_structured_response(self, schema: Any, text: str) -> Any:
         """Helper to parse and validate text against a structured schema."""
         return parse_and_validate_structured_response(schema, text)
+
+    def delete_cache(self, cache_key: str) -> None:
+        """Release any provider-managed prompt cache associated with ``cache_key``."""
+        return None
+
+    def close(self) -> None:
+        """Release any provider-managed resources, including active prompt caches."""
+        return None

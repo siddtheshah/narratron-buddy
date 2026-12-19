@@ -43,9 +43,30 @@ class DummyModels:
         return DummyTextResponse()
 
 
+class DummyCreatedCache:
+    def __init__(self, name: str):
+        self.name = name
+
+
+class DummyCaches:
+    def __init__(self):
+        self.created: list[dict[str, object]] = []
+        self.deleted: list[str] = []
+        self._counter = 0
+
+    def create(self, **kwargs):
+        self._counter += 1
+        self.created.append(kwargs)
+        return DummyCreatedCache(name=f"projects/test/locations/global/cachedContents/{self._counter}")
+
+    def delete(self, *, name: str):
+        self.deleted.append(name)
+
+
 class DummyClient:
     def __init__(self, should_fail=False, return_empty=False):
         self.models = DummyModels(should_fail=should_fail, return_empty=return_empty)
+        self.caches = DummyCaches()
 
 
 def test_text_response_request_validation():
@@ -239,6 +260,114 @@ def test_gemini_text_provider_structured_schema_invalid_json():
     )
     with pytest.raises(TextResponseProviderError, match="Response is not valid JSON for structured schema"):
         provider.generate(req)
+
+
+def test_text_response_request_cache_validation():
+    with pytest.raises(ValueError, match="cache_key is required when cache_prefix is specified"):
+        TextResponseRequest(prompt="prefix body", cache_prefix="prefix")
+
+    with pytest.raises(ValueError, match="Text response prompt must start with cache_prefix"):
+        TextResponseRequest(prompt="other body", cache_key="k1", cache_prefix="prefix")
+
+    with pytest.raises(ValueError, match="cache_ttl_seconds must be positive"):
+        TextResponseRequest(prompt="prefix body", cache_key="k1", cache_prefix="prefix", cache_ttl_seconds=0)
+
+
+def test_gemini_text_provider_skips_cache_below_min_chars():
+    client = DummyClient()
+    provider = GeminiTextResponseProvider(client=client, min_cache_chars=200)
+    req = TextResponseRequest(
+        prompt="short prefix\n\nturn 1",
+        system_instruction="sys",
+        cache_key="responder:t1",
+        cache_prefix="short prefix",
+    )
+
+    provider.generate(req)
+
+    assert client.caches.created == []
+    assert client.models.last_kwargs["contents"] == "short prefix\n\nturn 1"
+    assert client.models.last_kwargs["config"].system_instruction == "sys"
+    assert client.models.last_kwargs["config"].cached_content is None
+
+
+def test_gemini_text_provider_creates_reuses_refreshes_and_deletes_explicit_cache():
+    client = DummyClient()
+    provider = GeminiTextResponseProvider(
+        client=client,
+        min_cache_chars=20,
+        cache_refresh_delta_chars=15,
+    )
+
+    # 1. Initial call creates cache and omits system_instruction from generate_content.
+    p1 = "history line one. "
+    req1 = TextResponseRequest(
+        prompt=f"{p1}\n\nturn 1",
+        system_instruction="system guide",
+        cache_key="responder:t1",
+        cache_prefix=p1,
+        cache_ttl_seconds=600,
+    )
+    provider.generate(req1)
+
+    assert len(client.caches.created) == 1
+    assert client.caches.created[0]["config"].system_instruction == "system guide"
+    assert client.caches.created[0]["config"].ttl == "600s"
+    assert client.models.last_kwargs["config"].cached_content == "projects/test/locations/global/cachedContents/1"
+    assert client.models.last_kwargs["config"].system_instruction is None
+    assert client.models.last_kwargs["contents"] == "turn 1"
+
+    # 2. Small append reuses existing cache and sends delta + new turn prompt.
+    p2 = f"{p1}ev2. "
+    req2 = TextResponseRequest(
+        prompt=f"{p2}\n\nturn 2",
+        system_instruction="system guide",
+        cache_key="responder:t1",
+        cache_prefix=p2,
+    )
+    provider.generate(req2)
+
+    assert len(client.caches.created) == 1
+    assert client.caches.deleted == []
+    assert client.models.last_kwargs["config"].cached_content == "projects/test/locations/global/cachedContents/1"
+    assert client.models.last_kwargs["contents"] == "ev2. \n\nturn 2"
+
+    # 3. Growth >= refresh threshold deletes old cache and creates a new one.
+    p3 = f"{p2}this grows well past the delta limit!"
+    req3 = TextResponseRequest(
+        prompt=f"{p3}\n\nturn 3",
+        system_instruction="system guide",
+        cache_key="responder:t1",
+        cache_prefix=p3,
+    )
+    provider.generate(req3)
+
+    assert len(client.caches.created) == 2
+    assert client.caches.deleted == ["projects/test/locations/global/cachedContents/1"]
+    assert client.models.last_kwargs["config"].cached_content == "projects/test/locations/global/cachedContents/2"
+    assert client.models.last_kwargs["contents"] == "turn 3"
+
+    # 4. Rollover (non-prefix) replaces cache.
+    p4 = "rolled over history prefix"
+    req4 = TextResponseRequest(
+        prompt=f"{p4}\n\nturn 4",
+        system_instruction="system guide",
+        cache_key="responder:t1",
+        cache_prefix=p4,
+    )
+    provider.generate(req4)
+
+    assert len(client.caches.created) == 3
+    assert client.caches.deleted == [
+        "projects/test/locations/global/cachedContents/1",
+        "projects/test/locations/global/cachedContents/2",
+    ]
+    assert client.models.last_kwargs["config"].cached_content == "projects/test/locations/global/cachedContents/3"
+
+    # 5. delete_cache / close cleans up active remote cache.
+    provider.close()
+    assert client.caches.deleted[-1] == "projects/test/locations/global/cachedContents/3"
+
 
 
 

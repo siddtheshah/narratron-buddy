@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import logging
 import os
+import time
 from copy import deepcopy
+from dataclasses import dataclass
+from threading import Lock
 from typing import Any
 
 from google import genai
@@ -16,6 +21,22 @@ from providers.text_response_provider import (
     TextResponseResult,
 )
 
+logger = logging.getLogger(__name__)
+
+# Vertex AI explicit caching requires >= 4,096 tokens on gemini-3.5-flash-lite.
+DEFAULT_MIN_CACHE_CHARS = 18_000
+DEFAULT_CACHE_REFRESH_DELTA_CHARS = 16_000
+_CACHE_EXPIRY_MARGIN_SECONDS = 30.0
+
+
+@dataclass(frozen=True)
+class _CachedPrefixEntry:
+    name: str
+    model: str
+    system_instruction_hash: str
+    prefix: str
+    expires_at_monotonic: float
+
 
 class GeminiTextResponseProvider(TextResponseProvider):
     id = "gemini-2-5"
@@ -27,8 +48,14 @@ class GeminiTextResponseProvider(TextResponseProvider):
         client: Any = None,
         project: str | None = None,
         location: str | None = None,
+        min_cache_chars: int = DEFAULT_MIN_CACHE_CHARS,
+        cache_refresh_delta_chars: int = DEFAULT_CACHE_REFRESH_DELTA_CHARS,
     ):
         self.model = model
+        self._min_cache_chars = min_cache_chars
+        self._cache_refresh_delta_chars = cache_refresh_delta_chars
+        self._caches: dict[str, _CachedPrefixEntry] = {}
+        self._cache_lock = Lock()
         if client is None:
             project_id = (
                 project
@@ -69,9 +96,126 @@ class GeminiTextResponseProvider(TextResponseProvider):
 
 
 
+    @staticmethod
+    def _hash_text(text: str) -> str:
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def _delete_remote_cache(self, name: str) -> None:
+        try:
+            self.client.caches.delete(name=name)
+        except Exception as exc:
+            logger.warning("Failed to delete Gemini cached content %s: %s", name, exc)
+
+    def delete_cache(self, cache_key: str) -> None:
+        with self._cache_lock:
+            entry = self._caches.pop(cache_key, None)
+        if entry is not None:
+            self._delete_remote_cache(entry.name)
+
+    def close(self) -> None:
+        with self._cache_lock:
+            entries = list(self._caches.values())
+            self._caches.clear()
+        for entry in entries:
+            self._delete_remote_cache(entry.name)
+
+    def _resolve_cached_prompt(
+        self, request: TextResponseRequest, model: str
+    ) -> tuple[str | None, str]:
+        """Return ``(cached_content_name, effective_prompt)`` for cache-enabled requests."""
+        if not request.cache_key or not request.cache_prefix:
+            return None, request.prompt
+
+        prefix = request.cache_prefix
+        sys_inst = request.system_instruction or ""
+        sys_hash = self._hash_text(sys_inst)
+        now = time.monotonic()
+
+        with self._cache_lock:
+            existing = self._caches.get(request.cache_key)
+            if (
+                existing is not None
+                and existing.model == model
+                and existing.system_instruction_hash == sys_hash
+                and now < existing.expires_at_monotonic - _CACHE_EXPIRY_MARGIN_SECONDS
+                and prefix.startswith(existing.prefix)
+                and (len(prefix) - len(existing.prefix)) < self._cache_refresh_delta_chars
+            ):
+                tail = request.prompt[len(existing.prefix):].lstrip("\n")
+                if tail.strip():
+                    logger.debug(
+                        "Reusing Gemini cache key=%s name=%s delta_chars=%d",
+                        request.cache_key,
+                        existing.name,
+                        len(prefix) - len(existing.prefix),
+                    )
+                    return existing.name, tail
+                return None, request.prompt
+
+            stale = self._caches.pop(request.cache_key, None)
+
+        if stale is not None:
+            self._delete_remote_cache(stale.name)
+
+        if len(sys_inst) + len(prefix) < self._min_cache_chars:
+            return None, request.prompt
+
+        tail = request.prompt[len(prefix):].lstrip("\n")
+        if not tail.strip():
+            return None, request.prompt
+
+        cache_config_kwargs: dict[str, Any] = {
+            "display_name": f"narratron-{request.cache_key[:48]}",
+            "contents": [
+                types.Content(role="user", parts=[types.Part.from_text(text=prefix)])
+            ],
+            "ttl": f"{request.cache_ttl_seconds}s",
+        }
+        if sys_inst:
+            cache_config_kwargs["system_instruction"] = sys_inst
+
+        try:
+            created = self.client.caches.create(
+                model=model,
+                config=types.CreateCachedContentConfig(**cache_config_kwargs),
+            )
+        except Exception as exc:
+            raise TextResponseProviderError(f"Gemini cache creation failed: {exc}") from exc
+
+        if not created.name:
+            raise TextResponseProviderError("Gemini cache creation returned no cache name.")
+
+        entry = _CachedPrefixEntry(
+            name=created.name,
+            model=model,
+            system_instruction_hash=sys_hash,
+            prefix=prefix,
+            expires_at_monotonic=time.monotonic() + float(request.cache_ttl_seconds),
+        )
+        with self._cache_lock:
+            previous = self._caches.get(request.cache_key)
+            self._caches[request.cache_key] = entry
+        if previous is not None and previous.name != entry.name:
+            self._delete_remote_cache(previous.name)
+
+        logger.info(
+            "Created Gemini cache key=%s name=%s prefix_chars=%d sys_chars=%d ttl=%ds",
+            request.cache_key,
+            entry.name,
+            len(prefix),
+            len(sys_inst),
+            request.cache_ttl_seconds,
+        )
+        return entry.name, tail
+
     def generate(self, request: TextResponseRequest) -> TextResponseResult:
+        model = request.model or self.model
+        cached_content_name, effective_prompt = self._resolve_cached_prompt(request, model)
+
         config_kwargs: dict[str, Any] = {}
-        if request.system_instruction:
+        if cached_content_name is not None:
+            config_kwargs["cached_content"] = cached_content_name
+        elif request.system_instruction:
             config_kwargs["system_instruction"] = request.system_instruction
         if request.temperature is not None:
             config_kwargs["temperature"] = request.temperature
@@ -92,9 +236,9 @@ class GeminiTextResponseProvider(TextResponseProvider):
 
 
         config = types.GenerateContentConfig(**config_kwargs) if config_kwargs else None
-        contents: Any = request.prompt
+        contents: Any = effective_prompt
         if request.attachments:
-            contents = [request.prompt]
+            contents = [effective_prompt]
             contents.extend(
                 types.Part.from_bytes(data=attachment.data, mime_type=attachment.mime_type)
                 for attachment in request.attachments
@@ -102,7 +246,7 @@ class GeminiTextResponseProvider(TextResponseProvider):
 
         try:
             kwargs: dict[str, Any] = {
-                "model": request.model or self.model,
+                "model": model,
                 "contents": contents,
             }
             if config:

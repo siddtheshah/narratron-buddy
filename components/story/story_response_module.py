@@ -1079,6 +1079,8 @@ class StoryResponseModule:
         request = TextResponseRequest(
             prompt=prompt, system_instruction=self._build_responder_instruction(),
             model=self.responder_model, response_schema=SceneReaction,
+            cache_key=f"responder:{self.theater_id or 'default'}" if history else None,
+            cache_prefix=history or None,
         )
 
         logger.debug(
