@@ -147,6 +147,99 @@ for (const obsPath of ['/obs?theater_id=test&join_key=JOIN', '/obs/test?join_key
   });
 }
 
+test('TV stage matches fullscreen canvas rendering and plays music and committed speech', async ({
+  canvas,
+  page,
+}) => {
+  await setupObsPage(canvas, page);
+  await canvas.serveRoute('**/fixture-scene.svg?**', (route) => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#67e8f9"/></svg>',
+  }));
+  const state = {
+    latest: '/fixture-scene.svg?variant=original',
+    time: 1,
+    narration: 'The curtain rises.',
+    narration_spans: [{ text: 'The curtain rises.', font: 'fantasy' }],
+    scene_dialogue: [{
+      speaker: 'Guide',
+      text: 'Stay sharp.',
+      kind: 'thought',
+      spans: [{ text: 'Stay sharp.', color: '#67e8f9' }],
+    }],
+    committed_scene_speech_generation: 2,
+    music: { playlist: 'stage', tracks: ['/stage.mp3'], time: 1 },
+  };
+  const captionStyles = () => page.locator([
+    '.scene-description',
+    '.scene-description .text-span',
+    '.scene-dialogue-bubble',
+    '.scene-dialogue-bubble .text-span',
+    '.scene-dialogue-speaker',
+  ].join(', ')).evaluateAll((elements) => elements.map((element) => {
+    const style = getComputedStyle(element);
+    return {
+      text: element.textContent,
+      family: style.fontFamily,
+      size: style.fontSize,
+      weight: style.fontWeight,
+      fontStyle: style.fontStyle,
+      color: style.color,
+      shadow: style.textShadow,
+      transform: style.textTransform,
+    };
+  }));
+  const scenePixels = () => page.locator('#canvas-renderer').evaluate((element) => {
+    const canvas = element as HTMLCanvasElement;
+    const context = canvas.getContext('2d');
+    if (!context || canvas.width === 0 || canvas.height === 0) return null;
+    const center = context.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data;
+    const edge = context.getImageData(0, canvas.height / 2, 1, 1).data;
+    return { center: Array.from(center), edge: Array.from(edge) };
+  });
+  const fittedImage = { center: [103, 232, 249, 255], edge: [0, 0, 0, 0] };
+
+  await canvas.openCanvas({ isOrator: true, apiRoutes: { '/api/latest': state } });
+  await page.evaluate(() => {
+    document.body.classList.add('fullscreen-cinematic');
+  });
+  await expect(page.locator('.scene-dialogue-bubble.thought')).toBeVisible();
+  await expect.poll(scenePixels).toEqual(fittedImage);
+  const fullscreenStyles = await captionStyles();
+  const fullscreenBottom = await page.locator('#scene-dialogue-overlay').evaluate(
+    (element) => getComputedStyle(element).bottom,
+  );
+
+  await canvas.serveRoute('**/api/latest?**', (route) => route.fulfill({ json: state }));
+  await page.routeWebSocket('**/ws/canvas-state?**', (socket) => {
+    socket.send(JSON.stringify({
+      type: 'scene_speech_ready',
+      audio_url: '/guide.mp3',
+      speech_generation: 2,
+    }));
+    socket.send('{"type":"state_ready"}');
+  });
+  await page.goto(`${CANVAS_ORIGIN}/obs?theater_id=test&tv=1&join_key=JOIN`);
+
+  await expect(page.locator('#current-image')).toHaveJSProperty('naturalWidth', 400);
+  await expect.poll(scenePixels).toEqual(fittedImage);
+  await expect(page.locator('#bg-layer')).toHaveCSS('filter', 'blur(35px) brightness(0.2)');
+  await expect(page.locator('#bg-layer')).toHaveCSS('background-image', /fixture-scene\.svg/);
+  await expect(page.locator('.scene-description')).toHaveText('The curtain rises.');
+  await expect(page.locator('.scene-dialogue-bubble.thought')).toContainText('Stay sharp.');
+  await expect(page.locator('.scene-dialogue-speaker')).toHaveText('Guide');
+  await expect(page.locator('#scene-dialogue-overlay')).toHaveCSS('bottom', fullscreenBottom);
+  await expect(page.locator('#bottom-bar')).toHaveCount(0);
+  expect(await captionStyles()).toEqual(fullscreenStyles);
+
+  await expect.poll(() => page.evaluate(
+    () => (window as unknown as ObsAudioWindow).playedAudio.map((entry) => entry.src),
+  )).toEqual(expect.arrayContaining([
+    `${CANVAS_ORIGIN}/stage.mp3?join_key=JOIN`,
+    `${CANVAS_ORIGIN}/guide.mp3?join_key=JOIN`,
+  ]));
+});
+
 for (const imageOrigin of ['', 'https://fal.media']) {
   test(`obs renders animation without still image (origin="${imageOrigin}")`, async ({
     canvas,

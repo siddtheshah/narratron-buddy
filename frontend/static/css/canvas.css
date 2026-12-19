@@ -34,20 +34,6 @@
             box-sizing: border-box;
         }
 
-        /* The blurred background layer */
-        #bg-layer {
-            position: absolute;
-            top: -5%;
-            left: -5%;
-            width: 110%;
-            height: 110%;
-            background-size: cover;
-            background-position: center;
-            filter: blur(20px) brightness(0.4);
-            z-index: 0;
-            transition: background-image 1s ease-in-out;
-        }
-
         /* Minimal Mode keeps the scene and doodles, but removes the full-page
            filter/compositor work used by the cinematic chrome. */
         html.minimal-mode #bg-layer {
@@ -1836,10 +1822,6 @@
             background-color: #000000 !important;
         }
 
-        body.fullscreen-cinematic #bg-layer {
-            filter: blur(35px) brightness(0.2) !important;
-        }
-
         body.fullscreen-cinematic #main-container {
             width: 100% !important;
             height: 100% !important;
@@ -1888,10 +1870,6 @@
             opacity: 0;
             pointer-events: none;
             transition: opacity 0.4s ease, transform 0.4s ease;
-        }
-
-        body.fullscreen-cinematic #scene-dialogue-overlay {
-            bottom: max(clamp(1.25rem, 5vh, 3.5rem), var(--fullscreen-dialogue-bottom, 7.25rem));
         }
 
         body.fullscreen-cinematic #chat-sidebar:not(.collapsed) {
@@ -2549,42 +2527,6 @@
             .a2ui-surface {
                 width: min(76%, 330px) !important;
             }
-        }
-
-        .scene-dialogue-bubble {
-            max-width: min(88vw, 900px);
-            color: #fff;
-            font-size: clamp(1.05rem, 2.1vw, 1.65rem);
-            font-weight: 600;
-            line-height: 1.25;
-            text-align: center;
-            text-shadow: 0 2px 5px rgba(0, 0, 0, 0.95), 0 0 12px rgba(0, 0, 0, 0.7);
-        }
-
-        .scene-dialogue-bubble.thought {
-            font-style: italic;
-        }
-
-        .scene-dialogue-speaker {
-            color: inherit;
-            font-size: 0.78em;
-            font-weight: 800;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            margin-right: 0.4em;
-        }
-
-        .narration,
-        .scene-narration,
-        .scene-description {
-            max-width: min(88vw, 900px);
-            color: #fff;
-            font-size: clamp(1rem, 1.85vw, 1.45rem);
-            font-style: italic;
-            font-weight: 500;
-            line-height: 1.35;
-            text-align: center;
-            text-shadow: 0 2px 5px rgba(0, 0, 0, 0.95), 0 0 12px rgba(0, 0, 0, 0.7);
         }
 
         .chat-message {

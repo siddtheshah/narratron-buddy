@@ -542,13 +542,7 @@ struct MirroringAndAudioSheet: View {
                             .foregroundStyle(externalDisplay.isExternalDisplayConnected ? NarratronTheme.collabAccent : NarratronTheme.textMuted)
                     }
 
-                    Picker("TV Stage Mode", selection: $externalDisplay.displayMode) {
-                        ForEach(ExternalStageDisplayMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-
-                    Text("Connect via AirPlay Screen Mirroring or USB-C/HDMI. Narratron automatically displays a clean 16:9 theater stage on the TV while keeping your Remote controls private on your iPhone.")
+                    Text("Connect with AirPlay Screen Mirroring or USB-C/HDMI to play the theater stage and its audio on the TV. The Remote controls stay on your iPhone.")
                         .font(.caption)
                         .foregroundStyle(NarratronTheme.textMuted)
                 }

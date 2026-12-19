@@ -3,7 +3,7 @@
 Native SwiftUI iOS client (`iOS 17+`, with `iOS 18+` Control Center widgets) for Narratron,
 providing parity with the web mobile remote (`frontend/remote/`) plus native capabilities:
 
-- **Continuous Background Voice**: `UIBackgroundModes: audio` + armed `AVAudioSession` (`.playAndRecord`, `.voiceChat`) so you can minimize Narratron or lock your phone while keeping the live Opus voice stream and WebSockets open.
+- **Continuous Background Voice**: `UIBackgroundModes: audio` + armed `AVAudioSession` (`.playAndRecord`, `.videoChat`) so you can minimize Narratron or lock your phone while keeping the live Opus voice stream and WebSockets open.
 - **Button-Based Mic Control**:
   - Tactile on-screen Push-to-Talk (hold) & Tap-to-Toggle button with Core Haptics + VU meter ring
   - **AirPods / Headset Mute Gesture** (`AVAudioApplication.setInputMuteStateChangeHandler`)
@@ -11,7 +11,7 @@ providing parity with the web mobile remote (`frontend/remote/`) plus native cap
   - **Dynamic Island, Lock Screen Live Activity & Control Center Widget** (`NarratronWidgetExtension`)
   - **External Bluetooth Keyboard / Game Controller / Foot Pedal** (`Spacebar` & `GCController`)
 - **Screen Mirroring & Multitasking**:
-  - **Second-Screen Theater Mode**: Connect via AirPlay Screen Mirroring or USB-C/HDMI to project a clean 16:9 stage (native clean stage or full `/obs` stage) on a TV/projector while keeping Remote controls private on your iPhone.
+  - **Second-Screen Theater Mode**: Connect via AirPlay Screen Mirroring or USB-C/HDMI to play the live stage, styled dialogue, narration, music, and sound effects on a TV or projector while keeping Remote controls on your iPhone.
   - **AirPlay Route Picker** (`AVRoutePickerView`)
   - **Picture-in-Picture Canvas Preview** (`AVPictureInPictureController`) to float the live scene over other apps (e.g., D&D Beyond or Notes) while background voice remains open.
 
@@ -43,6 +43,25 @@ For TestFlight and App Store submission, see the [App Store review checklist](Ap
    - In the iOS app sign-in screen, expand **Server** and enter `http://<your-mac-lan-ip>:8000`, then tap **Quick Sign In as localtest**.
 5. **Binding the iPhone Action Button**:
    - On iPhone 15 Pro / 16+, open **Settings → Action Button → Shortcut → Narratron → Toggle Narratron Microphone**.
+
+### Testing the cast in Device Hub
+
+Run the Debug build on an iOS simulator and open a theater. Use `xcrun simctl list devices booted` to find its UUID. In Xcode 27 Device Hub, these commands activate the simulator’s TV output and set it to 1280 × 720.
+
+```bash
+cast_simulator_id="SIMULATOR-UUID"
+xcrun simctl io "$cast_simulator_id" screenConfig --display=external-0 power off
+xcrun simctl io "$cast_simulator_id" screenConfig --display=external-0 power on
+xcrun simctl io "$cast_simulator_id" screenConfig --display=external-0 geometry 1280x720
+```
+
+Once **TV Stage** appears on the simulated iPhone, capture the TV frame.
+
+```bash
+xcrun simctl io "$cast_simulator_id" screenshot --display=external-0 /tmp/narratron-tv-stage.png
+```
+
+Check that the frame shows the scene, narration, and character dialogue and that the theater controls stay on the simulated iPhone. Simulator playback uses the Mac’s audio output. Use a physical iPhone and receiver to verify AirPlay or HDMI audio routing.
 
 ## App Store credit purchases
 

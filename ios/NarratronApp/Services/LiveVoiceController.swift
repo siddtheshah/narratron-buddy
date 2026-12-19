@@ -35,6 +35,7 @@ public final class LiveVoiceController {
     public var onAIDataSharingConsentRequired: ((AIDataSharingAction) -> Void)?
 
     private let agentSocket = AgentLiveSocketClient()
+    private let externalDisplay: ExternalDisplayManager
     private var aiConsentStore: AIDataSharingConsentStore?
     private var consentRevocationObserverID: UUID?
     private var audioEngine: AVAudioEngine?
@@ -53,7 +54,8 @@ public final class LiveVoiceController {
     @ObservationIgnored private nonisolated(unsafe) var routeObserver: NSObjectProtocol?
     @ObservationIgnored private nonisolated(unsafe) var muteStateObserver: NSObjectProtocol?
 
-    public init() {
+    public init(externalDisplay: ExternalDisplayManager) {
+        self.externalDisplay = externalDisplay
         registerAudioSessionNotifications()
         registerAirPodsMuteGestureHandler()
     }
@@ -67,6 +69,21 @@ public final class LiveVoiceController {
         }
         if let muteStateObserver {
             NotificationCenter.default.removeObserver(muteStateObserver)
+        }
+    }
+
+    public func updateExternalStageAudioCategory() {
+        guard !ownsAudioSession else { return }
+
+        let session = AVAudioSession.sharedInstance()
+        // Another workspace can still own the microphone session.
+        guard session.category != .playAndRecord else { return }
+        let category: AVAudioSession.Category = externalDisplay.isPresentingStage ? .playback : .soloAmbient
+        guard session.category != category else { return }
+        do {
+            try session.setCategory(category, mode: .default, options: category == .playback ? .mixWithOthers : [])
+        } catch {
+            Logger().error("Could not configure external stage audio: \(error.localizedDescription)")
         }
     }
 
@@ -264,10 +281,11 @@ public final class LiveVoiceController {
 
     private func startEngineAndSocket(theaterID: String, startMuted: Bool) throws {
         let audioSession = AVAudioSession.sharedInstance()
+        // Video chat retains mirrored AirPlay while the microphone is in use.
         try audioSession.setCategory(
             .playAndRecord,
-            mode: .voiceChat,
-            options: [.allowBluetoothHFP, .allowBluetoothA2DP, .defaultToSpeaker, .mixWithOthers]
+            mode: .videoChat,
+            options: [.allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay, .mixWithOthers]
         )
         try audioSession.setPreferredSampleRate(16_000)
         try audioSession.setPreferredIOBufferDuration(0.020)
@@ -331,7 +349,17 @@ public final class LiveVoiceController {
         if ownsAudioSession {
             ownsAudioSession = false
             try? AVAudioApplication.shared.setInputMuted(false)
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            let session = AVAudioSession.sharedInstance()
+            do {
+                if externalDisplay.isPresentingStage {
+                    try session.setCategory(.playback, mode: .default, options: .mixWithOthers)
+                } else {
+                    try session.setActive(false, options: .notifyOthersOnDeactivation)
+                    try session.setCategory(.soloAmbient, mode: .default)
+                }
+            } catch {
+                Logger().error("Could not release live voice audio: \(error.localizedDescription)")
+            }
         }
     }
 

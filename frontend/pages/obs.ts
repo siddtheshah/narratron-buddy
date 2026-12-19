@@ -388,6 +388,10 @@ function initializeClipMode(signal: AbortSignal): void {
 /** Initialize the UI-free OBS canvas stage, state/doodle WebSockets, music, captions, and clip mode. */
 export async function initObsCanvas(): Promise<ObsCanvasController> {
   const urlParams = new URLSearchParams(window.location.search);
+  const isTVStage = urlParams.get('tv') === '1';
+  if (isTVStage) {
+    document.body.classList.add('fullscreen-cinematic');
+  }
   const currentTheaterId = resolveTheaterId(urlParams, window.location.pathname);
   const currentJoinKey = urlParams.get('join_key') || '';
   const withJoinKey = (url: string): string => appendJoinKey(url, currentJoinKey);
@@ -550,8 +554,9 @@ export async function initObsCanvas(): Promise<ObsCanvasController> {
   const imageRenderer: ImageRenderer = createImageRenderer({
     canvas: rendererCanvas,
     image: currentImage,
-    fadeDuration: 1200,
-    fitMode: 'cover',
+    backgroundLayer: isTVStage ? document.getElementById('bg-layer') : null,
+    fadeDuration: isTVStage ? undefined : 1200,
+    fitMode: isTVStage ? 'contain' : 'cover',
   });
   const gameScene = document.getElementById('game-canvas-scene');
   const gameRenderer = gameScene ? createGameRenderer({
@@ -564,7 +569,7 @@ export async function initObsCanvas(): Promise<ObsCanvasController> {
   }) : null;
   const doodleRenderer = createDoodleRenderer({
     canvas: doodleCanvas,
-    fitMode: () => displayedPage?.kind === 'game' ? 'contain' : 'cover',
+    fitMode: () => isTVStage || displayedPage?.kind === 'game' ? 'contain' : 'cover',
     getPage: () => displayedPage?.kind === 'game' ? displayedPage.canvas_page ?? null : null,
     isVisible: () => doodlesEnabled,
     stampLayer: document.getElementById('canvas-stamp-layer'),

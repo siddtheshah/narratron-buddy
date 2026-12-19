@@ -215,6 +215,7 @@ def test_required_input_releases_story_result_and_canvas_work_without_new_player
     references.available_scene_images.return_value = {}
     references.image_provider = None
     references.resolve_provider_references.return_value = ([], None)
+    references.reconcile_prompt_references.return_value = ("A broken key", {})
     image_tools = ImageTools(harness.theater, canvas, adventure_mode=True, reference_manager=references)
     runner = MagicMock()
     runner.agent.tools = [
