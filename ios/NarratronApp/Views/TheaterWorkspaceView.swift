@@ -9,12 +9,12 @@ struct TheaterWorkspaceView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var store: TheaterRemoteStore
-    @State private var voiceController = LiveVoiceController()
+    @State private var voiceController: LiveVoiceController
     @State private var watchAudio = WatchAudioPlayer()
     @State private var pipController = CanvasPictureInPictureController()
     @State private var liveActivity = LiveActivityManager()
     @State private var hardwareInput = HardwareInputController()
-    @State private var externalDisplay = ExternalDisplayManager.shared
+    @State private var externalDisplay: ExternalDisplayManager
 
     @State private var showMusicSheet = false
     @State private var showCommandSheet = false
@@ -30,6 +30,9 @@ struct TheaterWorkspaceView: View {
     init(route: TheaterRoute, sessionStore: NarratronSessionStore) {
         self.route = route
         self.sessionStore = sessionStore
+        let externalDisplay = ExternalDisplayManager.shared
+        _externalDisplay = State(initialValue: externalDisplay)
+        _voiceController = State(initialValue: LiveVoiceController(externalDisplay: externalDisplay))
         _store = State(
             initialValue: TheaterRemoteStore(
                 theaterID: route.theaterID,
@@ -157,6 +160,14 @@ struct TheaterWorkspaceView: View {
         .task(id: store.status?.previewURL) {
             await updatePreviewImage()
         }
+        .onChange(of: externalDisplay.isPresentingStage) { _, _ in
+            if NarratronCommandRouter.shared.activeRemoteStore === store {
+                voiceController.updateExternalStageAudioCategory()
+            }
+        }
+        .onChange(of: shouldPlayWatchAudio, initial: true) { _, active in
+            watchAudio.update(status: store.status, active: active)
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background && !voiceController.isBackgroundVoiceArmed {
                 voiceController.endVoiceSession(reason: "app_backgrounded")
@@ -174,6 +185,14 @@ struct TheaterWorkspaceView: View {
             store.stop()
             watchAudio.stopAll()
             pipController.stop()
+            let router = NarratronCommandRouter.shared
+            if router.activeRemoteStore === store {
+                let wasPresentingStage = externalDisplay.isPresentingStage
+                externalDisplay.clearStage()
+                if wasPresentingStage { voiceController.updateExternalStageAudioCategory() }
+                router.activeRemoteStore = nil
+                router.activeVoiceController = nil
+            }
             voiceController.endVoiceSession(reason: "view_closed")
             voiceController.clearConsentObserver()
             voiceController.canStartVoice = nil
@@ -188,12 +207,6 @@ struct TheaterWorkspaceView: View {
             hardwareInput.onNextScene = nil
             hardwareInput.onPreviousScene = nil
             hardwareInput.onGenerateImage = nil
-            let router = NarratronCommandRouter.shared
-            if router.activeRemoteStore === store {
-                router.activeRemoteStore = nil
-                router.activeVoiceController = nil
-                externalDisplay.clearStage()
-            }
             pathMonitor?.cancel()
             pathMonitor = nil
         }
@@ -313,6 +326,7 @@ struct TheaterWorkspaceView: View {
                 voiceController: voiceController,
                 watchAudio: watchAudio,
                 previewImage: previewImage,
+                isCasting: externalDisplay.isPresentingStage,
                 isChatDraftFocused: $isChatDraftFocused,
                 onOpenCommand: { openCommandComposerIfConsented() }
             )
@@ -390,9 +404,11 @@ struct TheaterWorkspaceView: View {
         .shadow(radius: 12)
     }
 
+    private var shouldPlayWatchAudio: Bool {
+        !externalDisplay.isPresentingStage && (store.selectedTab == .watch || !watchAudio.isMuted)
+    }
+
     private func onTabSelected(_ tab: RemoteTab) {
-        let shouldPlayAudio = (tab == .watch || !watchAudio.isMuted || externalDisplay.isExternalDisplayConnected)
-        watchAudio.update(status: store.status, active: shouldPlayAudio)
         if tab == .assets && store.isOrator {
             Task { await store.loadAssets() }
         } else if tab == .party {
@@ -440,9 +456,18 @@ struct TheaterWorkspaceView: View {
             presentConsentPrompt(for: action)
         }
         watchAudio.configure(environment: env, bearerToken: token)
-
-        NarratronCommandRouter.shared.activeVoiceController = voiceController
-        NarratronCommandRouter.shared.activeRemoteStore = store
+        let router = NarratronCommandRouter.shared
+        if externalDisplay.isPresentingStage, router.activeVoiceController !== voiceController {
+            router.activeVoiceController?.endVoiceSession(reason: "external_stage_changed")
+        }
+        router.activeVoiceController = voiceController
+        router.activeRemoteStore = store
+        externalDisplay.updateStage(
+            theaterID: route.theaterID,
+            environment: env,
+            bearerToken: token,
+            joinKey: store.joinKey
+        )
 
         voiceController.onToast = { message, kind in
             store.showToast(message, kind: kind)
@@ -464,19 +489,18 @@ struct TheaterWorkspaceView: View {
             watchAudio.enqueueSpeech(audioURL: audioURL, speechGeneration: generation)
         }
         store.onStatusUpdated = { next in
-            let audioActive = (store.selectedTab == .watch || !watchAudio.isMuted || externalDisplay.isExternalDisplayConnected)
-            watchAudio.update(status: next, active: audioActive)
+            watchAudio.update(status: next, active: shouldPlayWatchAudio)
             if !next.agentRunning || !store.isOrator {
                 voiceController.endVoiceSession(reason: "agent_unavailable")
             }
-            externalDisplay.updateStage(
-                theaterID: route.theaterID,
-                environment: env,
-                bearerToken: token,
-                joinKey: store.joinKey,
-                status: next,
-                latest: store.stageLatest
-            )
+            if router.activeRemoteStore === store {
+                externalDisplay.updateStage(
+                    theaterID: route.theaterID,
+                    environment: env,
+                    bearerToken: token,
+                    joinKey: store.joinKey
+                )
+            }
             if voiceController.isSessionOpen {
                 Task {
                     await liveActivity.sync(

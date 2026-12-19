@@ -7,6 +7,7 @@ struct WatchTabView: View {
     @Bindable var voiceController: LiveVoiceController
     @Bindable var watchAudio: WatchAudioPlayer
     let previewImage: UIImage?
+    let isCasting: Bool
     @FocusState.Binding var isChatDraftFocused: Bool
     let onOpenCommand: () -> Void
 
@@ -82,17 +83,22 @@ struct WatchTabView: View {
             )
             .contentShape(Rectangle())
             .onTapGesture {
-                watchAudio.toggleMute()
+                if !isCasting { watchAudio.toggleMute() }
             }
 
-            HStack(spacing: 6) {
-                Label(watchAudio.isMuted ? "Muted" : "Audio", systemImage: watchAudio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.black.opacity(0.65), in: Capsule())
-                    .foregroundStyle(watchAudio.isMuted ? NarratronTheme.textMuted : NarratronTheme.musicAccent)
+            Group {
+                if isCasting {
+                    Label("TV Audio", systemImage: "airplayaudio")
+                        .foregroundStyle(NarratronTheme.musicAccent)
+                } else {
+                    Label(watchAudio.isMuted ? "Muted" : "Audio", systemImage: watchAudio.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .foregroundStyle(watchAudio.isMuted ? NarratronTheme.textMuted : NarratronTheme.musicAccent)
+                }
             }
+            .font(.caption2.bold())
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.65), in: Capsule())
             .padding(8)
             .allowsHitTesting(false)
         }

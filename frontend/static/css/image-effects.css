@@ -1,3 +1,21 @@
+/* Blurred backdrop around the fitted scene. */
+#bg-layer {
+  position: absolute;
+  top: -5%;
+  left: -5%;
+  width: 110%;
+  height: 110%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(20px) brightness(0.4);
+  z-index: 0;
+  transition: background-image 1s ease-in-out;
+}
+
+body.fullscreen-cinematic #bg-layer {
+  filter: blur(35px) brightness(0.2);
+}
+
 /* Non-destructive runtime image effects. The source image remains untouched. */
 .image-effect-frame {
   --fx-intensity: .72;

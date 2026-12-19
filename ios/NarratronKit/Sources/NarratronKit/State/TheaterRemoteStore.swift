@@ -76,7 +76,6 @@ public final class TheaterRemoteStore {
     public let aiConsentStore: AIDataSharingConsentStore
 
     public var status: RemoteStatus?
-    public var stageLatest: StageLatestState?
     public var batonState: BatonState?
     public var isConnected: Bool = false
     public var isBusy: Bool = false
@@ -317,12 +316,7 @@ public final class TheaterRemoteStore {
             }
             reconcileSelectedTabs()
             await refreshBatonState()
-            let latest = try? await apiClient.fetchLatestStage(
-                theaterID: theaterID,
-                joinKey: joinKey.isEmpty ? nil : joinKey
-            )
             guard connectionID == refreshConnection, !Task.isCancelled else { return }
-            if let latest { stageLatest = latest }
             if let status { onStatusUpdated?(status) }
             if selectedTab == .watch {
                 await refreshChat()

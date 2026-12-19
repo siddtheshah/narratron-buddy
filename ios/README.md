@@ -11,7 +11,7 @@ providing parity with the web mobile remote (`frontend/remote/`) plus native cap
   - **Dynamic Island, Lock Screen Live Activity & Control Center Widget** (`NarratronWidgetExtension`)
   - **External Bluetooth Keyboard / Game Controller / Foot Pedal** (`Spacebar` & `GCController`)
 - **Screen Mirroring & Multitasking**:
-  - **Second-Screen Theater Mode**: Connect via AirPlay Screen Mirroring or USB-C/HDMI to project a clean 16:9 stage (native clean stage or full `/obs` stage) on a TV/projector while keeping Remote controls private on your iPhone.
+  - **Second-Screen Theater Mode**: Connect via AirPlay Screen Mirroring or USB-C/HDMI to play the live stage, styled dialogue, narration, music, and sound effects on a TV or projector while keeping Remote controls on your iPhone.
   - **AirPlay Route Picker** (`AVRoutePickerView`)
   - **Picture-in-Picture Canvas Preview** (`AVPictureInPictureController`) to float the live scene over other apps (e.g., D&D Beyond or Notes) while background voice remains open.
 

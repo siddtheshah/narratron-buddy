@@ -3,7 +3,7 @@ import Foundation
 import NarratronKit
 import Observation
 
-/// Native dual-deck `AVPlayer` audio controller for the Watch tab and Second-Screen Stage.
+/// Native dual-deck `AVPlayer` audio controller for the Watch tab.
 /// Plays shuffled background music playlists and generation-synced scene narration speech.
 @MainActor
 @Observable

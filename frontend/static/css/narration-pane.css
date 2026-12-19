@@ -16,6 +16,10 @@
     pointer-events: none;
 }
 
+body.fullscreen-cinematic #scene-dialogue-overlay {
+    bottom: max(clamp(1.25rem, 5vh, 3.5rem), var(--fullscreen-dialogue-bottom, 7.25rem));
+}
+
 #scene-dialogue-overlay:not(:empty) {
     padding: 0.35rem 0.75rem;
 }
@@ -104,6 +108,29 @@
     .scene-reveal-visible {
         animation: none;
     }
+}
+
+.scene-dialogue-bubble {
+    max-width: min(88vw, 900px);
+    color: #fff;
+    font-size: clamp(1.05rem, 2.1vw, 1.65rem);
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: center;
+    text-shadow: 0 2px 5px rgba(0, 0, 0, 0.95), 0 0 12px rgba(0, 0, 0, 0.7);
+}
+
+.scene-dialogue-bubble.thought {
+    font-style: italic;
+}
+
+.scene-dialogue-speaker {
+    color: inherit;
+    font-size: 0.78em;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-right: 0.4em;
 }
 
 .narration,

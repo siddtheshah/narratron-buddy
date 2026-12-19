@@ -116,7 +116,7 @@ struct AuthenticatedImageView: View {
 }
 
 /// Authenticated `WKWebView` bridge for hosting Narratron's declarative game renderer,
-/// 3D Three.js avatar packages, and optional full OBS stage mode with session cookies/Bearer token.
+/// 3D Three.js avatar packages, and the external theater stage with session cookies/Bearer token.
 struct AuthenticatedWebView: UIViewRepresentable {
     let url: URL
     let bearerToken: String?
@@ -139,7 +139,7 @@ struct AuthenticatedWebView: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            guard avatar != nil, webView.url == requestedURL else { return }
+            guard let requestedURL, webView.url == requestedURL else { return }
             pageLoaded = false
             navigation = webView.reload()
         }
@@ -164,7 +164,7 @@ struct AuthenticatedWebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         let webView = WKWebView(frame: .zero, configuration: config)
-        if avatar != nil {
+        if avatar != nil || !isInteractive {
             webView.navigationDelegate = context.coordinator
             webView.scrollView.isScrollEnabled = false
         }
