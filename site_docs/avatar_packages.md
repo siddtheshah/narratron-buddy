@@ -36,8 +36,7 @@ avatars/<package>/
     └── dust.frag
 ```
 
-Package rules enforced by `components/theater_package.py` and
-`components/canvas/avatar_state.py`:
+Package rules:
 
 - **Package ID (`<package>`)**: must match `^[a-z0-9][a-z0-9_-]*$`
   (case-insensitive; starts with an alphanumeric character and contains only
@@ -74,8 +73,8 @@ avatar:
 - `package` (`string`): folder name under `avatars/` matching
   `^[a-z0-9][a-z0-9_-]*$`.
 
-Avatar action selection uses the application-wide decision provider configured
-under `decisions.provider` in `app.yaml`.
+Avatar action selection runs automatically when Narratron sends a thought or
+chat message.
 
 ## Minimal package
 
@@ -133,7 +132,7 @@ A minimal `avatars/lantern/avatar.json` looks like this:
 ### Top-level fields
 
 - `id` (`string`, optional on canvas, used by catalog): canonical package slug.
-- `title` (`string`, required): accessible label (`aria-label`) on the canvas
+- `title` (`string`, required): accessible label on the canvas
   avatar mount and display title passed to the decision provider.
 - `model` (`string`, required): must be `"model.glb"`. Any other value is
   rejected by the canvas avatar loader.
@@ -153,9 +152,8 @@ A minimal `avatars/lantern/avatar.json` looks like this:
   by trimmed `id` on the server; up to 255 actions are considered by the
   decision provider).
 - `renderScale` (`number`, optional, default `1`): scales the avatar container's
-  width via `--canvas-avatar-scale`, clamped to `0.5`–`1.5`. The base widget is
-  a `1:1` square sized `clamp(6rem, 11vw, 9rem)` anchored bottom-right above the
-  canvas corner controls (`right: 1.5rem; bottom: calc(1.85rem + 44px)`).
+  width, clamped to `0.5`–`1.5`. The base widget is a `1:1` square anchored in
+  the bottom-right corner above the canvas corner controls.
 - `fillLight` (`number`, optional, default `1`): multiplier applied to the host
   scene's ambient and directional lights, clamped to `0`–`1`. Lower values (such
   as `0.24` in `light-cube` or `0.6` in `narratron`) let internal point lights,
@@ -186,9 +184,9 @@ A minimal `avatars/lantern/avatar.json` looks like this:
   emissives, and shaders without switching the running animation clip (as
   `light-cube` does).
 - `loop` (`boolean`, optional, default `false`):
-  - `true`: loops continuously (`THREE.LoopRepeat`).
-  - `false`: plays once (`THREE.LoopOnce`, clamped on the last frame) and
-    automatically crossfades back to `idle` when finished.
+  - `true`: loops continuously.
+  - `false`: plays once (clamped on the last frame) and automatically
+    crossfades back to `idle` when finished.
 - `lightColor` (`string`, optional): 6-digit hex color (`#rrggbb`). Smoothly
   lerps `hoverGlow.light`, `hoverGlow.material.emissive`, and shader color
   uniforms when the avatar has a `hoverGlow.light` or at least one shader. If a
@@ -199,10 +197,9 @@ A minimal `avatars/lantern/avatar.json` looks like this:
 
 ### Embedded resources only
 
-`frontend/shared/avatar-scene.ts` loads `model.glb` with a Three.js
-`LoadingManager` that rejects external URLs; only `blob:` and `data:` URIs are
-permitted. Pack all textures, geometry buffers, and animations directly inside
-the binary `.glb` file.
+`model.glb` must be self-contained: external URLs are rejected and only
+`blob:` and `data:` URIs are permitted. Pack all textures, geometry buffers,
+and animations directly inside the binary `.glb` file.
 
 ### Camera, framing, and lighting rig
 
@@ -252,7 +249,7 @@ You can build `model.glb` either in a 3D editor or procedurally:
 ## Custom GLSL shaders
 
 Optional `shaders` entries in `avatar.json` compile as `THREE.ShaderMaterial`
-instances at runtime (`frontend/canvas/avatar-shaders.ts`).
+instances at runtime.
 
 ### Shader paths and modes
 
@@ -263,9 +260,9 @@ and no paths outside the package root).
 A shader entry operates in one of two modes:
 
 1. **Attached geometry overlay** (default when `replaceMaterial` is omitted):
-   - `attachTo` (`string`, optional): name of an `Object3D` in `model.glb`
-     (`model.getObjectByName`). Defaults to the model root if omitted; fails
-     shader loading if a specified name is not found.
+   - `attachTo` (`string`, optional): name of an `Object3D` in `model.glb`.
+     Defaults to the model root if omitted; fails shader loading if a specified
+     name is not found.
    - `geometry` (`object`, optional; defaults to a unit sphere):
      - `{ "type": "sphere", "radius": 1, "widthSegments": 32, "heightSegments": 24 }`
        (`radius >= 0.01`, segments clamped `3`–`64`).
@@ -353,42 +350,29 @@ See `example_theater/avatars/narratron/shaders/dust.vert`, `dust.frag`, and
 
 ### Automatic action selection
 
-Whenever the live agent updates Narratron's thought/chat message via
-`send_chat_message(text)` (`tools/chat_tool.py`), Narratron automatically picks
-an avatar action when `avatar.enabled` is true:
+Whenever the live agent updates Narratron's thought/chat message, Narratron
+automatically picks an avatar action when `avatar.enabled` is true:
 
 - If the manifest defines a single action, that action is applied directly.
-- If the manifest defines 2 or more actions (up to 255), the configured
-  `DecisionProvider` receives the message text, the avatar `title`, and each
-  action's `id`, `label`, default-idle marker, `lightColor`, and `description`,
-  and returns one action `id`.
-- `AvatarState.set_action` validates the ID against the loaded manifest,
-  increments a monotonic `sequence`, and broadcasts the transient state in
-  `/api/latest` under `avatar`:
+- If the manifest defines 2 or more actions (up to 255), the decision provider
+  receives the message text, the avatar `title`, and each action's `id`,
+  `label`, default-idle marker, `lightColor`, and `description`, and returns one
+  action `id`.
+- Narratron validates the returned ID against the loaded manifest and
+  broadcasts the update to all connected viewers.
 
-```json
-{
-  "enabled": true,
-  "package": "narratron",
-  "action": "greeting",
-  "sequence": 4,
-  "time": 1763512345.12
-}
-```
-
-All connected viewers watch `avatar.sequence` and call `playAction(action)` (or
-queue the latest action until `model.glb` finishes loading). Write distinct,
-expressive action `description` strings so the decision provider reliably
-distinguishes between moods (for example, `amused` vs `surprised` vs
-`confused`).
+All connected viewers transition smoothly into the chosen action (or queue the
+latest action until `model.glb` finishes loading). Write distinct, expressive
+action `description` strings so the decision provider reliably distinguishes
+between moods (for example, `amused` vs `surprised` vs `confused`).
 
 ### Minimal Mode, Reduced Motion, and fallbacks
 
-- **Minimal Mode**: When a viewer enables Minimal Mode in the canvas left menu
-  (`minimal-mode` on `<html>`), the loader skips fetching custom shaders on
-  startup and disables/hides shaders if toggled on mid-session (restoring
-  original materials for `replaceMaterial` entries). Always make sure your base
-  `model.glb` looks complete even without custom shaders.
+- **Minimal Mode**: When a viewer enables Minimal Mode in the canvas left menu,
+  the loader skips fetching custom shaders on startup and disables/hides shaders
+  if toggled on mid-session (restoring original materials for `replaceMaterial`
+  entries). Always make sure your base `model.glb` looks complete even without
+  custom shaders.
 - **Reduced Motion**: When `prefers-reduced-motion: reduce` is active,
   continuous clip advancement, shader `uTime`, `uActionPulse`, and hover-based
   action triggers pause; explicit actions and color selections still apply
@@ -401,9 +385,8 @@ distinguishes between moods (for example, `amused` vs `surprised` vs
 ### Security and delivery
 
 Avatar packages never execute theater JavaScript or inject HTML/CSS. Assets are
-served from `/theaters/{theater_id}/avatars/{avatar_id}/{filename:path}` behind
-normal theater canvas access checks, validated by `safe_asset_path`, and
-delivered with `X-Content-Type-Options: nosniff`.
+served behind normal theater canvas access checks, validated against path
+traversal, and delivered with `X-Content-Type-Options: nosniff`.
 
 ## Testing, previewing, and publishing
 

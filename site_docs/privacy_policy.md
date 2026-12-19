@@ -12,8 +12,8 @@ By creating an account or using the Service, you acknowledge the data practices 
 
 ### A. Account, Profile & Social Information
 
-- **Account Registration**: When you register for an account, we collect your chosen username, email address, a salted cryptographic hash of your password (we never store plaintext passwords), account creation timestamp, last-active timestamp, and your age eligibility attestation (`age_attested_at` and attestation version confirming you are at least 13 years old).
-- **Profile & Preferences**: Optional bio text, profile accent color, profile statistics visibility setting (`stats_visible`), microphone sensitivity preference (`mic_sensitivity`), and up to 10 personal stamp images you upload or generate.
+- **Account Registration**: When you register for an account, we collect your chosen username, email address, a salted cryptographic hash of your password (we never store plaintext passwords), account creation timestamp, last-active timestamp, and your age eligibility attestation confirming you are at least 13 years old.
+- **Profile & Preferences**: Optional bio text, profile accent color, profile statistics visibility setting, microphone sensitivity preference, and up to 10 personal stamp images you upload or generate.
 - **Friends & Credit Gifts**: Friend requests and accepted friendships, theater contributor lists, and peer-to-peer credit gift referral links (including sender, recipient, credit amount, expiration, and claim status).
 - **Moderation Status**: If an account is suspended or banned for policy violations, we record the ban timestamp and reason.
 
@@ -22,7 +22,7 @@ By creating an account or using the Service, you acknowledge the data practices 
 - **Uploaded & Imported Assets**: Custom reference images, theater configurations (`theater.yaml`), lore documents, character notes, custom audio playlists, personal and theater stamps, and files or text you explicitly import from publicly shared Google Drive or Google Docs links in the theater editor.
 - **Prompts & Live Canvas Activity**: Text prompts, scene directions, live chat messages, audience suggestions and votes, tabletop and embedded game actions, real-time doodle coordinates and annotations, baton handoff requests, and AI-generated outputs (narrative text, illustrations, animations, character speech, and music) saved in your theater workspace.
 - **User Help Questions**: Questions you submit to our in-app User Help assistant. Free basic help searches our local documentation index only. Opt-in paid personalized help sends your question to a Google Gemini model and, when you ask about settings for a theater you own, evaluates your theater's `theater.yaml` configuration to propose switches for your review.
-- **Product Feedback**: Bug reports and feature suggestions you submit, including category (`bug` or `suggestion`), free-text details, your account ID, and an optional theater ID.
+- **Product Feedback**: Bug reports and feature suggestions you submit, including category (bug or suggestion), free-text details, your account ID, and an optional theater ID.
 
 ### C. Live Voice, Microphone Access & Clip Recording
 
@@ -76,7 +76,7 @@ To deliver interactive AI storytelling, cloud hosting, payments, and optional vi
 
 ### Google (Gemini API, Vertex AI, Lyria, Google Cloud, Gmail SMTP & Google Fonts)
 
-- **Used For**: Story planning, interactive canvas text, animation planning, hybrid scene image generation, music generation (Lyria), text-to-speech (Gemini Flash TTS and Google Cloud Chirp 3 HD), scene suggestions, text beautification, opt-in personalized User Help, cloud hosting and database/file storage (Google Cloud SQL and Google Cloud Storage), transactional password-reset email delivery (`smtp.gmail.com`), and web font delivery (Google Fonts).
+- **Used For**: Story planning, interactive canvas text, animation planning, hybrid scene image generation, music generation (Lyria), text-to-speech (Gemini Flash TTS and Google Cloud Chirp 3 HD), scene suggestions, text beautification, opt-in personalized User Help, cloud hosting and database/file storage (Google Cloud SQL and Google Cloud Storage), transactional password-reset email delivery, and web font delivery (Google Fonts).
 - **Data Shared**: Prompts, narrative history, lore and adventure context, uploaded reference images, speech scripts, personalized help queries, hosted account/theater files and database records, email address and username (for password resets), and standard browser request metadata (for Google Fonts and any public Google Drive/Docs links you import).
 - **Policies**: [Google Privacy Policy](https://policies.google.com/privacy) · [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms) · [Google Cloud Privacy Notice](https://cloud.google.com/terms/cloud-privacy-notice)
 
@@ -99,7 +99,7 @@ Apple processes iOS and iPadOS in-app purchases and refunds. Narratron supplies 
 ### TikTok (Optional Draft Export)
 
 - **Used For**: Delivering a recorded 30-second clip to your TikTok Creator Inbox as an unpublished draft if you explicitly choose to connect TikTok.
-- **Data Shared**: We request only the `video.upload` OAuth scope. Your TikTok OAuth access token and most recent draft `publish_id` are held **in server memory only** (never written to our database, and cleared when expired or when the server restarts). Depending on your device and video format, the clip is uploaded directly from your browser to TikTok's one-time upload URL, or relayed ephemerally through our server (and transcoded from WebM to MP4 if needed) before temporary files are immediately deleted. Narratron never publishes content directly to your public TikTok feed.
+- **Data Shared**: We request only the `video.upload` OAuth scope. Your TikTok OAuth access token and most recent draft identifier are held **in server memory only** (never written to our database, and cleared when expired or when the server restarts). Depending on your device and video format, the clip is uploaded directly from your browser to TikTok's one-time upload URL, or relayed ephemerally through our server (and transcoded from WebM to MP4 if needed) before temporary files are immediately deleted. Narratron never publishes content directly to your public TikTok feed.
 - **Policies**: [TikTok Privacy Policy](https://www.tiktok.com/legal/privacy-policy)
 
 ### Frontend Asset Libraries & External Links
@@ -113,18 +113,18 @@ Apple processes iOS and iPadOS in-app purchases and refunds. Narratron supplies 
 
 ### Strictly Necessary Web Cookies
 
-- **`auth_token`**: An `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS, up to 7-day duration) used to keep you signed in to your Narratron web session.
-- **`canvas_access`**: An `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS, up to 12-hour duration) used to store verified theater join-key grants outside the URL after you enter a theater by join key or friend admission.
+- **Authentication cookie**: A strictly necessary session cookie (up to 7-day duration) used to keep you signed in to your Narratron web session.
+- **Theater access cookie**: A strictly necessary cookie (up to 12-hour duration) used to store verified theater join-key grants outside the URL after you enter a theater by join key or friend admission.
 - We do **not** set advertising, cross-site tracking, or third-party analytics cookies.
 
-### Browser `localStorage`
+### Browser Storage
 
-We use your browser's `localStorage` to remember local client preferences and convenience settings, including music/audio mute and playback state, selected microphone device and push-to-talk preference, guest chat display name, action-wheel key bindings, minimal performance mode, canvas bookmarks and text visibility, stamp recency, editor PNG upload preferences, onboarding dismissals, and local server run identifiers.
+We use your browser's local storage to remember local client preferences and convenience settings, including music/audio mute and playback state, selected microphone device and push-to-talk preference, guest chat display name, action-wheel key bindings, minimal performance mode, canvas bookmarks and text visibility, stamp recency, editor PNG upload preferences, onboarding dismissals, and local server run identifiers.
 
 ### Native iOS & iPadOS App Storage
 
-- **Apple Keychain**: Stores your Bearer authentication token securely on-device (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) so you remain signed in between app launches.
-- **UserDefaults**: Stores app-scoped preferences and workflow state (such as your configured server origin, per-account third-party AI data sharing consent status, and pending credit checkout verification state) solely for app functionality (`NSPrivacyAccessedAPICategoryUserDefaults`, reason `CA92.1`).
+- **Apple Keychain**: Stores your authentication token securely on-device so you remain signed in between app launches.
+- **UserDefaults**: Stores app-scoped preferences and workflow state (such as your configured server origin, per-account third-party AI data sharing consent status, and pending credit checkout verification state) solely for app functionality.
 
 ---
 
@@ -138,15 +138,15 @@ We use your browser's `localStorage` to remember local client preferences and co
 
 ### Self-Service Account Deletion
 
-You may delete your account at any time from your account settings on the web or in the iOS app. When you use self-service deletion, Narratron immediately invalidates your current session (both web cookies and Bearer tokens), stops active live sessions for your theaters, evicts cached theater state, deletes your local and durable theater files, editor drafts, and personal stamp image blobs, and permanently deletes your user row and cascading database records—including authentication sessions, friendships, user block lists, theater deployment rows, payment transaction rows, usage event logs, password-reset tokens, credit referrals you sent, stamp database metadata, and generation slot leases.
+You may delete your account at any time from your account settings on the web or in the iOS app. When you use self-service deletion, Narratron immediately invalidates your current session (both web cookies and mobile access tokens), stops active live sessions for your theaters, deletes your local and durable theater files, editor drafts, and personal stamp files, and permanently deletes your account and associated records—including authentication sessions, friendships, user block lists, theater deployments, payment transactions, usage logs, password-reset tokens, credit referrals you sent, and stamp metadata.
 
 ### Data Retained After Self-Service Deletion
 
 To be transparent about how the Service operates:
 
 - **Moderation Reports, Evidence Snapshots & Feedback**: Theater abuse reports, their immutable archived theater snapshots, and submitted product feedback deliberately survive account and theater deletion—retaining numeric user IDs and archived evidence—for safety enforcement, abuse investigation, and legal compliance.
-- **De-Identified Theater View Logs**: Historical `theater_views` rows remain with your `user_id` cleared, while preserving theater ID, view timestamp, and IP address for aggregate analytics and security history.
-- **Deletion Tombstones & Transient Storage Errors**: Before removing files, Narratron records durable deletion tombstones (`theater_ownership_records`) storing the theater ID, prior numeric owner ID, deletion timestamp, and deletion reason so deleted theater IDs are permanently quarantined and cannot be reclaimed by another account—including if a transient storage error occurs while purging durable files. If you want confirmation or manual follow-up on any storage artifact, contact [narratron.app@gmail.com](mailto:narratron.app@gmail.com).
+- **De-Identified Theater View Logs**: Historical theater view logs remain with your user ID cleared, while preserving theater ID, view timestamp, and IP address for aggregate analytics and security history.
+- **Deleted Theater Records**: Before removing files, Narratron records a deletion entry storing the theater ID, prior owner ID, deletion timestamp, and deletion reason so deleted theater IDs are permanently quarantined and cannot be reclaimed by another account—including if a temporary storage error occurs while purging files. If you want confirmation or manual follow-up on any storage artifact, contact [narratron.app@gmail.com](mailto:narratron.app@gmail.com).
 - **App Store Transaction Records**. Narratron deletes the App Store account token and removes the link between the Narratron account and its App Store transaction records. Narratron retains transaction identifiers and purchase details for duplicate-delivery prevention and billing reconciliation.
 - **Third-Party Providers**. Apple and Stripe retain payment information according to their own retention policies. TikTok and AI providers (OpenAI, Google, fal.ai) retain information according to their own policies.
 
@@ -157,7 +157,7 @@ To be transparent about how the Service operates:
 We implement technical and organizational safeguards appropriate to the Service:
 
 - **Encryption in Transit**: Web, API, WebSocket, and iOS traffic in production is transmitted over TLS/HTTPS. Password-reset emails are sent over SMTP with STARTTLS.
-- **Credential & Session Protection**: Passwords are never stored in plaintext; they are stored using per-user random salts and cryptographic SHA-256 hashing. Web authentication cookies use `HttpOnly`, `SameSite=Lax`, and `Secure` (over HTTPS), and iOS Bearer tokens are stored in Apple Keychain (`ThisDeviceOnly`).
+- **Credential & Session Protection**: Passwords are never stored in plaintext; they are stored using per-user random salts and cryptographic hashing. Web authentication cookies are protected against script access and transmitted securely over HTTPS, and iOS authentication tokens are stored securely on-device in Apple Keychain.
 - **Access Controls**: Theater editing, live orator control, and private canvas access are gated by account authentication, friendship admission, or theater join keys.
 
 No online platform or storage system can guarantee absolute security. We encourage you to use a strong, unique password for your Narratron account and notify us promptly at [narratron.app@gmail.com](mailto:narratron.app@gmail.com) if you suspect unauthorized access.

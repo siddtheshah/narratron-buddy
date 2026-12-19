@@ -8,12 +8,12 @@ in.
 
 | Area | Implemented in live host today | Planned / contract-only |
 | --- | --- | --- |
-| **Declaration & evaluators** | `canvas_api` (version 1) and `keyboard` package validation; full v1 snapshot, event, and command schema validation; Python (`game_engine/canvas_evaluation.py`) and CEL-Go (`game_engine/cel_go_worker/`) evaluation of `canvas`, `canvas_effects`, `next_state`, `keyboard` shortcuts, and `canvas.event`. | — |
-| **Read observations** | Still-image pages (`media_kind: "image"`, content-addressed pinning, `scene.yaml` authored regions) and game-owned SVG pages (`media_kind: "game"`); canonical image-plane dimensions for stamps, text, and strokes; stable stroke IDs; persisted `canvas.revision`. | Animation/video page observations (`AnimationCanvasPage` has no catalog adapter yet); non-empty `canvas.tray` and `canvas.overlay` (currently always `[]` and `{items: [], filters: []}`). |
-| **Interaction evidence** | Keyboard shortcut submissions synthesize `key_pressed` events on the host (`binding_id`, `definition_hash`, `canvas_revision`). Live `canvas_observation()` returns `event: null`. | Pointer and canvas-edit input pipeline (`canvas_event_id`, `stamp_placed`, `stamp_moved`, `stamp_removed`, `drawing_completed`, `annotation_changed`, `annotation_removed`, `region_activated`); event schemas and evaluators accept these events, but the host does not record or bind them yet. |
+| **Declaration & evaluators** | `canvas_api` (version 1) and `keyboard` package validation; full v1 snapshot, event, and command schema validation; evaluation of `canvas`, `canvas_effects`, `next_state`, `keyboard` shortcuts, and `canvas.event`. | — |
+| **Read observations** | Still-image pages (`media_kind: "image"`, content-addressed pinning, `scene.yaml` authored regions) and game-owned SVG pages (`media_kind: "game"`); canonical image-plane dimensions for stamps, text, and strokes; stable stroke IDs; persisted `canvas.revision`. | Animation/video page observations (not yet supported); non-empty `canvas.tray` and `canvas.overlay` (currently always `[]` and `{items: [], filters: []}`). |
+| **Interaction evidence** | Keyboard shortcut submissions synthesize `key_pressed` events on the host (`binding_id`, `definition_hash`, `canvas_revision`). Live observations currently return `event: null`. | Pointer and canvas-edit input pipeline (`canvas_event_id`, `stamp_placed`, `stamp_moved`, `stamp_removed`, `drawing_completed`, `annotation_changed`, `annotation_removed`, `region_activated`); event schemas and evaluators accept these events, but the host does not record or bind them yet. |
 | **Keyboard shortcuts** | Host resolves and exports `shortcuts`/`shortcut_keys` and validates `binding_id`; desktop canvas frontend routes canvas/panel focus and keydown input, lists shortcuts in the open panel, and renders shortcut buttons for `rendered_canvas` games. | Separate controls-hint UI on a focused canvas while a panel game is closed. |
-| **Output commands** | `show_scene`, `put_stamp`, and `remove_stamp` (including `page_ref` stamp writes on a scene pushed in the same batch, pin checks, and game-stamp delete/drag protection), committed atomically with game state in local `theater.json`. | `show_animation`, `set_stamp_tray`, and `set_overlay` (validated by contract/evaluators, rejected at runtime by `CanvasStateManager.stage_canvas_effects`). |
-| **Receipts & recovery** | Stale game/canvas revision checks, rollback on evaluation/staging/persistence failure, `local_preview` disabled for `canvas_api` games, and storage-notification retry for `theater.json`. | `canvas_event_id` consumption, exact-retry receipt replay for player actions, `page_ref`-to-`page_id` receipt mapping, commit-ID output recovery, and replay snapshot retention. |
+| **Output commands** | `show_scene`, `put_stamp`, and `remove_stamp` (including `page_ref` stamp writes on a scene pushed in the same batch, pin checks, and game-stamp delete/drag protection), committed atomically with game state. | `show_animation`, `set_stamp_tray`, and `set_overlay` (validated by contract/evaluators, rejected at runtime by the live host). |
+| **Receipts & recovery** | Stale game/canvas revision checks, rollback on evaluation/staging/persistence failure, and `local_preview` disabled for `canvas_api` games. | `canvas_event_id` consumption, exact-retry receipt replay for player actions, `page_ref`-to-`page_id` receipt mapping, commit-ID output recovery, and replay snapshot retention. |
 
 Every game uses the same host-provided `canvas` value. It describes the shared
 canvas, while `state` remains the game's authoritative inventory, mechanics,
@@ -125,7 +125,7 @@ are explicitly nullable. IDs are opaque strings, never filesystem paths or URLs.
 | `regions` | Visible interaction regions for this exact scene asset, keyed by authored region ID. Each has `id` and rectangular `bounds`. Regions carry geometry, not hidden contents, prerequisites, or puzzle solutions. |
 | `tray` | Ordered asset IDs currently offered in the shared stamp tray, excluding private library entries. Availability is presentation; ownership is game state. *Planned in live host:* currently always `[]`. |
 | `overlay` | Current page's game-overlay layer as `{items, filters}`, using the output schemas below. Both lists are always present, even when empty. This layer is separate from stamps and user drawings. *Planned in live host:* currently always `{"items": [], "filters": []}`. |
-| `event` | The host-bound canvas interaction being submitted, or `null` for an action without canvas evidence and during ordinary rendering. *Live host status:* `canvas_observation()` always returns `null`; only `key_pressed` is synthesized live during validated keyboard shortcut actions. Pointer and canvas-edit events are planned. |
+| `event` | The host-bound canvas interaction being submitted, or `null` for an action without canvas evidence and during ordinary rendering. *Live host status:* `event` is currently always `null`; only `key_pressed` is synthesized live during validated keyboard shortcut actions. Pointer and canvas-edit events are planned. |
 
 With no active page, all page-scoped collections are empty. Tray contents may
 still be present. Asset handles resolve through the theater's catalog; user
@@ -147,13 +147,9 @@ points are inside the image; sizes are nonnegative. Width/height of rectangular
 regions and overlays must be positive; region bounds stay inside the image.
 Using bounds for a stamp does not establish opaque-pixel contact or correct fit.
 
-Geometry is derived from the same image-plane transform used by the renderer.
-When observing a page, the live host migrates legacy viewport-dependent
-stamp/text/stroke records to canonical image-plane dimensions (`canvas_width`,
-`canvas_height`, `canvas_font_size`, `canvas_line_width`) and stable stroke IDs
-(`canvas_stroke_id`), and the canvas renderer uses those canonical image-plane
-dimensions when present. Reading legacy `x`/`y` fields alone is insufficient to
-satisfy this contract.
+Geometry is derived from the same image-plane transform used by the renderer,
+independent of viewport size, with stable IDs for stamps, annotations, and
+strokes.
 
 Scene IDs identify authored views, asset IDs identify exact artwork, page IDs
 identify history instances, and placement/stroke/annotation IDs identify objects.
@@ -206,10 +202,10 @@ not. Rendering sees `event: null`; it must never consume an interaction.
 
 ## Interaction evidence
 
-*Status: partially implemented. Event schemas and Python/CEL-Go evaluators
+*Status: partially implemented. Event schemas and evaluators
 support all v1 event kinds, and the live host synthesizes `key_pressed` events
-for validated keyboard shortcut submissions. The live observation adapter
-currently returns `event: null`, and pointer/canvas-edit event recording,
+for validated keyboard shortcut submissions. Live observations
+currently return `event: null`, and pointer/canvas-edit event recording,
 `canvas_event_id` binding, and region activation are planned—event schemas and
 evaluator support alone do not provide a live pointer input pipeline.*
 
@@ -268,10 +264,9 @@ turning it or moving through the door.
 
 ## Keyboard input
 
-*Status: implemented in the live host and desktop canvas frontend (`GameState`
+*Status: implemented in the live host and desktop canvas frontend (the host
 exports resolved shortcuts and synthesizes `key_pressed` events on validated
-`binding_id` submissions; `frontend/game/game-renderer.ts` routes focus and
-keyboard events on the desktop canvas).*
+`binding_id` submissions; the desktop canvas routes focus and keyboard events).*
 
 An opted-in game may declare `keyboard` next to `transitions` and `view` in its
 package. This is an input declaration, independent of `canvas_api.effects`.
@@ -373,9 +368,9 @@ the committed move prompts narration.
 ## Output interface
 
 *Status: partially implemented. All six operations are validated by the contract
-and Python/CEL-Go evaluators. The live host (`CanvasStateManager.stage_canvas_effects`)
-currently applies `show_scene`, `put_stamp`, and `remove_stamp` atomically with
-game state, and rejects `show_animation`, `set_stamp_tray`, and `set_overlay`.*
+and evaluators. The live host currently applies `show_scene`, `put_stamp`, and
+`remove_stamp` atomically with game state, and rejects `show_animation`,
+`set_stamp_tray`, and `set_overlay`.*
 
 Transitions may add `canvas_effects`, a CEL expression returning a list of typed
 commands. It evaluates after `result`, against the same observed `canvas`, with
@@ -481,9 +476,8 @@ canvas_effects: |-
 ### Game-overlay layer
 
 *Status: planned. Overlay schemas and `set_overlay` command validation are
-implemented in `game_engine/canvas_contract.py` and both CEL evaluators, but the
-live host currently rejects `set_overlay` and always observes an empty
-`canvas.overlay`.*
+implemented in the contract and evaluators, but the live host currently rejects
+`set_overlay` and always observes an empty `canvas.overlay`.*
 
 Each page has one overlay layer owned by the loaded game package. It renders
 symbols, text, image badges, and highlights on the same normalized coordinate
@@ -573,9 +567,8 @@ canvas_effects: |-
 ### Animation playback
 
 *Status: planned. `show_animation` command validation and `Page.animation`
-schemas are implemented in `game_engine/canvas_contract.py` and both CEL
-evaluators, but the live host currently rejects `show_animation` and does not
-yet implement an animation catalog adapter for `AnimationCanvasPage`
+schemas are implemented in the contract and evaluators, but the live host
+currently rejects `show_animation` and does not yet support animation
 observations.*
 
 `show_animation` resolves an existing animation handle through the theater's
@@ -626,12 +619,12 @@ timing, dimensions, requested playback support, and fallback image.
 
 *Status: partially implemented. Today `POST /api/game/action` requires
 `canvas_revision` for `canvas_api` games (and `binding_id` + `definition_hash`
-for keyboard shortcuts), validates both game and canvas revisions under
-`canvas_lock`, stages supported effects (`show_scene`, `put_stamp`,
-`remove_stamp`), persists game and canvas state together in local `theater.json`
-with rollback on failure, and disables `local_preview` for `canvas_api` games.
-`canvas_event_id` binding/consumption, exact-retry player receipts, commit-ID
-output recovery, and replay snapshot retention are planned.*
+for keyboard shortcuts), validates both game and canvas revisions atomically,
+stages supported effects (`show_scene`, `put_stamp`, `remove_stamp`), persists
+game and canvas state together with rollback on failure, and disables
+`local_preview` for `canvas_api` games. `canvas_event_id` binding/consumption,
+exact-retry player receipts, commit-ID output recovery, and replay snapshot
+retention are planned.*
 
 Canvas-enabled action requests extend the existing request with `canvas_revision`
 and nullable `canvas_event_id`. The host resolves evidence, checks permissions,
@@ -673,18 +666,15 @@ silently truncates evidence: an oversized canvas disables canvas-dependent actio
 evaluation with a specific error until the page is reduced. Story/chat and games
 without canvas access remain usable. These are host limits, not package settings.
 
-Both the Python evaluator (`game_engine/canvas_evaluation.py`) and the Go CEL
-worker (`game_engine/cel_go_worker/`) implement `canvas` observation,
-`shortcuts`, `canvas_effects`, and `event` evaluation. The live canvas
-coordinator (`components/canvas/canvas_state_manager.py`) already supplies
-still-image and game-page observations (including stable stroke IDs, canonical
-image-plane dimensions, and `scene.yaml` authored region catalogs) to
-`GameState` via `CanvasHost`, wires keyboard shortcut `key_pressed` actions, and
-commits `show_scene`, `put_stamp`, and `remove_stamp` atomically with game state
-in local `theater.json`. The remaining planned host work is: pointer/canvas-edit
-event recording and `canvas_event_id` binding/consumption, the animation catalog
-adapter and `show_animation`, `set_stamp_tray` and `set_overlay` staging and
-rendering, focused-canvas shortcut hints when a panel is closed, and full
+The evaluators implement `canvas` observation, `shortcuts`, `canvas_effects`,
+and `event` evaluation. The live host already supplies still-image and game-page
+observations (including stable stroke IDs, canonical image-plane dimensions, and
+`scene.yaml` authored region catalogs), wires keyboard shortcut `key_pressed`
+actions, and commits `show_scene`, `put_stamp`, and `remove_stamp` atomically
+with game state. The remaining planned host work is: pointer/canvas-edit event
+recording and `canvas_event_id` binding/consumption, animation observations and
+`show_animation`, `set_stamp_tray` and `set_overlay` staging and rendering,
+focused-canvas shortcut hints when a panel is closed, and full
 receipt/retry/replay recovery.
 
 Acceptance checks must cover an empty canvas, consistent coordinates across

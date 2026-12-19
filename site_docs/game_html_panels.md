@@ -94,15 +94,3 @@ nonce-authorized binding/action bridge executes JavaScript. Authored JavaScript
 is unsupported. Panel parameters are JSON data and are never interpolated as
 markup. Changes to panel HTML change the package identity, invalidating saved
 state from the previous package just as a changed game declaration does.
-
-## Frontend review
-
-The existing flow is a CEL-evaluated `ViewNode` tree, serialized by Python or
-CEL-Go and converted to DOM by `frontend/game/game-renderer.ts` (served as
-`/static/generated/game/game-renderer.js`). View actions also
-participate in contributor authorization; a separate HTML action endpoint would
-duplicate this behavior. The panel contract therefore compiles into an internal
-view containing parameter values and named actions. Both runtimes retain their
-evaluation budgets and action checks. The renderer passes those values into the
-isolated HTML frame through the trusted bridge. Existing structured views and
-canvas APIs remain available.

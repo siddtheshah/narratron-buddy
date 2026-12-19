@@ -257,12 +257,12 @@ Files in `lore/` are indexed and made available to the Gemini story planner to g
 Every adventure has three core independent instruction files in `lore/`—plus an optional fourth guide (`lore/GAME.md`) when the adventure includes a `game/` package. Each module has only its own complete guide pinned in its instructions (`RESPONDER.md` for the responder, `PLANNER.md` for the planner, `RECORDER.md` for the recorder, and `GAME.md` for the game module). Each module cannot list, search, or read the others' guides. Give each file its own priorities and enough context to perform its role independently.
 
 - **`lore/RESPONDER.md`**: Premise, opening scene, tone, immediate action resolution, dice rules, disclosure limits, local lore roadmap, and factual planning signals. The responder owns narration and NPC dialogue and never writes sticky notes or takes game actions.
-- **`lore/PLANNER.md`**: Campaign milestones, off-screen motives, clocks, consequences, outcomes, and planner-owned sticky notes. Uses single-pass decision-based planning (`story_planning.deep_planning.depth: 1` by default in `app.yaml`) with a private persistent scratchpad (`scratchpad_character_limit: 12000`, warn at 80%). The planner never narrates a parallel scene, rolls dice, or takes game actions.
-- **`lore/RECORDER.md`**: Factual note reconciliation, recorder-owned sticky tracking, and canonical character/scene reference updates. Uses a decision request to select supplementary sources, then emits one structured response with all note patches and canonical references (with up to two repair attempts). The recorder reconciles completed responses and committed player/game events against established facts and never mutates game state.
+- **`lore/PLANNER.md`**: Campaign milestones, off-screen motives, clocks, consequences, outcomes, and planner-owned sticky notes. Uses single-pass decision-based planning with a private persistent scratchpad. The planner never narrates a parallel scene, rolls dice, or takes game actions.
+- **`lore/RECORDER.md`**: Factual note reconciliation, recorder-owned sticky tracking, and canonical character/scene reference updates. Selects supplementary sources, then emits one structured response with all note patches and canonical references. The recorder reconciles completed responses and committed player/game events against established facts and never mutates game state.
 - **`lore/GAME.md`** *(optional, for adventures with a `game/` package)*: Game-specific rules, Narratron opponent strategy, validated Narratron game actions, and game-to-story narration gating handled by the dedicated game module.
-- **Shared lore (`.md` or `.txt`)**: World facts, detailed mechanics, NPCs, locations, and factions that roles may fetch on demand. Put shared rules here rather than linking one private guide from another. Prefer Markdown (`.md`) with optional **Open Knowledge Format (OKF)** YAML frontmatter (`type` required; `title`, `description`, `resource`, `tags`, and `status` optional): `LoreLibrary` indexes only the document body for TF-IDF search (omitting frontmatter from the corpus), displays compact frontmatter summaries to decision-model selectors and search results, and strips frontmatter from full document excerpts.
+- **Shared lore (`.md` or `.txt`)**: World facts, detailed mechanics, NPCs, locations, and factions that roles may fetch on demand. Put shared rules here rather than linking one private guide from another. Prefer Markdown (`.md`) with optional **Open Knowledge Format (OKF)** YAML frontmatter (`type` required; `title`, `description`, `resource`, `tags`, and `status` optional): only the document body is indexed for search, compact frontmatter summaries appear in search results, and frontmatter is omitted from full document excerpts.
 
-`StoryInputGatheringCycle` batches accepted spoken actions and committed game receipts before foreground roles run (`StoryGameModule`, `StoryResponderModule`, `StoryRecorderModule`). `BackgroundPlanning` runs independently on accepted player intentions, committed game actions, generated responses, and recorded outcomes. An initial player-action event is unresolved intent: research and preparation can begin, but action-dependent changes await the responder's separate result event or committed game receipt. Reconcile that result once; these events do not represent two player turns. Per-run lore budgets are: planner up to **6** reads and **6** searches (decision-selected up to 6 sources), recorder up to **4** reads and **4** searches (decision-selected up to 4 sources plus the latest 4 history positions), and responder **3** reads and **3** searches. Ordinary lore is indexed and fetched on demand, with no filename-prefix preloading.
+Accepted spoken actions and committed game receipts are batched before foreground roles (game, responder, and recorder) run. Background planning runs independently on accepted player intentions, committed game actions, generated responses, and recorded outcomes. An initial player-action event is unresolved intent: research and preparation can begin, but action-dependent changes await the responder's separate result event or committed game receipt. Reconcile that result once; these events do not represent two player turns. Per-run lore budgets are: planner up to **6** reads and **6** searches (up to 6 selected sources), recorder up to **4** reads and **4** searches (up to 4 selected sources plus the latest 4 history positions), and responder **3** reads and **3** searches. Ordinary lore is indexed and fetched on demand, with no filename-prefix preloading.
 
 #### Best Practices for Authoring Lore
 
@@ -407,7 +407,7 @@ This executes a single turn, checks that story beats generate properly, and exit
 
 ### 5.2. Autonomous Playtesting with Autoplay (`--autoplay`)
 
-When authoring complex narratives, manually typing 20 turns to test edge cases or plot resolution is slow. Narratron Buddy includes a built-in **Autonomous Player Agent (`AutoPlayer`)** that plays your adventure automatically via an LLM agent, simulating realistic human decision-making, strategic reasoning, and dialogue.
+When authoring complex narratives, manually typing 20 turns to test edge cases or plot resolution is slow. Narratron Buddy includes a built-in **Autonomous Player Agent** that plays your adventure automatically via an LLM agent, simulating realistic human decision-making, strategic reasoning, and dialogue.
 
 #### How Autoplay Works
 1. **Per-Turn Decision Loop**: On each turn, the autonomous player inspects the adventure's premise, recent narrative chronicle, and active dialogue (and active sticky notes if `--autoplay-include-stickies` is passed).
@@ -444,13 +444,13 @@ Direct the player's behavior, tactical focus, and personality using `--autoplay-
 - **`--autoplay`** *(default: `False`)*: Enables autonomous player mode.
 - **`--autoplay-instructions`** / `--autoplay_instructions` *(default: default explorer)*: Directives, persona, or behavioral constraints for the player agent.
 - **`--turns`** / `-n` / `--autoplay-turns` / `--autoplay_turns` *(default: `10`)*: Maximum number of turns to execute in the session.
-- **`--autoplay-model`** / `--autoplay_model` *(default: `app.yaml` story model)*: Override the app story text model for the autonomous player agent (defaults to `story_planning.planner_model` / `responder_model`, currently `gemini-3.5-flash-lite`).
+- **`--autoplay-model`** / `--autoplay_model` *(default: configured story model)*: Override the story text model for the autonomous player agent.
 - **`--autoplay-log`** / `--autoplay_log` / `--log-file` / `--log_file` *(default: `evaluation_results/autoplay_<id>_<timestamp>.md`)*: Destination path for the session log file (supports `.md` and `.json`).
 - **`--autoplay-delay`** / `--autoplay_delay` *(default: `0.0`)*: Pause in seconds between turns to pace API requests.
 - **`--autoplay-include-stickies`** / `--autoplay_include_stickies` *(default: `False`)*: Include active sticky notes in the prompt presented to the autonomous player (hidden by default).
 - **`--action`** *(default: `""`)*: Optional custom starting action to override turn 1.
 - **`--agent-model`** *(default: `app.yaml`)*: Override the text agent model.
-- **`--responder-model`**, **`--planner-model`**, **`--recorder-model`** *(default: `app.yaml`)*: Override only a single story role's model (`story_planning.responder_model`, `story_planning.planner_model` + `deep_planning.model`, or `story_planning.recorder_model`).
+- **`--responder-model`**, **`--planner-model`**, **`--recorder-model`** *(default: configured story model)*: Override only a single story role's model.
 
 #### Evaluating Autoplay Artifacts
 Logs are saved automatically to `evaluation_results/autoplay_<adventure_id>_<timestamp>.md`. Review the generated log to verify:
@@ -510,4 +510,4 @@ When your adventure is ready to be featured for everyone on **narratron.app**:
    - Adventure Title & Slug ID
    - Brief 1-sentence premise
    - Link to repository or download package
-4. Your adventure will be reviewed, tested, and added to the official Google Cloud Storage repository for narratron.app!
+4. Your adventure will be reviewed, tested, and added to the official cloud library for narratron.app!

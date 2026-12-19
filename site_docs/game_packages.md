@@ -2,8 +2,7 @@
 
 `game/game.yaml` declares a game's state, transitions and view. Narratron has no
 built-in game rules or game-specific renderer. The example adventure contains a
-checkers implementation; `testing/game_fixtures.py` declares an unrelated counter
-using the same runtime and renderer.
+checkers implementation; a simple counter can use the same runtime and renderer.
 
 The entry point is mounted by adventure selection, folder import and ZIP import.
 Each declaration must choose one of three presentations.
@@ -143,7 +142,7 @@ live agent as complete input turns, prompting it to respond and play when allowe
 Exploratory actions with `triggering: false` do not interrupt it. Pending triggering
 actions made while the agent is stopped are delivered when an enabled session
 starts. Narratron's own moves return their results directly without triggering
-another input turn. Adventure Mode uses its dedicated `StoryGameModule`
+another input turn. Adventure Mode uses its dedicated game module
 (`lore/GAME.md`) game flow instead.
 
 ```yaml
@@ -198,7 +197,7 @@ the same schemas, CEL validation and execution limits as JSON. The bundled
 ## State and transitions
 
 - `initial`: an arbitrary JSON object. There are no reserved game field names.
-- `instructions`: optional game-specific guidance shown to the Narratron game controller (`StoryGameModule` in Adventure Mode, or the live agent via `view_game_instructions`) with the current game state. Explain when the Narratron side should use its actions and which projected fields are authoritative.
+- `instructions`: optional game-specific guidance shown to the Narratron game controller (in Adventure Mode, or to the live agent via `view_game_instructions`) with the current game state. Explain when the Narratron side should use its actions and which projected fields are authoritative.
 - `model_state`: optional CEL expression that projects the complete game state into a concise JSON value for story modules. The full state remains persisted and validated; this projection is limited to 16 KiB. If omitted, story modules see the full state.
 - `state_schema`: JSON Schema for every initial, restored and resulting state.
 - `constants`: optional immutable JSON data available to expressions.
@@ -206,7 +205,7 @@ the same schemas, CEL validation and execution limits as JSON. The bundled
 - `derived`: ordered `{ "name": "...", "expr": "..." }` bindings, evaluated from `state`, `initial` and `constants`. These values are not persisted.
 - `invariants`: CEL boolean expressions checked against state and derived values.
 - `transitions`: author-named actions. Each declares a `parameters` JSON Schema, optional boolean `guard`, optional ordered `bindings`, and a `result` expression returning the **complete next state object**. Action arguments are available as `action`. Bindings cannot overwrite names already in scope.
-- Each transition can set `actor` to `"player"`, `"contributor"`, or `"narratron"`, `permission` to `"orator"` (default) or `"contributor"`, and include a short `description`. Setting `permission: "contributor"` (or `actor: "contributor"`) allows viewers with contributor permission to invoke the action on the canvas whenever the active orator has Collaboration Mode enabled. A button's `action` in `view` can also set `permission: "contributor"` to annotate a specific view action. An optional state-only `available` CEL expression controls whether a Narratron action appears in the current Narratron action list. The transition's `guard` remains the authoritative check when an action is submitted. In Adventure Mode, `StoryGameModule` can execute Narratron actions in response to either a completed story response or a committed player game action (`StoryRecorderModule` reconciles factual sticky notes and cannot mutate game state). Encode prerequisites such as required player input, consent and turn order in transition guards; the source of an event does not bypass them. Response-triggered game control cannot request another narration pass, and Narratron receipts cannot trigger further actions. View buttons may reference only player/contributor actions. The canvas action endpoint likewise accepts only player/contributor actions. `StoryGameModule` (or the live agent when `game_tool.enabled: true`) sees the current state, revision, package instructions, and Narratron action contracts, and can submit only those actions. The story responder sees the current game state in its turn prompt, without action contracts or package instructions, and cannot mutate it. An optional `triggering` boolean (default `true`) controls whether a player or contributor action notifies Narratron; set `triggering: false` for exploratory UI interactions like selection. With `local_preview: true` at the package root (for structured `view` packages without `canvas_api` or `user` references), these interactions run privately in the browser until a triggering action submits the draft. A successful triggering player or contributor game action notifies Narratron (`StoryGameModule` in Adventure Mode, or the live agent when `game_tool.enabled: true`) with both the submitted action and an independent snapshot of the newly committed state, so the Narratron side can react and narrate without waiting for a separate spoken turn.
+- Each transition can set `actor` to `"player"`, `"contributor"`, or `"narratron"`, `permission` to `"orator"` (default) or `"contributor"`, and include a short `description`. Setting `permission: "contributor"` (or `actor: "contributor"`) allows viewers with contributor permission to invoke the action on the canvas whenever the active orator has Collaboration Mode enabled. A button's `action` in `view` can also set `permission: "contributor"` to annotate a specific view action. An optional state-only `available` CEL expression controls whether a Narratron action appears in the current Narratron action list. The transition's `guard` remains the authoritative check when an action is submitted. In Adventure Mode, Narratron's game controller can execute Narratron actions in response to either a completed story response or a committed player game action (the recorder reconciles factual sticky notes and cannot mutate game state). Encode prerequisites such as required player input, consent and turn order in transition guards; the source of an event does not bypass them. Response-triggered game control cannot request another narration pass, and Narratron receipts cannot trigger further actions. View buttons may reference only player/contributor actions. The canvas action endpoint likewise accepts only player/contributor actions. The game controller (or the live agent when `game_tool.enabled: true`) sees the current state, revision, package instructions, and Narratron action contracts, and can submit only those actions. The story responder sees the current game state in its turn prompt, without action contracts or package instructions, and cannot mutate it. An optional `triggering` boolean (default `true`) controls whether a player or contributor action notifies Narratron; set `triggering: false` for exploratory UI interactions like selection. With `local_preview: true` at the package root (for structured `view` packages without `canvas_api` or `user` references), these interactions run privately in the browser until a triggering action submits the draft. A successful triggering player or contributor game action notifies Narratron (the game controller in Adventure Mode, or the live agent when `game_tool.enabled: true`) with both the submitted action and an independent snapshot of the newly committed state, so the Narratron side can react and narrate without waiting for a separate spoken turn.
 
 The host validates arguments, computes derived values, checks the guard, evaluates
 transition bindings and result, validates the candidate state and invariants, and
@@ -386,8 +385,8 @@ arguments.
 
 ## CEL and execution limits
 
-The runtime uses a CEL evaluator (CEL-Go by default, with a Python CEL
-interpreter backend), with no Python compilation or host I/O extensions.
+The runtime uses a CEL evaluator with no Python compilation or host I/O
+extensions.
 Supported calls are `size`, `string`, `int`, `bool`, `random_int`,
 author-defined functions, and collection `map`, `filter`, `exists`, `all`, `size` methods.
 Arithmetic, conditions, list/map literals and indexing are available. Arbitrary
@@ -432,7 +431,7 @@ format with bounded execution, not a claim of formal rule correctness.
 
 ## Persistence and API
 
-`GameState` is independent of `StoryState`. Saved data is keyed by the source
+Game state is independent of story state. Saved data is keyed by the source
 file's SHA-256 hash and includes the generic state object and monotonic revision.
 A changed package starts from its declared initial state instead of interpreting
 an old save using different rules. Format-1 prototype saves are not migrated.
@@ -471,8 +470,8 @@ These exception boundaries run in the server process, not a separate sandbox
 process, so they do not protect against process termination or resource exhaustion.
 
 For the updated example, redeploy `adventures/example_adventure` to load its new
-package. A running theater retains its loaded program until its canvas state
-manager is recreated; in-place rule hot reload is not implemented.
+package. A running theater retains its loaded program until its session is
+restarted; in-place rule hot reload is not implemented.
 
 Run the contract, package and browser checks with:
 
