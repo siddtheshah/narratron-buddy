@@ -34,6 +34,7 @@ from providers import (
     ImageProvider,
     ImageProviderError,
     ImageReference,
+    PredicateQuestion,
     SpeechProvider,
     TextResponseProvider,
     TextResponseRequest,
@@ -61,6 +62,7 @@ MAX_ACTIVE_CHARACTERS = 10
 SUPPORTED_VOICE_TAGS = {"male", "female", "nonbinary"}
 SUPPORTED_PITCH_TAGS = {"low", "medium", "high"}
 IMAGE_EXTENSIONS: set[str] = {".png", ".jpg", ".jpeg", ".webp"}
+REFERENCE_IMAGE_REGENERATION_THRESHOLD: float = 0.80
 
 
 def parse_iteration_number(stem_or_filename: str) -> int | None:
@@ -1135,14 +1137,97 @@ class ReferenceManager:
             "description": f"Scene reference for {name}.",
         }
 
+    def _should_regenerate_reference_image(
+        self,
+        *,
+        kind: Literal["character", "scene"],
+        name: str,
+        previous_description: str,
+        new_description: str,
+        has_existing_image: bool,
+    ) -> bool:
+        """Decide whether a description change warrants generating a new reference image."""
+        if self._initializing_references:
+            return False
+        if not self.reference_generation_enabled or self.image_provider is None:
+            return False
+        if not has_existing_image:
+            return False
+        prev_clean = previous_description.strip()
+        new_clean = new_description.strip()
+        if not prev_clean or not new_clean or prev_clean == new_clean:
+            return False
+        if self._decision_provider is None:
+            return True
+
+        if kind == "character":
+            question_name = "regenerate_character_reference"
+            instructions = (
+                "Determine whether the change from the previous character description to the new "
+                "character description requires generating a brand-new reference portrait image. "
+                "Be strict and conservative: return true ONLY for a major, lasting, unmistakable "
+                "change to the character's core visual appearance that makes the existing portrait "
+                "materially inaccurate (such as a complete wardrobe/outfit change, prominent "
+                "permanent scarring or physical transformation, significant aging, species/form "
+                "change, or a drastic hair/appearance overhaul). "
+                "Return false for rewording, elaboration, or summaries compatible with the "
+                "previous look; temporary facial expressions, emotions, poses, or actions; held "
+                "items or transient props; minor superficial details (dirt, light scuffs, small "
+                "accessories); or non-visual traits (personality, backstory, role, mood, status)."
+            )
+        else:
+            question_name = "regenerate_scene_reference"
+            instructions = (
+                "Determine whether the change from the previous scene description to the new "
+                "scene description requires generating a brand-new scene reference image. "
+                "Be strict and conservative: return true ONLY for a major, lasting, unmistakable "
+                "physical transformation of the location or architecture that makes the existing "
+                "scene reference materially inaccurate (such as destruction, collapse, fire/ruin, "
+                "flooding, major structural remodeling, or a fundamental biome/environment shift). "
+                "Return false for rewording, elaboration, or added background details compatible "
+                "with the existing location; temporary time-of-day, lighting, or light weather "
+                "changes; transient events, arriving/departing characters, crowds, or movable "
+                "props; or non-visual lore, mood, and narrative context."
+            )
+
+        input_text = (
+            f"Reference Type: {kind}\n"
+            f"Reference Name: {name}\n"
+            f"Previous Description:\n{prev_clean}\n\n"
+            f"New Description:\n{new_clean}"
+        )
+        decision = self._decision_provider.decide(
+            DecisionRequest(
+                input_text=input_text,
+                questions=(
+                    PredicateQuestion(
+                        name=question_name,
+                        instructions=instructions,
+                    ),
+                ),
+            )
+        )
+        answer = decision.get_predicate(question_name)
+        should_regenerate = answer.passed(REFERENCE_IMAGE_REGENERATION_THRESHOLD)
+        logger.debug(
+            "[ReferenceManager] Regeneration decision for %s '%s': probability=%.3f threshold=%.2f -> %s",
+            kind,
+            name,
+            answer.probability,
+            REFERENCE_IMAGE_REGENERATION_THRESHOLD,
+            should_regenerate,
+        )
+        return should_regenerate
+
     def create_or_update_scene(
         self, name: str, description: str = "", image_reference: str | None = None,
     ) -> dict[str, str] | None:
         """Bind or generate scene imagery and return its session reference entry.
 
         Existing images are reused on first binding. A changed nonempty description
-        generates a new iteration using the previous image for visual continuity.
-        An explicit image reference imports an image into the session library.
+        generates a new iteration using the previous image for visual continuity
+        only when the decision provider (if configured) approves it as a major visual
+        change. An explicit image reference imports an image into the session library.
         Generation failures preserve the previous image.
         With reference generation disabled, records without imagery return only
         their name and description.
@@ -1173,17 +1258,28 @@ class ReferenceManager:
                         shutil.copy2(source, destination)
                     if not source.resolve().is_relative_to(authored_root):
                         previous = get_latest_iteration_file(directory)
-                elif self.reference_generation_enabled and (
-                    previous is None or (
-                        clean_description and key in self._scene_descriptions
+                elif self.reference_generation_enabled:
+                    should_generate = previous is None
+                    if (
+                        not should_generate
+                        and clean_description
+                        and key in self._scene_descriptions
+                        and self._scene_descriptions[key]
                         and clean_description != self._scene_descriptions[key]
-                    )
-                ):
-                    generated = self._generate_scene_reference(name, clean_description, directory, previous)
-                    if generated is not None:
-                        previous = generated
-                    elif previous is not None or not self._initializing_references:
-                        return self._scene_image_entry(name, previous) if previous is not None else None
+                    ):
+                        should_generate = self._should_regenerate_reference_image(
+                            kind="scene",
+                            name=name,
+                            previous_description=self._scene_descriptions[key],
+                            new_description=clean_description,
+                            has_existing_image=True,
+                        )
+                    if should_generate:
+                        generated = self._generate_scene_reference(name, clean_description, directory, previous)
+                        if generated is not None:
+                            previous = generated
+                        elif previous is not None or not self._initializing_references:
+                            return self._scene_image_entry(name, previous) if previous is not None else None
                 if clean_description or (not self.reference_generation_enabled and key not in self._scene_descriptions):
                     self._scene_descriptions[key] = clean_description
                 self._save_scene_traits(name)
@@ -2088,9 +2184,10 @@ class ReferenceManager:
         with self._player_character_lock:
             existing = self._player_character
             new_name = str(name).strip() if name else (existing.name if existing else "")
+            previous_desc = (existing.image_description or "").strip() if existing is not None else ""
             clean_desc = str(image_description).strip()[:500] if image_description else ""
             description_changed = bool(
-                clean_desc and (existing is None or clean_desc != (existing.image_description or "").strip())
+                clean_desc and existing is not None and previous_desc and clean_desc != previous_desc
             )
             new_desc = clean_desc if clean_desc else (existing.image_description if existing else "")
 
@@ -2104,7 +2201,16 @@ class ReferenceManager:
                     ref_path = None
                     ref_source = None
             elif existing:
-                if description_changed:
+                has_existing_image = bool(
+                    existing.reference_path and Path(existing.reference_path).is_file()
+                )
+                if description_changed and self._should_regenerate_reference_image(
+                    kind="character",
+                    name=new_name or "Player",
+                    previous_description=previous_desc,
+                    new_description=clean_desc,
+                    has_existing_image=has_existing_image,
+                ):
                     prev_path = existing.reference_path
                     draft = PlayerCharacter(
                         name=new_name,
@@ -2196,8 +2302,9 @@ class ReferenceManager:
             # 1. If character already exists, update all fields specified (upsert).
             existing = self._existing_character(clean_name)
             if existing:
+                previous_description = existing.description
                 clean_desc = str(description).strip()[:500] if description else ""
-                description_changed = bool(clean_desc and existing.description and clean_desc != existing.description)
+                description_changed = bool(clean_desc and previous_description and clean_desc != previous_description)
                 if description:
                     existing.description = clean_desc
                 if personality:
@@ -2212,7 +2319,16 @@ class ReferenceManager:
                     existing.image_reference = str(image_reference).strip()
                     existing.image_reference_path = None
                     existing.image_reference_source = None
-                elif description_changed:
+                elif description_changed and self._should_regenerate_reference_image(
+                    kind="character",
+                    name=existing.name,
+                    previous_description=previous_description,
+                    new_description=clean_desc,
+                    has_existing_image=bool(
+                        existing.image_reference_path
+                        and Path(existing.image_reference_path).is_file()
+                    ),
+                ):
                     prev_path = existing.image_reference_path
                     entry = self._generate_character_reference(existing, previous_reference_path=prev_path)
                     if entry is not None:

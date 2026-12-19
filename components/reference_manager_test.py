@@ -16,12 +16,14 @@ import yaml
 from providers import (
     ChoiceAnswer,
     DecisionProvider,
+    DecisionProviderError,
     DecisionRequest,
     DecisionResult,
     ImageGenerationRequest,
     ImageGenerationResult,
     ImageProvider,
     ImageProviderError,
+    PredicateAnswer,
     SpeechProvider,
     TextResponseProvider,
     TextResponseResult,
@@ -30,7 +32,13 @@ from components.canvas.story_state import StoryState
 from components.canvas.tool_response_state import ToolResponseState
 from components.canvas_state import CanvasStateManager
 from services.quirk_service import QuirkGeneratorService
-from components.reference_manager import Character, ReferenceManager, PlayerCharacter, normalize_voice_tags
+from components.reference_manager import (
+    Character,
+    PlayerCharacter,
+    REFERENCE_IMAGE_REGENERATION_THRESHOLD,
+    ReferenceManager,
+    normalize_voice_tags,
+)
 from components.notepad import Notepad
 from components.theater_manager import Theater, TheaterManager
 
@@ -1872,6 +1880,274 @@ class TestReferenceManager(unittest.TestCase):
             text_provider.generate.assert_called_once()
             lookup = manager.lookup_character("LadyVespera")
             self.assertEqual(len(lookup.characters), 1)
+
+    def test_scene_description_change_gated_by_strict_decision_provider(self) -> None:
+        payload = BytesIO()
+        Image.new("RGB", (8, 8), "orange").save(payload, "PNG")
+        image_provider = MagicMock(spec=ImageProvider)
+        image_provider.generate.return_value = ImageGenerationResult(
+            image_bytes=payload.getvalue(), mime_type="image/png", provider="fake", model="scene",
+        )
+        decision_provider = MagicMock(spec=DecisionProvider)
+
+        with tempfile.TemporaryDirectory() as directory:
+            theater = Theater(TheaterManager(directory), "stage")
+            manager = ReferenceManager(
+                theater,
+                story_state=StoryState(),
+                image_provider=image_provider,
+                decision_provider=decision_provider,
+            )
+
+            # Initial creation generates iteration 1 without consulting decision provider.
+            initial = manager.create_or_update_scene("Old Harbor", "A quiet stone harbor with fishing boats")
+            self.assertIsNotNone(initial)
+            assert initial is not None
+            self.assertEqual(Path(initial["path"]).name, "1.png")
+            self.assertEqual(image_provider.generate.call_count, 1)
+            decision_provider.decide.assert_not_called()
+
+            # Probability just below the strict threshold (0.80) skips image regeneration
+            # while still persisting the updated description.
+            decision_provider.decide.return_value = DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "regenerate_scene_reference": PredicateAnswer(
+                        name="regenerate_scene_reference",
+                        probability=REFERENCE_IMAGE_REGENERATION_THRESHOLD - 0.01,
+                    ),
+                },
+            )
+            minor_update = manager.create_or_update_scene(
+                "Old Harbor",
+                "A quiet stone harbor with fishing boats under evening mist",
+            )
+            self.assertEqual(minor_update, initial)
+            self.assertEqual(image_provider.generate.call_count, 1)
+            decision_provider.decide.assert_called_once()
+            req: DecisionRequest = decision_provider.decide.call_args.args[0]
+            self.assertIn("Reference Type: scene", req.input_text)
+            self.assertIn("A quiet stone harbor with fishing boats", req.input_text)
+            self.assertIn("under evening mist", req.input_text)
+            self.assertEqual(req.questions[0].name, "regenerate_scene_reference")
+            saved_yaml = yaml.safe_load(
+                (theater.updated_scenes_dir() / "Old_Harbor" / "scene.yaml").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                saved_yaml["description"],
+                "A quiet stone harbor with fishing boats under evening mist",
+            )
+
+            # Repeating the same description does not re-query the decision provider.
+            manager.create_or_update_scene(
+                "Old Harbor",
+                "A quiet stone harbor with fishing boats under evening mist",
+            )
+            decision_provider.decide.assert_called_once()
+
+            # Probability at/above the strict threshold triggers regeneration of iteration 2.
+            decision_provider.decide.return_value = DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "regenerate_scene_reference": PredicateAnswer(
+                        name="regenerate_scene_reference",
+                        probability=REFERENCE_IMAGE_REGENERATION_THRESHOLD,
+                    ),
+                },
+            )
+            major_update = manager.create_or_update_scene(
+                "Old Harbor",
+                "The harbor lies in smoking ruins with collapsed piers and burning wreckage",
+            )
+            self.assertIsNotNone(major_update)
+            assert major_update is not None
+            self.assertEqual(Path(major_update["path"]).name, "2.png")
+            self.assertEqual(image_provider.generate.call_count, 2)
+            self.assertEqual(decision_provider.decide.call_count, 2)
+
+    def test_character_description_change_gated_by_strict_decision_provider(self) -> None:
+        payload = BytesIO()
+        Image.new("RGB", (8, 8), "purple").save(payload, "PNG")
+        image_provider = MagicMock(spec=ImageProvider)
+        image_provider.generate.return_value = ImageGenerationResult(
+            image_bytes=payload.getvalue(), mime_type="image/png", provider="fake", model="portrait",
+        )
+        decision_provider = MagicMock(spec=DecisionProvider)
+
+        with tempfile.TemporaryDirectory() as directory:
+            theater = Theater(TheaterManager(directory), "stage")
+            manager = ReferenceManager(
+                theater,
+                text_response_provider=self.provider,
+                canvas_manager=self.canvas_manager,
+                story_state=self.story_state,
+                image_provider=image_provider,
+                speech_provider=self.speech_provider,
+                decision_provider=decision_provider,
+            )
+
+            # Initial creation generates iteration 1 without consulting decision provider.
+            char1 = manager.create_or_update_character(
+                "Soran",
+                description="A young scout in a green leather tunic",
+                personality="Brave",
+                gender="male",
+            )
+            self.assertIsNotNone(char1)
+            assert char1 is not None
+            self.assertEqual(Path(char1.image_reference_path or "").name, "1.png")
+            self.assertEqual(image_provider.generate.call_count, 1)
+            decision_provider.decide.assert_not_called()
+
+            # Minor/transient description update rejected by strict threshold.
+            decision_provider.decide.return_value = DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "regenerate_character_reference": PredicateAnswer(
+                        name="regenerate_character_reference",
+                        probability=0.45,
+                    ),
+                },
+            )
+            char2 = manager.create_or_update_character(
+                "Soran",
+                description="A young scout in a green leather tunic, frowning and holding a lantern",
+            )
+            self.assertIsNotNone(char2)
+            assert char2 is not None
+            self.assertEqual(char2.image_reference_path, char1.image_reference_path)
+            self.assertEqual(
+                char2.description,
+                "A young scout in a green leather tunic, frowning and holding a lantern",
+            )
+            self.assertEqual(image_provider.generate.call_count, 1)
+            decision_provider.decide.assert_called_once()
+            req: DecisionRequest = decision_provider.decide.call_args.args[0]
+            self.assertIn("Reference Type: character", req.input_text)
+            self.assertIn("Reference Name: Soran", req.input_text)
+            self.assertEqual(req.questions[0].name, "regenerate_character_reference")
+
+            # Major appearance overhaul approved by strict threshold generates iteration 2.
+            decision_provider.decide.return_value = DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "regenerate_character_reference": PredicateAnswer(
+                        name="regenerate_character_reference",
+                        probability=0.92,
+                    ),
+                },
+            )
+            char3 = manager.create_or_update_character(
+                "Soran",
+                description="Battle-hardened knight in spiked iron plate armor and a wolf-pelt cloak",
+            )
+            self.assertIsNotNone(char3)
+            assert char3 is not None
+            self.assertEqual(Path(char3.image_reference_path or "").name, "2.png")
+            self.assertEqual(image_provider.generate.call_count, 2)
+            self.assertEqual(decision_provider.decide.call_count, 2)
+
+    def test_player_description_change_gated_by_strict_decision_provider(self) -> None:
+        payload = BytesIO()
+        Image.new("RGB", (8, 8), "blue").save(payload, "PNG")
+        image_provider = MagicMock(spec=ImageProvider)
+        image_provider.generate.return_value = ImageGenerationResult(
+            image_bytes=payload.getvalue(), mime_type="image/png", provider="fake", model="portrait",
+        )
+        decision_provider = MagicMock(spec=DecisionProvider)
+
+        with tempfile.TemporaryDirectory() as directory:
+            theater = Theater(TheaterManager(directory), "stage")
+            manager = ReferenceManager(
+                theater,
+                text_response_provider=self.provider,
+                canvas_manager=self.canvas_manager,
+                story_state=self.story_state,
+                image_provider=image_provider,
+                speech_provider=self.speech_provider,
+                decision_provider=decision_provider,
+            )
+
+            p1 = manager.update_player_character(
+                name="Valen",
+                image_description="A young scout in leather tunic",
+            )
+            self.assertEqual(Path(p1.reference_path or "").name, "1.png")
+            self.assertEqual(image_provider.generate.call_count, 1)
+            decision_provider.decide.assert_not_called()
+
+            decision_provider.decide.return_value = DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "regenerate_character_reference": PredicateAnswer(
+                        name="regenerate_character_reference",
+                        probability=0.30,
+                    ),
+                },
+            )
+            p2 = manager.update_player_character(
+                image_description="A young scout in leather tunic with dusty boots",
+            )
+            self.assertEqual(p2.reference_path, p1.reference_path)
+            self.assertEqual(p2.image_description, "A young scout in leather tunic with dusty boots")
+            self.assertEqual(image_provider.generate.call_count, 1)
+            decision_provider.decide.assert_called_once()
+
+            decision_provider.decide.return_value = DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "regenerate_character_reference": PredicateAnswer(
+                        name="regenerate_character_reference",
+                        probability=0.95,
+                    ),
+                },
+            )
+            p3 = manager.update_player_character(
+                image_description="Cursed spectral knight clad in ornate obsidian armor",
+            )
+            self.assertEqual(Path(p3.reference_path or "").name, "2.png")
+            self.assertEqual(image_provider.generate.call_count, 2)
+            self.assertEqual(decision_provider.decide.call_count, 2)
+
+    def test_decision_provider_not_called_when_generation_unavailable_and_errors_propagate(self) -> None:
+        payload = BytesIO()
+        Image.new("RGB", (8, 8), "green").save(payload, "PNG")
+        image_provider = MagicMock(spec=ImageProvider)
+        image_provider.generate.return_value = ImageGenerationResult(
+            image_bytes=payload.getvalue(), mime_type="image/png", provider="fake", model="scene",
+        )
+        decision_provider = MagicMock(spec=DecisionProvider)
+
+        with tempfile.TemporaryDirectory() as directory:
+            theater = Theater(TheaterManager(directory), "stage")
+            # Without an image provider, decision provider must not be called.
+            no_img_mgr = ReferenceManager(
+                theater,
+                story_state=StoryState(),
+                image_provider=None,
+                decision_provider=decision_provider,
+            )
+            no_img_mgr.create_or_update_scene("Harbor", "Quiet harbor")
+            no_img_mgr.create_or_update_scene("Harbor", "Destroyed harbor")
+            decision_provider.decide.assert_not_called()
+
+            # With an image provider, DecisionProviderError propagates rather than being swallowed.
+            mgr = ReferenceManager(
+                theater,
+                story_state=StoryState(),
+                image_provider=image_provider,
+                decision_provider=decision_provider,
+            )
+            mgr.create_or_update_scene("Harbor", "Quiet harbor")
+            decision_provider.decide.side_effect = DecisionProviderError("decision backend down")
+            with self.assertRaises(DecisionProviderError):
+                mgr.create_or_update_scene("Harbor", "Destroyed harbor")
 
 
 if __name__ == "__main__":
