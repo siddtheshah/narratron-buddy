@@ -2,7 +2,6 @@
 
 from collections.abc import AsyncIterator, Generator
 import os
-import threading
 from typing import TypedDict
 from unittest.mock import MagicMock, patch
 import pytest
@@ -27,8 +26,6 @@ initialize_test_registry()
 
 import object_registry  # noqa: E402
 from providers.text_response_provider import TextResponseProvider  # noqa: E402
-from pydantic import JsonValue  # noqa: E402
-from components.story.story_planning_module import StoryPlanningModule  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -185,28 +182,6 @@ def _create_mock_deep_planner_runner() -> MagicMock:
 
 @pytest.fixture(autouse=True)
 def mock_story_deep_planner_runner() -> Generator[None, None, None]:
-    """Prevent unmocked deep planning runner from making live Vertex AI requests during tests."""
-    workers: set[threading.Thread] = set()
-    queue_planning = StoryPlanningModule.queue_deep_planning
-
-    def track_planning(
-        module: StoryPlanningModule, turn_id: int, action: str, result: dict[str, JsonValue],
-    ) -> threading.Thread:
-        worker = queue_planning(module, turn_id, action, result)
-        workers.add(worker)
-        return worker
-
-    with (
-        patch(
-            "components.story.story_planning_module.StoryPlanningModule._get_or_create_deep_planner_runner",
-            side_effect=_create_mock_deep_planner_runner,
-        ),
-        patch.object(StoryPlanningModule, "queue_deep_planning", track_planning),
-    ):
-        try:
-            yield
-        finally:
-            for worker in workers:
-                worker.join(timeout=5.0)
-                assert not worker.is_alive(), "Deep planner worker outlived its test"
+    """Keep legacy fixture name as a no-op; planner now uses injected providers."""
+    yield
 

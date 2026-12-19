@@ -35,6 +35,7 @@ from services.live_agent_manager import LiveAgentSession
 from tools.image import ImageTools
 from components.story.story_handoffs import GameControlDecision, NarrationRequest
 from components.story.story_recording_journal import RecordingEvent
+from components.story.planner_batch import PlannerDecision
 from components.story.recorder_batch import NotePatch, RecorderDecision
 from components.story.story_session import StoryRole, StorySession
 from components.story.story_turn_journal import StoryTurn, StoryTurnJournal
@@ -93,6 +94,7 @@ class TurnHarness:
         decisions = MagicMock(spec=DecisionProvider)
         decisions.decide.return_value = DecisionResult(provider="test", model="test", answers={
             **{f"recorder_context_{i}": ChoiceAnswer(name=f"recorder_context_{i}", choice="none") for i in range(4)},
+            **{f"planner_context_{i}": PredicateAnswer(name=f"planner_context_{i}", probability=0.0) for i in range(60)},
             "dice_roll": ChoiceAnswer(name="dice_roll", choice="none"),
             "primary_lore_document": ChoiceAnswer(name="primary_lore_document", choice="none"),
             "secondary_lore_document": ChoiceAnswer(name="secondary_lore_document", choice="none"),
@@ -108,8 +110,11 @@ class TurnHarness:
                 if request.response_json_schema is not None
                 else None
             )
-            if request.response_schema is RecorderDecision:
-                role: StoryRole = "recorder"
+            if request.response_schema is PlannerDecision:
+                role: StoryRole = "planner"
+                stage_id = ""
+            elif request.response_schema is RecorderDecision:
+                role = "recorder"
                 stage_id = ""
             elif request.response_schema is GameControlDecision or (
                 type(schema_props) is dict and "game_actions" in schema_props
@@ -156,7 +161,7 @@ class TurnHarness:
         if role == "planner":
             if self.fail_planning:
                 raise RuntimeError("planning unavailable")
-            return "No planning changes."
+            return PlannerDecision(updates=[], scratchpad=None).model_dump_json()
         if self.fail_response:
             raise RuntimeError("narration unavailable")
         return '{"narration": "The key breaks.", "proposed_factual_changes": []}'
@@ -413,8 +418,8 @@ def test_planner_backlog_uses_latest_bounded_updates(harness: TurnHarness) -> No
         assert tool.wait_for_pending_events(5)
     assert len(contexts) == 1
     updates = json.dumps(contexts[0]["story_updates"])
-    assert "responder_output" in updates
     assert "recorded_outcome" in updates
+    assert "NEWEST_ACTION" in updates
     assert "OLDEST_ACTION" not in updates
     assert tool.notepad.snapshot().notes["Ambush"] == "Plan from the newest established outcome"
     assert "NEWEST_ACTION" in tool.recording_journal.prompt_context("planner", 2, 1)
@@ -485,7 +490,7 @@ def test_unstructured_adventure_stages_freeform_notes_and_recovers_after_restart
     harness.decision = GameControlDecision()
     tool = harness.new_tool()
     assert "Freeform sticky creation is enabled" in tool.recorder_module._build_recorder_instruction()
-    planner_instruction = tool.planning_module._build_deep_planner_instruction()
+    planner_instruction = tool.planning_module._build_instruction()
     assert "Freeform sticky creation is enabled" in planner_instruction
     assert "only durable planning vocabulary" not in planner_instruction
 
@@ -494,8 +499,10 @@ def test_unstructured_adventure_stages_freeform_notes_and_recovers_after_restart
             harness.decision = GameControlDecision(factual_updates={"Discovery": "Found a key"})
             assert "Discovery" not in tool.notepad.snapshot().notes
         elif role == "planner":
-            assert tool.planning_module.staged_notes.update_sticky_note("Possibility", "A guard may investigate").endswith("staged.")
             assert "Possibility" not in tool.notepad.snapshot().notes
+            harness.calls.append(role)
+            harness.prompts.append((role, prompt))
+            return PlannerDecision(updates=[NotePatch(topic="Possibility", text="A guard may investigate")]).model_dump_json()
         return harness.model_run(role, prompt)
 
     with patch_models(harness, run):
@@ -974,17 +981,16 @@ def test_next_action_waits_for_recording_commit(harness: TurnHarness) -> None:
 
 def test_models_have_only_their_authorized_mutation_tools(harness: TurnHarness) -> None:
     tool = harness.new_tool()
-    planner = tool.planning_module._deep_planner_agent
+    planner = tool.planning_module.providers
     recorder = tool.recorder_module.providers
     assert recorder is not None and recorder.text is tool.text_response_provider
-    planner_tools = {function.__name__ for function in planner.tools}
+    assert planner.text is tool.text_response_provider
+    assert planner.decisions is tool.decision_provider
+    assert tool.planning_module.story_session is None
     assert tool.response_module.text_response_provider is tool.text_response_provider
     assert tool.game_module.text_response_provider is tool.text_response_provider
-    assert not planner_tools & {"take_game_action", "trigger_story_response", "create_or_update_character", "create_or_update_scene", "update_player_character"}
-    assert tool.story_session.runner.app_name == "narratron_story"
-    assert planner.include_contents == "none"
-    assert tool.story_session.runner.app.root_agent.sub_agents == [planner]
-    assert "cannot write" in tool.planning_module.staged_notes.update_sticky_note("Inventory", "Stolen")
+    with pytest.raises(ValueError, match="cannot write"):
+        tool.notepad.validate_role_update("planner", "Inventory", "Stolen")
     with pytest.raises(ValueError, match="cannot write"):
         tool.notepad.validate_role_update("recorder", "Ambush", "Happened")
 
@@ -1104,15 +1110,46 @@ def test_planner_receives_input_during_gathering_and_output_during_display_dwell
         tool.process_user_action("Look behind the door")
         assert tool.wait_for_deep_planning(5)
         assert tool.cycle.payload()["pending"] == 1
-        inputs = [prompt for role, prompt in harness.prompts if role == "planner"]
-        assert any('"kind": "player_intention"' in prompt and "Look behind the door" in prompt for prompt in inputs)
+        assert not any(role == "planner" for role, _ in harness.prompts)
         assert not any(role == "responder" for role, _ in harness.prompts)
         tool.cycle.flush()
         assert tool.cycle.wait(5)
-        assert tool.wait_for_deep_planning(5)
         assert tool.output_cycle.payload()["accepted_sequence"] > tool.output_cycle.payload()["displayed_sequence"]
+        assert tool.wait_for_pending_events(5)
         outputs = [prompt for role, prompt in harness.prompts if role == "planner"]
-        assert any('"kind": "responder_output"' in prompt for prompt in outputs)
+        assert len(outputs) == 1
+        assert '"kind": "recorded_outcome"' in outputs[0]
+        assert "Look behind the door" in outputs[0]
+        assert "The key breaks." in outputs[0]
+
+
+def test_next_turn_recording_wins_over_overrunning_planner(harness: TurnHarness) -> None:
+    tool = harness.new_tool()
+    started, release = Event(), Event()
+    attempts: list[int] = []
+
+    def plan(handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str) -> dict[str, str]:
+        attempts.append(source.revision)
+        if len(attempts) == 1:
+            started.set()
+            assert release.wait(5)
+            return {"Ambush": "STALE_TURN_1_PLAN"}
+        return {"Ambush": "FRESH_TURN_2_PLAN"}
+
+    with patch.object(tool.planning_module, "plan_story_updates", side_effect=plan):
+        tool.resolve_action("Turn one action")
+        assert started.wait(5)
+        harness.decision = GameControlDecision(factual_updates={"Inventory": "Turn 2 artifact"})
+        tool.resolve_action("Turn two action")
+        assert tool.cycle.wait(5)
+        tool._wait_for_previous_recorder(5)
+        assert tool.notepad.snapshot().notes["Inventory"] == "Turn 2 artifact"
+        release.set()
+        assert tool.wait_for_pending_events(5)
+    assert len(attempts) == 2
+    assert attempts[1] > attempts[0]
+    assert tool.notepad.snapshot().notes["Inventory"] == "Turn 2 artifact"
+    assert tool.notepad.snapshot().notes["Ambush"] == "FRESH_TURN_2_PLAN"
 
 
 def test_planner_failure_leaves_cycles_free_and_retries_durable_updates(harness: TurnHarness) -> None:
@@ -1181,16 +1218,17 @@ def test_background_planner_cannot_publish_recorder_owned_notes(harness: TurnHar
 def test_active_planner_assimilates_new_context_and_replenishes_budget(harness: TurnHarness) -> None:
     tool = harness.new_tool()
     started, release = Event(), Event()
-    contexts: list[str] = []
+    seen_handoffs: list[dict[str, JsonValue]] = []
 
     def plan(handoff: dict[str, JsonValue], source: NoteSnapshot, *, scratchpad: str) -> dict[str, str]:
-        tool.planning_module._story_tokens_remaining = 0
-        started.set()
-        assert release.wait(5)
-        context = tool.story_session.planner_context
-        assert context is not None
-        contexts.append(context())
-        assert tool.planning_module._story_tokens_remaining == tool.planning_module.token_budget_per_event
+        seen_handoffs.append(handoff)
+        if len(seen_handoffs) == 1:
+            tool.planning_module._story_tokens_remaining = 0
+            started.set()
+            assert release.wait(5)
+        else:
+            tool.planning_module.reset_story_budget()
+            assert tool.planning_module._story_tokens_remaining == tool.planning_module.token_budget_per_event
         return {"Ambush": "Reconciled with the latest outcome"}
 
     with patch.object(tool.planning_module, "plan_story_updates", side_effect=plan) as planning:
@@ -1202,12 +1240,10 @@ def test_active_planner_assimilates_new_context_and_replenishes_budget(harness: 
         finally:
             release.set()
         assert tool.wait_for_pending_events(5)
-        assert planning.call_count == 1
-        tool.retry_pending_turns()
-        assert tool.wait_for_pending_events(5)
-        assert planning.call_count == 1
-    assert '"kind": "responder_output"' in contexts[0]
-    assert "Inspect the door" in contexts[0]
+        assert planning.call_count >= 2
+    combined = str(seen_handoffs)
+    assert "recorded_outcome" in combined
+    assert "Inspect the door" in combined
 
 
 def test_failed_turn_recovers_on_subsequent_player_game_action(

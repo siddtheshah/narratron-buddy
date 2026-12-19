@@ -37,6 +37,7 @@ from components.canvas.canvas_state_manager import CanvasStateManager
 from components.lore_library import LoreLibrary
 from components.reference_manager import ReferenceManager
 from components.story.engine import StoryEngine
+from components.story.planner_batch import PlannerDecision
 from components.story.recorder_batch import FieldPatch, NotePatch, RecorderDecision
 from components.story.story_handoffs import (
     CanonicalReferenceUpdate,
@@ -212,12 +213,15 @@ class FakeTextResponseProvider(TextResponseProvider):
         self.calls: list[CapturedTextCall] = []
         self.responder_handler: TextHandler = self._default_responder
         self.recorder_handler: TextHandler = lambda request: recorder_response(factual_updates={"Inventory": "Brass key"})
+        self.planner_handler: TextHandler = lambda request: TextResponseResult(text=PlannerDecision().model_dump_json(), provider=self.id, model=request.model or "test-planner")
         self.recorder_faults: Iterator[ModelFault] = iter(())
         self.recorder_delay_seconds = 0.0
         self.game_handler: TextHandler = self._default_game
         self.beautifier_handler: TextHandler = self._default_beautifier
 
-    def _classify(self, request: TextResponseRequest) -> Literal["responder", "game", "beautifier", "recorder"]:
+    def _classify(self, request: TextResponseRequest) -> Literal["responder", "game", "beautifier", "recorder", "planner"]:
+        if request.response_schema is PlannerDecision:
+            return "planner"
         if request.response_schema is RecorderDecision:
             assert request.model == RECORDER_MODEL
             return "recorder"
@@ -278,6 +282,8 @@ class FakeTextResponseProvider(TextResponseProvider):
             elif role == "recorder":
                 handler = self.recorder_handler
                 fault = next(self.recorder_faults, ModelFault())
+            elif role == "planner":
+                handler = self.planner_handler
             elif role == "game":
                 handler = self.game_handler
             else:
@@ -292,7 +298,7 @@ class FakeTextResponseProvider(TextResponseProvider):
                 return TextResponseResult(text="invalid", provider=self.id, model=RECORDER_MODEL)
         return handler(request)
 
-    def calls_for(self, role: Literal["responder", "game", "beautifier", "recorder"]) -> list[CapturedTextCall]:
+    def calls_for(self, role: Literal["responder", "game", "beautifier", "recorder", "planner"]) -> list[CapturedTextCall]:
         with self._lock:
             return [call for call in self.calls if call.role == role]
 
@@ -317,7 +323,10 @@ class FakeDecisionProvider(DecisionProvider):
             if question.question_type == "predicate":
                 answers[question.name] = PredicateAnswer(name=question.name, probability=0.10)
             else:
-                answers[question.name] = ChoiceAnswer(name=question.name, choice="none")
+                if question.name.startswith("planner_context_"):
+                    answers[question.name] = PredicateAnswer(name=question.name, probability=0.0)
+                else:
+                    answers[question.name] = ChoiceAnswer(name=question.name, choice="none")
         return DecisionResult(provider=self.id, model=self.model, answers=answers)
 
     def decide(self, request: DecisionRequest) -> DecisionResult:
@@ -733,7 +742,10 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
                 else:
                     answers[question.name] = ChoiceAnswer(name=question.name, choice="world.txt")
             else:
-                answers[question.name] = ChoiceAnswer(name=question.name, choice="none")
+                if question.name.startswith("planner_context_"):
+                    answers[question.name] = PredicateAnswer(name=question.name, probability=0.0)
+                else:
+                    answers[question.name] = ChoiceAnswer(name=question.name, choice="none")
         return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
 
     integration_harness.decision_provider.handler = decide
@@ -862,8 +874,17 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
             )
         return integration_harness.genai_client._default_planner(contents, config)
 
+    def planner_text(request: TextResponseRequest) -> TextResponseResult:
+        return TextResponseResult(
+            text=PlannerDecision(
+                updates=[NotePatch(topic="Ambush", text="Keeper prepares a counter-demand if player stalls.")],
+            ).model_dump_json(),
+            provider="fake-text",
+            model=request.model or "test-planner",
+        )
+
     integration_harness.text_provider.recorder_handler = recorder_llm
-    integration_harness.genai_client.planner_handler = planner_llm
+    integration_harness.text_provider.planner_handler = planner_text
 
     bundle = integration_harness.start_engine(theater, with_beautifier=True, with_speech=True)
     result = bundle.engine.resolve_action("Approach the slab and examine the Keeper's offer", drain=True)
@@ -1032,7 +1053,10 @@ def test_decision_provider_failure_at_responder_lore_and_game_gate_recovers_clea
             if q.question_type == "predicate":
                 answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
             else:
-                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+                if q.name.startswith("planner_context_"):
+                    answers[q.name] = PredicateAnswer(name=q.name, probability=0.0)
+                else:
+                    answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
         return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
 
     integration_harness.decision_provider.handler = decide
@@ -1349,24 +1373,21 @@ def test_adk_planner_failures_never_block_foreground_and_coalesce_backlog(
     planner_step = 0
     captured_planner_prompts: list[str] = []
 
-    def planner_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def planner_text(request: TextResponseRequest) -> TextResponseResult:
         nonlocal planner_step
         if not planner_online:
-            raise make_server_error("503 Planner backend down")
-        captured_planner_prompts.append(flatten_genai_contents(contents))
+            raise TextResponseProviderError("503 Planner backend down")
+        captured_planner_prompts.append(request.prompt)
         planner_step += 1
-        if planner_step == 1:
-            return make_genai_tool_call_response(
-                "update_sticky_note",
-                {"topic": "Ambush", "info": "Coalesced plan from newest state."},
-                "pln-coalesce-1",
-            )
-        return integration_harness.genai_client._default_planner(contents, config)
+        return TextResponseResult(
+            text=PlannerDecision(
+                updates=[NotePatch(topic="Ambush", text="Coalesced plan from newest state.")],
+            ).model_dump_json(),
+            provider="fake-text",
+            model=request.model or "test-planner",
+        )
 
-    integration_harness.genai_client.planner_handler = planner_llm
+    integration_harness.text_provider.planner_handler = planner_text
     bundle = integration_harness.start_engine(theater)
 
     # Run 3 foreground turns while planner backend continuously fails with 503
@@ -1782,67 +1803,59 @@ def test_private_planner_scratchpad_requires_a_write_and_survives_restart(
     integration_harness: StoryEngineIntegrationHarness,
 ) -> None:
     theater = integration_harness.prepare_theater(story_config={"deep_planning": {"scratchpad_character_limit": 30}})
-    client = integration_harness.genai_client
     bundle = integration_harness.start_engine(theater)
     planning = bundle.engine.background_planning
     private_plan = "PRIVATE: watch the northern gate"
     saved_plan = "PRIVATE:\nwatch the north"
     consolidated = "PRIVATE: signal at dusk"
 
-    def run_script(*responses: types.GenerateContentResponse) -> None:
+    def run_script(*responses: PlannerDecision) -> None:
         script = iter(responses)
 
-        def plan(
-            contents: list[types.Content], config: types.GenerateContentConfig | None,
-        ) -> types.GenerateContentResponse:
-            return next(script)
+        def plan(request: TextResponseRequest) -> TextResponseResult:
+            return TextResponseResult(
+                text=next(script).model_dump_json(),
+                provider="fake-text",
+                model=request.model or "test-planner",
+            )
 
-        client.planner_handler = plan
+        integration_harness.text_provider.planner_handler = plan
 
     run_script(
-        make_genai_tool_call_response("update_sticky_note", {"topic": "Ambush", "info": "Uncommitted plan"}, "sticky"),
-        make_genai_tool_call_response("overwrite_scratchpad", {"text": private_plan}, "oversized"),
-        make_genai_text_response("Tried to finish."),
-        make_genai_text_response("Tried to finish again."),
+        PlannerDecision(updates=[NotePatch(topic="Ambush", text="Uncommitted plan")], scratchpad=private_plan),
+        PlannerDecision(updates=[], scratchpad=private_plan),
+        PlannerDecision(updates=[], scratchpad=private_plan),
     )
     planning.enqueue("first", {"kind": "player_intention", "action": "Look north"})
     assert not planning.wait(5.0)
-    requests = client.calls_for("planner")
-    assert len(requests) == 4
-    assert "Scratchpad edit rejected" in flatten_genai_contents(requests[2].contents)
-    assert "Scratchpad update required" in flatten_genai_contents(requests[3].contents)
+    requests = integration_harness.text_provider.calls_for("planner")
+    assert len(requests) == 3
+    assert "__scratchpad__" in requests[1].request.prompt
     assert "Uncommitted plan" not in bundle.engine.notepad.snapshot().notes.values()
 
     run_script(
-        make_genai_tool_call_response("append_scratchpad", {"text": "PRIVATE:"}, "append-first"),
-        make_genai_tool_call_response("append_scratchpad", {"text": "watch the north"}, "append-second"),
-        make_genai_tool_call_response("append_scratchpad", {"text": " x " * 8}, "append-overflow"),
-        make_genai_text_response("Saved the working plan."),
+        PlannerDecision(updates=[], scratchpad=saved_plan),
     )
     planning.retry()
     assert planning.wait(5.0)
-    assert "Warning: Consolidate" in flatten_genai_contents(client.calls_for("planner")[-2].contents)
     integration_harness.close_bundle(bundle)
 
     bundle = integration_harness.start_engine(theater)
     planning = bundle.engine.background_planning
     run_script(
-        make_genai_tool_call_response("overwrite_scratchpad", {"text": consolidated}, "consolidate"),
-        make_genai_text_response("Consolidated the plan."),
+        PlannerDecision(updates=[], scratchpad=consolidated),
     )
     planning.enqueue("second", {"kind": "player_intention", "action": "Wait"})
     assert planning.wait(5.0)
-    assert json.dumps(saved_plan)[1:-1] in "".join(
-        part.text or "" for content in client.calls_for("planner")[-2].contents for part in content.parts or []
-    )
+    assert saved_plan in integration_harness.text_provider.calls_for("planner")[-1].request.prompt
     assert all("PRIVATE:" not in value for value in bundle.engine.notepad.snapshot().notes.values())
     integration_harness.close_bundle(bundle)
 
     bundle = integration_harness.start_engine(theater)
-    client.planner_handler = client._default_planner
-    start = len(client.calls_for("planner"))
+    run_script(PlannerDecision(updates=[], scratchpad=None))
+    start = len(integration_harness.text_provider.calls_for("planner"))
     assert "error" not in bundle.engine.resolve_action("Leave the gate", drain=True)
-    assert consolidated in flatten_genai_contents(client.calls_for("planner")[start].contents)
+    assert consolidated in integration_harness.text_provider.calls_for("planner")[start].request.prompt
     assert all("PRIVATE:" not in call.request.prompt for call in integration_harness.text_provider.calls_for("recorder"))
     assert all("PRIVATE:" not in call.request.prompt for call in integration_harness.text_provider.calls_for("responder"))
 
@@ -1901,7 +1914,31 @@ def test_slow_planner_assimilates_mid_invocation_updates_and_retries_stale_snaps
             factual_updates={"Inventory": f"Artifact stage {rec_calls}"},
         )
 
-    integration_harness.genai_client.planner_handler = planner_llm
+    slow_calls = 0
+
+    def slow_planner(request: TextResponseRequest) -> TextResponseResult:
+        nonlocal slow_calls
+        slow_calls += 1
+        planner_contents_seen.append(request.prompt)
+        if slow_calls == 1:
+            planner_tool_returned.set()
+            assert planner_continue.wait(5.0)
+            return TextResponseResult(
+                text=PlannerDecision(
+                    updates=[NotePatch(topic="Ambush", text="Adapted to Turn 2 in flight.")],
+                ).model_dump_json(),
+                provider="fake-text",
+                model=request.model or "test-planner",
+            )
+        return TextResponseResult(
+            text=PlannerDecision(
+                updates=[NotePatch(topic="Ambush", text="Reconciled after stale snapshot retry.")],
+            ).model_dump_json(),
+            provider="fake-text",
+            model=request.model or "test-planner",
+        )
+
+    integration_harness.text_provider.planner_handler = slow_planner
     integration_harness.text_provider.recorder_handler = recorder_llm
 
     bundle = integration_harness.start_engine(theater)
@@ -1926,7 +1963,7 @@ def test_slow_planner_assimilates_mid_invocation_updates_and_retries_stale_snaps
         assert bundle.engine.wait_for_pending_events(10.0)
 
         # Verify TURN_TWO_MID_FLIGHT was injected into planner requests!
-        assert any("TURN_TWO_MID_FLIGHT" in seen for seen in planner_contents_seen[2:])
+        assert any("TURN_TWO_MID_FLIGHT" in seen for seen in planner_contents_seen[1:])
         final_notes = bundle.engine.notepad.snapshot().notes
         assert final_notes["Inventory"] == "Artifact stage 2"
         assert final_notes["Ambush"] in {
@@ -1950,36 +1987,23 @@ def test_planner_token_budget_caps_runaway_tool_loop_via_real_adk_callbacks(
     # so the single planning pass receives one finite 500-token allowance without mid-run refills.
     planner_enabled = False
     planner_calls = 0
-    seen_max_output_tokens: list[int | None] = []
 
-    def runaway_planner(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def runaway_planner(request: TextResponseRequest) -> TextResponseResult:
         nonlocal planner_calls
         if not planner_enabled:
-            raise make_server_error("Planner gated until foreground completes")
+            raise TextResponseProviderError("Planner gated until foreground completes")
         planner_calls += 1
-        seen_max_output_tokens.append(config.max_output_tokens if config is not None else None)
-        if planner_calls == 1:
-            # Stage a valid planner note while spending 300 tokens (200 candidates + 100 thoughts)
-            return make_genai_tool_call_response(
-                "update_sticky_note",
-                {"topic": "Ambush", "info": "Staged before budget exhaustion."},
-                "pln-budget-1",
-                candidates_tokens=200,
-                thoughts_tokens=100,
-            )
-        # The second tool call saves the scratchpad and uses the remaining allowance.
-        return make_genai_tool_call_response(
-            "overwrite_scratchpad",
-            {"text": "Retain upper gallery contingencies."},
-            f"pln-budget-{planner_calls}",
-            candidates_tokens=200,
-            thoughts_tokens=100,
+        return TextResponseResult(
+            text=PlannerDecision(
+                updates=[NotePatch(topic="Ambush", text="Staged before budget exhaustion.")],
+                scratchpad="Retain upper gallery contingencies.",
+            ).model_dump_json(),
+            provider="fake-text",
+            model=request.model or "test-planner",
+            usage={"candidates_token_count": 200, "thoughts_token_count": 100},
         )
 
-    integration_harness.genai_client.planner_handler = runaway_planner
+    integration_harness.text_provider.planner_handler = runaway_planner
     bundle = integration_harness.start_engine(theater)
 
     res = bundle.engine.resolve_action("Survey the upper gallery")
@@ -1993,9 +2017,7 @@ def test_planner_token_budget_caps_runaway_tool_loop_via_real_adk_callbacks(
 
     # Budget was 500: call 1 used 300 (200 left), call 2 clamped max_output_tokens to 200 and used 300 (-100 left),
     # call 3 was short-circuited by _limit_story_budget without calling genai.Client again!
-    assert planner_calls == 2
-    assert seen_max_output_tokens == [500, 200]
-    # Note staged on call 1 was still committed cleanly!
+    assert planner_calls == 1
     assert bundle.engine.notepad.snapshot().notes["Ambush"] == "Staged before budget exhaustion."
 
 
@@ -2018,7 +2040,10 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
                     probability=0.95 if should_act_in_game else 0.05,
                 )
             else:
-                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+                if q.name.startswith("planner_context_"):
+                    answers[q.name] = PredicateAnswer(name=q.name, probability=0.0)
+                else:
+                    answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
         return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
 
     integration_harness.decision_provider.handler = decide
@@ -2077,8 +2102,17 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
             )
         return integration_harness.genai_client._default_planner(contents, config)
 
+    def planner_persist(request: TextResponseRequest) -> TextResponseResult:
+        return TextResponseResult(
+            text=PlannerDecision(
+                updates=[NotePatch(topic="Ambush", text="PERSISTED_PLANNER_NOTE_V1")],
+            ).model_dump_json(),
+            provider="fake-text",
+            model=request.model or "test-planner",
+        )
+
     integration_harness.text_provider.recorder_handler = recorder_llm
-    integration_harness.genai_client.planner_handler = planner_llm
+    integration_harness.text_provider.planner_handler = planner_persist
 
     # --- Engine Run 1 ---
     first = integration_harness.start_engine(theater)
@@ -2290,26 +2324,24 @@ def test_adk_planner_timeout_leaves_foreground_unblocked_and_recovers_on_retry(
     fail_with_timeout = True
     planner_calls = 0
 
-    def planner_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def planner_timeout(request: TextResponseRequest) -> TextResponseResult:
         nonlocal planner_calls
         planner_calls += 1
         if fail_with_timeout:
             planner_timeout_started.set()
             planner_timeout_release.wait(5.0)
-            return make_genai_text_response("Late timed-out planner output.")
-        serialized = flatten_genai_contents(contents)
-        if "PLANNER_AFTER_TIMEOUT" not in serialized and "staged." not in serialized:
-            return make_genai_tool_call_response(
-                "update_sticky_note",
-                {"topic": "Ambush", "info": "PLANNER_AFTER_TIMEOUT"},
-                f"pln-to-{planner_calls}",
+            return TextResponseResult(
+                text=PlannerDecision().model_dump_json(), provider="fake-text", model=request.model or "test-planner",
             )
-        return integration_harness.genai_client._default_planner(contents, config)
+        return TextResponseResult(
+            text=PlannerDecision(
+                updates=[NotePatch(topic="Ambush", text="PLANNER_AFTER_TIMEOUT")],
+            ).model_dump_json(),
+            provider="fake-text",
+            model=request.model or "test-planner",
+        )
 
-    integration_harness.genai_client.planner_handler = planner_llm
+    integration_harness.text_provider.planner_handler = planner_timeout
     bundle = integration_harness.start_engine(theater)
     bundle.engine.planning_module.deep_planner_timeout_seconds = 0.2
 

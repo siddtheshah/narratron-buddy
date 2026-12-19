@@ -7,6 +7,7 @@ from pydantic import JsonValue
 from components.notepad import NoteSnapshot
 from components.story.story_handoffs import GameControlDecision, NarrationRequest
 from components.story.story_recording_journal import RecordingEvent
+from components.story.planner_batch import PlannerDecision
 from components.story.recorder_batch import RecorderDecision
 from components.story.story_session import StoryRole, StorySession
 from components.story.story_response_module import SceneReaction
@@ -236,6 +237,9 @@ def test_synchronous_action_uses_production_order_before_deterministic_drain(sam
     generate = session.story_tool.text_response_provider.generate
 
     def record(request: TextResponseRequest) -> TextResponseResult:
+        if request.response_schema is PlannerDecision:
+            order.append("planner")
+            return TextResponseResult(text='{"updates":[],"scratchpad":null}', provider="test", model="test")
         if request.response_schema is RecorderDecision:
             order.append("recorder")
         return generate(request)
@@ -264,6 +268,8 @@ def sample_adventure(
         return "No changes."
 
     def generate(request: TextResponseRequest) -> TextResponseResult:
+        if request.response_schema is PlannerDecision:
+            return TextResponseResult(text='{"updates":[],"scratchpad":null}', provider="test", model="test")
         if request.response_schema is RecorderDecision:
             return TextResponseResult(text='{"updates":[],"reference_updates":[]}', provider="test", model="test")
         if request.response_schema is SceneReaction:
@@ -282,6 +288,7 @@ def sample_adventure(
             text="", provider="test", model="test",
             parsed={
                 **{f"recorder_context_{i}": "none" for i in range(4)},
+                **{f"planner_context_{i}": False for i in range(6)},
                 "primary_lore_document": "none",
                 "secondary_lore_document": "none",
                 "dice_roll": "none",
@@ -472,8 +479,8 @@ def test_adventure_session_turn_execution_mocked(sample_adventure):
             ),
             patch.object(
                 session.story_tool.planning_module,
-                "_run_deep_planner_agent",
-                return_value={"tool_updates": True},
+                "plan_story_updates",
+                return_value={},
             ),
         ):
             # Simulate ADK runner execution
@@ -583,8 +590,8 @@ def test_adventure_runner_lab_api_routes(sample_adventure):
         ),
         patch.object(
             active_session.story_tool.planning_module,
-            "_run_deep_planner_agent",
-            return_value={"tool_updates": True},
+            "plan_story_updates",
+            return_value={},
         ),
         patch.object(active_session.runner, "run_async", side_effect=fake_run_async),
     ):
@@ -647,8 +654,8 @@ def test_send_message_inside_running_event_loop(sample_adventure):
             ),
             patch.object(
                 session.story_tool.planning_module,
-                "_run_deep_planner_agent",
-                return_value={"tool_updates": True},
+                "plan_story_updates",
+                return_value={},
             ),
             patch.object(session.runner, "run_async", side_effect=fake_run_async),
         ):
@@ -1066,6 +1073,8 @@ def test_adventure_lab_game_moves_and_reset(
     monkeypatch.setattr(server, "_adventure_runner_sessions", {})
 
     def generate(request: TextResponseRequest) -> TextResponseResult:
+        if request.response_schema is PlannerDecision:
+            return TextResponseResult(text='{"updates":[],"scratchpad":null}', provider="test", model="test")
         if request.response_schema is RecorderDecision:
             return TextResponseResult(text='{"updates":[],"reference_updates":[]}', provider="test", model="test")
         schema_props = (
@@ -1081,6 +1090,7 @@ def test_adventure_lab_game_moves_and_reset(
             text="", provider="test", model="test",
             parsed={
                 **{f"recorder_context_{i}": "none" for i in range(4)},
+                **{f"planner_context_{i}": False for i in range(6)},
                 "primary_lore_document": "none",
                 "secondary_lore_document": "none",
                 "dice_roll": "none",

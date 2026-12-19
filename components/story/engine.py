@@ -28,7 +28,7 @@ from components.reference_manager import ReferenceManager
 from components.lore_library import LoreLibrary
 from components.story.background_planning import BackgroundPlanning
 from components.story.story_game_module import StoryGameModule
-from components.story.story_planning_module import StoryPlanningModule
+from components.story.story_planning_module import PlannerProviders, StoryPlanningModule
 from components.story.story_response_module import GameEntryNarrationRejected, StoryResponseModule
 from components.story.story_handoffs import ProposedFactChange
 from components.story.story_recorder_module import RecorderProviders, StoryRecorderModule
@@ -156,11 +156,15 @@ class StoryEngine:
             decision_provider=decision_provider,
         )
         self.planning_module = StoryPlanningModule(
-            theater=theater, canvas_manager=canvas_manager, lore_library=self.lore_library,
+            theater=theater,
+            notepad=self.notepad,
+            lore_library=self.lore_library,
             reference_manager=self.reference_manager,
-            session_service=self.story_session.session_service,
-            session_id=self.story_session.session_id, story_session=self.story_session,
-            story_log_context_fn=self.format_recent_story_log, game_state=canvas_manager.game,
+            providers=PlannerProviders(self.text_response_provider, decision_provider),
+            recording_journal=self.recording_journal,
+            game_state=canvas_manager.game,
+            history_event_limit=self.history_event_limit,
+            history_chunk_size=self.history_chunk_size,
         )
         self.game_module = StoryGameModule(
             self.notepad, self.recording_journal,
@@ -174,9 +178,6 @@ class StoryEngine:
             providers=RecorderProviders(self.text_response_provider, decision_provider),
             reference_manager=self.reference_manager,
         )
-        self.story_session.bind([
-            self.planning_module._deep_planner_agent,
-        ])
         self.background_planning = BackgroundPlanning(
             journal_path, self.planning_module, self.notepad, self._planning_game_snapshot,
             context_event_limit=max(1, self.history_event_limit),
@@ -278,23 +279,19 @@ class StoryEngine:
         return game.story_snapshot("narratron") if game is not None else None
 
     def _queue_planning_input(self, turn: StoryTurn) -> None:
-        self.background_planning.enqueue(f"{turn.turn_id}:input", {
-            "kind": "committed_game_action" if turn.ingress == "game_action" else "player_intention",
-            "turn_id": turn.turn_id, "action": turn.action, "nudge": turn.nudge,
-            "game_payload": turn.game_payload,
-        })
+        # Planning is serialized after factual recording commits (:recorded).
+        return None
 
     def _queue_planning_progress(self, turn: StoryTurn) -> None:
-        if turn.response is not None:
-            self.background_planning.enqueue(f"{turn.turn_id}:output", {
-                "kind": "responder_output", "turn_id": turn.turn_id, "response": turn.response,
-            })
-        if turn.recorder_completed:
-            self.background_planning.enqueue(f"{turn.turn_id}:recorded", {
-                "kind": "recorded_outcome", "turn_id": turn.turn_id,
-                "game_payload": turn.game_payload, "narration_reason": turn.narration_reason,
-                "sticky_notes": self.notepad.snapshot().notes,
-            })
+        if not turn.recorder_completed:
+            return None
+        self.background_planning.enqueue(f"{turn.turn_id}:recorded", {
+            "kind": "recorded_outcome", "turn_id": turn.turn_id,
+            "action": turn.action, "nudge": turn.nudge,
+            "response": turn.response,
+            "game_payload": turn.game_payload, "narration_reason": turn.narration_reason,
+            "sticky_notes": self.notepad.snapshot().notes,
+        })
 
     def _recording_event(self, turn: StoryTurn) -> RecordingEvent:
         return RecordingEvent(

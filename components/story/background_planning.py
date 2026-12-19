@@ -185,14 +185,19 @@ class BackgroundPlanning:
                         self._source.revision,
                     )
                     source_scratchpad = self._load_scratchpad()
-                    updates = self.planner.plan_story_updates(handoff, self._source, scratchpad=source_scratchpad)
-                    scratchpad = self.planner.staged_scratchpad
-                    logger.debug(
-                        "[BackgroundPlanning] Planner produced %d update(s): %s",
-                        len(updates),
-                        list(updates.keys()),
-                    )
                     try:
+                        updates = self.planner.plan_story_updates(
+                            handoff,
+                            self._source,
+                            scratchpad=source_scratchpad,
+                            should_interrupt=lambda: self.notepad.snapshot().revision != self._source.revision,
+                        )
+                        scratchpad = self.planner.staged_scratchpad
+                        logger.debug(
+                            "[BackgroundPlanning] Planner produced %d update(s): %s",
+                            len(updates),
+                            list(updates.keys()),
+                        )
                         if self.game_snapshot() != self._game_source:
                             raise StaleNoteSnapshot("Game state changed during planning.")
                         self.notepad.publish_role_updates(
