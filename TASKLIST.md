@@ -106,6 +106,7 @@ TV/projector mirroring and Picture-in-Picture.
 - [x] Implement Screen Mirroring, Second-Screen Clean Stage, AirPlay, and Picture-in-Picture.
   - Implemented `ExternalDisplayManager` + `ExternalDisplaySceneDelegate` + `ExternalStageView` (automatic secondary `UIWindowScene` clean 16:9 TV/projector stage with Native Clean Stage and Full `/obs` Stage modes), `AirPlayRoutePicker`, and `CanvasPictureInPictureController` (`AVSampleBufferDisplayLayer` floating canvas preview).
   - *(Optional follow-up)* ReplayKit Screen Share to Agent (`RPBroadcastUploadExtension`) streaming throttled JPEG frames via `LiveVoiceController.sendScreenFrame`.
+- [ ] [Claimed: Codex | Deadline: 2026-12-20T00:53:01Z] Match the iOS cast stage to the fullscreen web canvas and forward stage audio.
 
 ### App Store review
 
