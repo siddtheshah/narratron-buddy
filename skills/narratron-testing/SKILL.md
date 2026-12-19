@@ -148,7 +148,7 @@ uv run pytest -n 4 adventures
 
 #### Story recorder stress tests
 
-Run the offline fault scenarios with the real engine, decision-based context selection, single-pass structured recorder (with up to two repair attempts), and SQLite journals:
+Run the offline fault scenarios with the real engine, decision-based context selection, structured recorder (one retry, then discard the batch), and SQLite journals:
 
 ```bash
 uv run pytest -n 0 components/story/engine_integration_test.py -k "unreliable or exhausted_recorder or slow_background_recorder"

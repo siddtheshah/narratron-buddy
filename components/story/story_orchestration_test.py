@@ -104,6 +104,9 @@ class TurnHarness:
         ready_tool = Future[StoryTool]()
 
         def generate(request: TextResponseRequest) -> TextResponseResult:
+            if request.response_schema is RecorderDecision and not ready_tool.done():
+                # Startup catches up pending recordings synchronously during construction.
+                return TextResponseResult(text=self.model_run("recorder", request.prompt), provider="test", model="test")
             tool = ready_tool.result(timeout=5)
             schema_props = (
                 request.response_json_schema.get("properties")
@@ -299,16 +302,11 @@ def test_zero_planning_budget_skips_pending_work_on_restart(harness: TurnHarness
     assert harness.calls == ["planner"]
 
 
-def test_completion_history_excludes_failed_recording_and_retries_without_duplicate_output(
-    harness: TurnHarness,
-) -> None:
+def test_completion_history_includes_dropped_recording_without_duplicate_output(harness: TurnHarness) -> None:
     tool = harness.new_tool()
     harness.fail_recording = True
-    assert "error" in tool.resolve_action("Turn the key")
-    assert tool.recording_journal.recent_history() == []
-    harness.fail_recording = False
-    tool.retry_pending_turns()
-    assert tool.wait_for_pending_events(5)
+    assert "error" not in tool.resolve_action("Turn the key", drain=True)
+    assert harness.calls.count("recorder") == 2
     events = tool.recording_journal.recent_history()
     assert [event.kind for event in events] == ["player_action", "story_output"]
     assert events[0].payload == {"action": "Turn the key"}
@@ -372,7 +370,7 @@ def test_game_completion_is_retained_when_narration_fails(harness: TurnHarness) 
     assert [event.kind for event in tool.recording_journal.recent_history()] == ["game_action", "story_output"]
 
 
-def test_existing_save_seeds_completed_history_without_pending_or_unrecorded_output(
+def test_existing_save_seeds_completed_history_and_finishes_dropped_recording(
     harness: TurnHarness,
 ) -> None:
     journal = StoryTurnJournal(harness.theater.output_dir() / "story.sqlite")
@@ -389,14 +387,14 @@ def test_existing_save_seeds_completed_history_without_pending_or_unrecorded_out
         journal.close()
     harness.fail_recording = True
     tool = harness.new_tool()
-    assert not tool.wait_for_pending_events(5)
+    assert tool.wait_for_pending_events(5)
     events = tool.recording_journal.recent_history()
-    assert [event.kind for event in events] == ["player_action", "story_output"]
+    assert [event.kind for event in events] == ["player_action", "story_output"] * 2
     context = tool.recording_journal.prompt_context("recorder", 20, 10)
     assert "RESOLVED_ACTION" in context
     assert "RECORDED_OUTPUT" in context
-    assert "PENDING_ACTION" not in context
-    assert "UNRECORDED_OUTPUT" not in context
+    assert "PENDING_ACTION" in context
+    assert "UNRECORDED_OUTPUT" in context
 
 
 def test_planner_backlog_uses_latest_bounded_updates(harness: TurnHarness) -> None:
@@ -693,15 +691,16 @@ def test_game_turn_skip_is_explicit_and_planning_runs_in_background(harness: Tur
 
 
 @pytest.mark.parametrize("recovery", ["retry", "next_game_action"])
-def test_failed_skipped_game_recording_is_retried_instead_of_blocking_forever(
+def test_dropped_skipped_game_recording_stays_complete(
     harness: TurnHarness, recovery: str,
 ) -> None:
     harness.fail_recording = True
     tool = harness.new_tool()
     tool._handle_player_game_action(GameAction(name="move", arguments={}, revision=0), {"revision": 1})
-    assert not tool.wait_for_pending_events(5)
+    assert tool.wait_for_pending_events(5)
     first = tool.turn_journal.turns()[0]
-    assert first.game_completed and first.responder_skipped and not first.recorder_completed
+    assert first.game_completed and first.responder_skipped and first.recorder_completed
+    assert harness.calls.count("recorder") == 2
 
     harness.fail_recording = False
     if recovery == "retry":
@@ -852,12 +851,11 @@ def test_game_entry_repeated_rejections_stay_pending_without_live_agent_error(
     assert tool.turn_journal.turns()[0].completed
 
 
-def test_failed_recording_blocks_dependent_action_and_retries_saved_response(harness: TurnHarness) -> None:
+def test_failed_recording_never_blocks_dependent_action(harness: TurnHarness) -> None:
     harness.fail_recording = True
     tool = harness.new_tool()
-    assert "error" in tool.resolve_action("Turn the key")
-    assert "error" in tool.resolve_action("Use the broken key")
-    assert_foreground_calls(harness, ["responder", "recorder", "recorder"])
+    assert "error" not in tool.resolve_action("Turn the key", drain=True)
+    assert "error" not in tool.resolve_action("Use the broken key", drain=True)
     assert tool.notepad.snapshot().notes["Inventory"] == "Key"
     harness.fail_recording = False
     tool.retry_pending_turns()
@@ -1246,7 +1244,7 @@ def test_active_planner_assimilates_new_context_and_replenishes_budget(harness: 
     assert "Inspect the door" in combined
 
 
-def test_failed_turn_recovers_on_subsequent_player_game_action(
+def test_dropped_recording_allows_subsequent_player_game_action(
     harness: TurnHarness, tmp_path: Path,
 ) -> None:
     tool = harness.new_tool()
@@ -1257,10 +1255,8 @@ def test_failed_turn_recovers_on_subsequent_player_game_action(
     game.on_player_action = tool._handle_player_game_action
 
     harness.fail_recording = True
-    assert "error" in tool.resolve_action("Turn the key")
-    assert not tool.turn_journal.turns()[0].foreground_ready
-
-    # The next cycle recovers the failed stage after the game commits.
+    assert "error" not in tool.resolve_action("Turn the key", drain=True)
+    assert tool.turn_journal.turns()[0].foreground_ready
     harness.fail_recording = False
     game.act(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
     assert tool.wait_for_pending_events(5)
@@ -1393,7 +1389,7 @@ def test_combined_cycle_recovers_frozen_membership_after_restart(
     harness.fail_response = stage == "response"
     harness.fail_recording = stage == "recording"
     harness.fail_planning = stage == "planning"
-    assert not tool.wait_for_pending_events(5)
+    assert tool.wait_for_pending_events(5) == (stage == "recording")
     original_ids = [turn.turn_id for turn in tool.turn_journal.turns()]
     tool.close()
     harness.tools.remove(tool)

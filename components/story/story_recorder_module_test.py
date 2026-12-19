@@ -11,7 +11,7 @@ from components.lore_library import LoreLibrary
 from components.notepad import Notepad, NoteSnapshot
 from components.theater_manager import Theater
 from components.story.recorder_batch import FieldPatch, NotePatch, RecorderDecision
-from providers.decision_provider import ChoiceAnswer, DecisionProvider, DecisionResult
+from providers.decision_provider import ChoiceAnswer, DecisionProvider, DecisionProviderError, DecisionResult
 from providers.text_response_provider import TextResponseProvider, TextResponseRequest, TextResponseResult
 from components.story.story_handoffs import GameControlDecision, NarrationRequest
 from components.story.story_recorder_module import (
@@ -391,6 +391,21 @@ def test_multi_note_batch_repairs_only_invalid_topic_and_preserves_fields(pad: N
         journal.close()
 
 
+def test_context_failure_consumes_the_same_retry_budget(pad: Notepad, tmp_path: Path) -> None:
+    journal = StoryRecordingJournal(tmp_path / "context.sqlite")
+    text = Mock(spec=TextResponseProvider)
+    decisions = Mock(spec=DecisionProvider)
+    decisions.decide.side_effect = DecisionProviderError("Context unavailable")
+    recorder = StoryRecorderModule(pad, journal, providers=RecorderProviders(text, decisions))
+    try:
+        recorder.record(response())
+        assert decisions.decide.call_count == 2
+        text.generate.assert_not_called()
+        assert journal.pending() == []
+    finally:
+        journal.close()
+
+
 def test_omitting_a_rejected_patch_cannot_publish_a_partial_batch(pad: Notepad, tmp_path: Path) -> None:
     journal = StoryRecordingJournal(tmp_path / "pending.sqlite")
     original = pad.snapshot()
@@ -406,16 +421,18 @@ def test_omitting_a_rejected_patch_cannot_publish_a_partial_batch(pad: Notepad, 
             text=RecorderDecision(updates=patches, reference_updates=[]).model_dump_json(),
             provider="test", model="test",
         )
-        for patches in ([valid, duplicate, duplicate], [], [])
+        for patches in ([valid, duplicate, duplicate], [])
     ]
     recorder = StoryRecorderModule(pad, journal, providers=RecorderProviders(text, decisions))
     try:
-        with pytest.raises(ValueError, match="Combine all changes"):
-            recorder.record(response())
-        assert text.generate.call_count == 3
+        recorder.record(response())
+        recorder.record(response())
+        assert text.generate.call_count == 2
         assert original == pad.snapshot()
-        assert journal.pending() == [response()]
-        assert journal.recorder_decision("response-1") is None
+        assert journal.pending() == []
+        saved = journal.recorder_decision("response-1")
+        assert saved is not None and saved.factual_updates == {}
+        assert "dropped after 2 attempts" in saved.reason
     finally:
         journal.close()
 

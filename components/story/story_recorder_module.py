@@ -7,14 +7,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from threading import Lock, RLock
 
+from google.genai.errors import APIError
 from jinja2 import Template
 from pydantic import JsonValue
 
-from providers.decision_provider import MAX_CHOICE_OPTIONS, ChoiceQuestion, DecisionProvider, DecisionRequest
+from providers.decision_provider import MAX_CHOICE_OPTIONS, ChoiceQuestion, DecisionProvider, DecisionProviderError, DecisionRequest
 from providers.text_response_provider import TextResponseProvider, TextResponseProviderError, TextResponseRequest
 
 from components.lore_library import LoreLibrary, ROLE_DOCUMENTS
-from components.notepad import Notepad, NoteSnapshot
+from components.notepad import MAX_STICKY_NOTE_INFO_CHARS, Notepad, NoteSnapshot
 from components.reference_manager import ReferenceManager
 from components.story.recorder_batch import RecorderBatch, RecorderDecision
 from components.story.story_handoffs import (
@@ -28,7 +29,7 @@ from components.story.story_recording_journal import RecordingEvent, StoryRecord
 
 logger = logging.getLogger(__name__)
 
-MAX_RECORDER_ATTEMPTS = 3
+MAX_RECORDER_ATTEMPTS = 2
 MAX_RECORDER_CONTEXT_SOURCES = 4
 MAX_RECORDER_READ_LORE_CALLS_PER_RUN = MAX_RECORDER_CONTEXT_SOURCES
 MAX_RECORDER_SEARCH_LORE_CALLS_PER_RUN = 4
@@ -49,6 +50,7 @@ Follow your pinned RECORDER.md for adventure-specific recording rules. The respo
 - Reconcile responder `proposed_factual_changes` (each with `topic`, `info`, and supporting `evidence`) against established sticky notes, lore rules, actual dice results, and committed game receipts. Proposals are claims for verification, not automatic mutations: reject proposals that treat unverified intentions as outcomes or that contradict validated game state.
 - Independently audit the entire committed event (player action, narration, dialogue, dice results, `planning_signals`, and game receipts) so required updates to inventory, location, stats, resources, or status are recorded even if omitted from `proposed_factual_changes`.
 - Preserve causal continuity and never count a single action or its costs twice.
+- Keep each complete sticky within {{ sticky_limit }} characters including field names and JSON punctuation. Do not add pipe characters inside fields. For chronological logs, summarize older events and separate entries with newlines, oldest first.
 
 # Completion
 Use the supplied context to verify the event. Prior outcomes and conditional plans are context only, never new facts to apply again.
@@ -103,6 +105,7 @@ def build_recorder_instructions(
     allow_freeform: bool = False,
 ) -> str:
     return _RECORDER_INSTRUCTION_TEMPLATE.render(
+        sticky_limit=MAX_STICKY_NOTE_INFO_CHARS,
         style=style,
         sticky_schema_json=sticky_schema_json,
         lore_context=lore_context,
@@ -210,20 +213,30 @@ class StoryRecorderModule:
                 [receipt.model_dump(mode="json") for receipt in receipts],
                 ensure_ascii=False,
             )
-        context = self._select_context(prompt, snapshot, self.providers.decisions)
-        if context:
-            prompt += "\n# Selected background (not new events)\n" + context
+        context: str | None = None
         instruction = self._build_recorder_instruction()
         batch = RecorderBatch(self.notepad, snapshot)
         repair = ""
         for attempt in range(1, MAX_RECORDER_ATTEMPTS + 1):
-            request = TextResponseRequest(
-                model=self.model, system_instruction=instruction, prompt=prompt + repair,
-                temperature=0.2, response_schema=RecorderDecision,
-            )
             executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recorder-request")
             try:
-                response = executor.submit(self.providers.text.generate, request).result(timeout=self.request_timeout)
+                if context is None:
+                    context = self._select_context(prompt, snapshot, self.providers.decisions)
+                    if context:
+                        prompt += "\n# Selected background (not new events)\n" + context
+                request = TextResponseRequest(
+                    model=self.model, system_instruction=instruction, prompt=prompt + repair,
+                    temperature=0.2, response_schema=RecorderDecision,
+                )
+                future = executor.submit(self.providers.text.generate, request)
+                try:
+                    response = future.result(timeout=self.request_timeout)
+                except TextResponseProviderError:
+                    # Providers can validate the response schema before returning.
+                    raise
+                except RuntimeError as exc:
+                    failure = exc
+                    continue
                 logger.info("Recorder event=%s attempt=%d model=%s usage=%s",
                             event.event_id, attempt, response.model, response.usage)
                 decision = (
@@ -231,12 +244,12 @@ class StoryRecorderModule:
                     else RecorderDecision.model_validate_json(response.text)
                 )
                 return batch.validate(decision)
-            except TimeoutError:
-                if attempt == MAX_RECORDER_ATTEMPTS:
-                    raise
+            except (TimeoutError, APIError, DecisionProviderError) as exc:
+                failure = exc
             except (ValueError, TextResponseProviderError) as exc:
-                if attempt == MAX_RECORDER_ATTEMPTS:
-                    raise
+                failure = exc
+                if context is None or attempt == MAX_RECORDER_ATTEMPTS:
+                    continue
                 repair = (
                     "\n# Repair the rejected output\n"
                     f"Error: {str(exc)[:1500]}\nAlready accepted topics: {list(batch.accepted)}. "
@@ -248,7 +261,10 @@ class StoryRecorderModule:
                     repair += " Reference updates are staged. Return reference_updates=[]."
             finally:
                 executor.shutdown(wait=False, cancel_futures=True)
-        raise RuntimeError("Recorder attempts exhausted.")
+        # Journal the empty decision so neither the next turn nor a restart retries it.
+        reason = f"Recording dropped after {MAX_RECORDER_ATTEMPTS} attempts: {type(failure).__name__}"
+        logger.warning("%s for event %s: %s", reason, event.event_id, failure)
+        return GameControlDecision(reason=reason)
 
     def _select_context(self, prompt: str, snapshot: NoteSnapshot, decisions: DecisionProvider) -> str:
         """Select from visible candidates once. Repairs reuse exactly the same evidence."""
@@ -526,7 +542,7 @@ class StoryRecorderModule:
         *,
         story_response: dict[str, JsonValue] | None = None,
     ) -> int:
-        """Retain failed events for retry and never reconcile a recorded event twice."""
+        """Commit model outcomes once, retaining unfinished persistence work for recovery."""
         logger.debug(
             "[StoryRecorderModule] record() called for event %s (kind=%s, action_id=%s, source_rev=%d)",
             event.event_id,
