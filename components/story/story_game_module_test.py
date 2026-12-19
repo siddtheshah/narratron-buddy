@@ -674,7 +674,7 @@ def test_collect_relevant_lore_ranks_with_tfidf_and_includes_okf_frontmatter(
             action_id="player-1",
             kind="committed_game_action",
             source_revision=0,
-            payload={"action": {"name": "narratron_concede"}, "note": "obsidian crown"},
+            payload={"action": {"name": "narratron_concede"}, "note": "conceding immediately"},
         )
         lore = game_module.collect_relevant_lore(event)
         req: DecisionRequest = decision_provider.decide.call_args[0][0]

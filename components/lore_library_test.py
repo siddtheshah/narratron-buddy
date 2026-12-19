@@ -262,7 +262,7 @@ class TestLoreLibrary(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_okf_frontmatter("---\ntitle: Missing Type\n---\nBody.")
 
-    def test_tfidf_indexes_frontmatter_and_extracts_body_snippets(self) -> None:
+    def test_tfidf_indexes_body_only_and_preserves_frontmatter_metadata(self) -> None:
         self.documents.append("characters/caretaker.md")
         self.contents["characters/caretaker.md"] = (
             "---\n"
@@ -272,13 +272,22 @@ class TestLoreLibrary(unittest.TestCase):
             "tags:\n"
             "  - checkers\n"
             "  - curator\n"
+            "custom_note: starlight\n"
             "---\n"
             "Walks quietly beneath vaulted mahogany shelves."
         )
         self.library.clear_lore_cache()
 
-        # Search by tag that only appears in frontmatter
-        matches = self.library.match_lore("origami curator", limit=3)
+        # Frontmatter-only terms (standard and custom) must not be indexed by TF-IDF
+        self.assertEqual(self.library.match_lore("origami curator", limit=3), [])
+        self.assertEqual(self.library.match_lore("starlight", limit=3), [])
+        self.assertIn(
+            "No matching lore documents found",
+            self.library.search_lore("origami"),
+        )
+
+        # Body terms are indexed, and frontmatter metadata is preserved on the match
+        matches = self.library.match_lore("mahogany shelves", limit=3)
         self.assertEqual(matches[0].document, "characters/caretaker.md")
         self.assertIsNotNone(matches[0].frontmatter)
         assert matches[0].frontmatter is not None
@@ -287,8 +296,8 @@ class TestLoreLibrary(unittest.TestCase):
         self.assertNotIn("---", matches[0].snippet)
         self.assertIn("Walks quietly", matches[0].snippet)
 
-        # search_lore output includes frontmatter summary
-        search_output = self.library.search_lore("origami")
+        # search_lore output includes frontmatter summary when matched on body
+        search_output = self.library.search_lore("mahogany")
         self.assertIn("[Character] Porcelain Archivist", search_output)
         self.assertIn("(tags: checkers, curator)", search_output)
 

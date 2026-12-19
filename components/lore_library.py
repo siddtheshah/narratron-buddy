@@ -75,21 +75,6 @@ class LoreFrontmatter(BaseModel):
     def _normalize_tags(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(tag.strip() for tag in value if tag.strip())
 
-    def search_text(self) -> str:
-        """Return text representation of frontmatter fields for TF-IDF indexing."""
-        parts: list[str] = [self.type]
-        if self.title:
-            parts.append(self.title)
-        if self.description:
-            parts.append(self.description)
-        if self.resource:
-            parts.append(self.resource)
-        if self.tags:
-            parts.extend(self.tags)
-        if self.status:
-            parts.append(self.status)
-        return " ".join(parts)
-
     def format_for_selector(self) -> str:
         """Format a compact single-line summary for decision-model prompts."""
         header = f"[{self.type}]"
@@ -209,8 +194,7 @@ class LoreLibrary:
                 except Exception:
                     continue
                 frontmatter, body = parse_okf_frontmatter(content)
-                index_text = f"{frontmatter.search_text()}\n{body}" if frontmatter is not None else body
-                tokens = re.findall(r"\w+", index_text.lower())
+                tokens = re.findall(r"\w+", body.lower())
                 counts = Counter(tokens)
                 documents[doc_path] = _IndexedLoreDocument(
                     content=content,

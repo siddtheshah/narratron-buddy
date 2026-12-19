@@ -1348,7 +1348,7 @@ class TestStoryResponseLoreDecisionProvider(unittest.TestCase):
         )
         self.module.decision_provider = mock_decision_provider
 
-        lore = self.module.collect_relevant_lore(user_action="I challenge someone to checkers.")
+        lore = self.module.collect_relevant_lore(user_action="I inspect the ancient archives.")
         req: DecisionRequest = mock_decision_provider.decide.call_args[0][0]
         self.assertIn("TF-IDF Lore Matches for Player Action:", req.input_text)
         self.assertIn("Metadata: [Character] The Caretaker — Hooded archivist who enjoys checkers.", req.input_text)
