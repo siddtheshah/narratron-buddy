@@ -146,7 +146,12 @@ class MusicTools(BaseTools):
             return "Error: Music generation is disabled in theater configuration."
         provider = self.music_provider
 
+        lookup_start = time.monotonic()
         match = self.music_catalog.find_match(effective_prompt)
+        logger.info(
+            "[MusicTools] Catalog lookup outcome=%s elapsed_ms=%.0f",
+            "hit" if match else "miss", (time.monotonic() - lookup_start) * 1000,
+        )
         if match:
             self.cancel_orator_bypass()
             raw_name = handle or Path(match["filename"]).stem
@@ -156,7 +161,7 @@ class MusicTools(BaseTools):
             destination = (output_root / filename).resolve()
             if not destination.is_relative_to(output_root):
                 raise ValueError(f"Invalid music handle: {handle!r}")
-            shutil.copy2(match["path"], destination)
+            shutil.copyfile(match["path"], destination)
             self.theater.storage_changed()
             alias_key = handle or safe_name
             track_url = f"/theaters/{self.active_theater_id}/output/music/{filename}" if self.active_theater_id else f"/output/music/{filename}"
@@ -178,7 +183,12 @@ class MusicTools(BaseTools):
             self.canvas_manager.tool_response.set_activity("music", active=True)
             try:
                 logger.debug("[MusicTools] Generating with provider=%s.", provider.id)
+                generation_start = time.monotonic()
                 result = provider.generate(MusicGenerationRequest(prompt=effective_prompt))
+                logger.info(
+                    "[MusicTools] Generation returned provider=%s elapsed_ms=%.0f",
+                    provider.id, (time.monotonic() - generation_start) * 1000,
+                )
                 audio_bytes = result.audio_bytes
 
                 if audio_bytes:
