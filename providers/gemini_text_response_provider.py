@@ -13,6 +13,7 @@ from typing import Any
 
 from google import genai
 from google.genai import types
+from pydantic import TypeAdapter
 
 from providers.text_response_provider import (
     TextResponseProvider,
@@ -27,6 +28,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_MIN_CACHE_CHARS = 18_000
 DEFAULT_CACHE_REFRESH_DELTA_CHARS = 16_000
 _CACHE_EXPIRY_MARGIN_SECONDS = 30.0
+MODELS_WITHOUT_EXPLICIT_CACHING: frozenset[str] = frozenset({"gemini-4-helium"})
+# Models served on the Gemini Developer API rather than Vertex AI.
+GEMINI_API_ONLY_MODELS: frozenset[str] = frozenset({"gemini-4-helium"})
 
 
 @dataclass(frozen=True)
@@ -50,12 +54,17 @@ class GeminiTextResponseProvider(TextResponseProvider):
         location: str | None = None,
         min_cache_chars: int = DEFAULT_MIN_CACHE_CHARS,
         cache_refresh_delta_chars: int = DEFAULT_CACHE_REFRESH_DELTA_CHARS,
+        api_key_client: Any = None,
     ):
         self.model = model
         self._min_cache_chars = min_cache_chars
         self._cache_refresh_delta_chars = cache_refresh_delta_chars
         self._caches: dict[str, _CachedPrefixEntry] = {}
         self._cache_lock = Lock()
+        self._api_key: str | None = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        self._api_key_client: Any = api_key_client
+        self._client_injected: bool = client is not None
+        self._using_vertex: bool = True
         if client is None:
             project_id = (
                 project
@@ -69,10 +78,9 @@ class GeminiTextResponseProvider(TextResponseProvider):
                 or os.getenv("VERTEX_LOCATION")
                 or "us-central1"
             )
-            api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
             has_creds = bool(os.getenv("GOOGLE_APPLICATION_CREDENTIALS"))
 
-            if not project_id and not api_key and not has_creds:
+            if not project_id and not self._api_key and not has_creds:
                 raise TextResponseProviderError(
                     "GOOGLE_CLOUD_PROJECT or Vertex AI credentials are not configured for Gemini Text Response."
                 )
@@ -81,18 +89,45 @@ class GeminiTextResponseProvider(TextResponseProvider):
                 client_kwargs: dict[str, Any] = {"vertexai": True, "project": project_id}
                 if loc:
                     client_kwargs["location"] = loc
-            elif api_key:
-                client_kwargs = {"api_key": api_key}
+                self._using_vertex = True
+            elif self._api_key:
+                client_kwargs = {"api_key": self._api_key}
+                self._using_vertex = False
             else:
                 client_kwargs = {"vertexai": True}
                 if loc:
                     client_kwargs["location"] = loc
+                self._using_vertex = True
 
             try:
                 client = genai.Client(**client_kwargs)
             except Exception as exc:
                 raise TextResponseProviderError(f"Failed to initialize Vertex AI client: {exc}") from exc
+            if not self._using_vertex and self._api_key_client is None:
+                self._api_key_client = client
         self.client = client
+
+    def _resolve_client(self, model: str) -> tuple[Any, bool]:
+        """Return ``(client, is_gemini_api)`` for ``model``."""
+        if model in GEMINI_API_ONLY_MODELS:
+            if self._api_key_client is not None:
+                return self._api_key_client, True
+            if self._client_injected:
+                return self.client, True
+            if not self._using_vertex:
+                return self.client, True
+            if not self._api_key:
+                raise TextResponseProviderError(
+                    f"GEMINI_API_KEY or GOOGLE_API_KEY is required for Gemini API model '{model}'."
+                )
+            try:
+                self._api_key_client = genai.Client(api_key=self._api_key)
+            except Exception as exc:
+                raise TextResponseProviderError(
+                    f"Failed to initialize Gemini API client for model '{model}': {exc}"
+                ) from exc
+            return self._api_key_client, True
+        return self.client, not self._using_vertex
 
 
 
@@ -124,6 +159,8 @@ class GeminiTextResponseProvider(TextResponseProvider):
     ) -> tuple[str | None, str]:
         """Return ``(cached_content_name, effective_prompt)`` for cache-enabled requests."""
         if not request.cache_key or not request.cache_prefix:
+            return None, request.prompt
+        if model in MODELS_WITHOUT_EXPLICIT_CACHING:
             return None, request.prompt
 
         prefix = request.cache_prefix
@@ -210,6 +247,7 @@ class GeminiTextResponseProvider(TextResponseProvider):
 
     def generate(self, request: TextResponseRequest) -> TextResponseResult:
         model = request.model or self.model
+        client, is_gemini_api = self._resolve_client(model)
         cached_content_name, effective_prompt = self._resolve_cached_prompt(request, model)
 
         config_kwargs: dict[str, Any] = {}
@@ -229,6 +267,11 @@ class GeminiTextResponseProvider(TextResponseProvider):
             config_kwargs["response_mime_type"] = "application/json"
             if request.response_json_schema is not None:
                 config_kwargs["response_json_schema"] = deepcopy(request.response_json_schema)
+            elif is_gemini_api:
+                # Gemini Developer API rejects additional_properties in response_schema.
+                config_kwargs["response_json_schema"] = deepcopy(
+                    TypeAdapter(request.response_schema).json_schema()
+                )
             else:
                 # google-genai normalizes a dict schema in place before sending it.
                 # Keep the request's original JSON Schema for local validation.
@@ -251,7 +294,7 @@ class GeminiTextResponseProvider(TextResponseProvider):
             }
             if config:
                 kwargs["config"] = config
-            response = self.client.models.generate_content(**kwargs)
+            response = client.models.generate_content(**kwargs)
         except Exception as exc:
             raise TextResponseProviderError(f"Gemini text request failed: {exc}") from exc
 

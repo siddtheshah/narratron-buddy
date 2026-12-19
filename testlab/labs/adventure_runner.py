@@ -42,6 +42,7 @@ from pathlib import Path
 from threading import RLock
 import re
 import shutil
+import statistics
 import sys
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -92,7 +93,7 @@ from tools.story import StoryTool, VertexGemini
 from tools.notepad_tool import NotepadTool
 from tools.tool_bundle import ToolBundle
 from providers import get_text_response_provider
-from providers.text_response_provider import TextResponseProvider, TextResponseRequest
+from providers.text_response_provider import TextResponseProvider, TextResponseRequest, TextResponseResult
 from utils.config_loader import (
     apply_app_config,
     deep_merge,
@@ -454,29 +455,223 @@ def load_adventure_config(adventure_id_or_path: str) -> Tuple[Dict[str, Any], Pa
 
 
 def default_text_model() -> str:
-    """Use the app's story text model for simulated text roles, never its realtime voice model."""
-    config = get_app_config().get("story_planning", {})
-    return str(config.get("responder_model") or "gemini-3.5-flash-lite")
+    """Use the app's story_planning text model from app.yaml for simulated text roles."""
+    sp_cfg = get_app_config().get("story_planning", {})
+    return str(sp_cfg.get("planner_model") or sp_cfg.get("responder_model") or "gemini-3.5-flash-lite")
 
 
 class _RunnerTheaterManager(TheaterManager):
     """Keep explicit test models local when the engine reloads application settings."""
 
-    def __init__(self, root: Path, planner_override: str | None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        responder_override: str | None = None,
+        planner_override: str | None = None,
+        recorder_override: str | None = None,
+    ) -> None:
         super().__init__(base_theaters_dir=root)
+        self.responder_override = responder_override
         self.planner_override = planner_override
+        self.recorder_override = recorder_override
 
     def get_theater_config(self, theater_id: str) -> dict[str, JsonValue]:
         config = super().get_theater_config(theater_id)
-        if self.planner_override:
-            _override_story_models(config, self.planner_override)
+        _override_story_models(
+            config,
+            responder_model=self.responder_override,
+            planner_model=self.planner_override,
+            recorder_model=self.recorder_override,
+        )
         return config
 
 
-def _override_story_models(config: dict[str, JsonValue], model: str) -> None:
-    deep_merge(config, {"story_planning": {
-        "responder_model": model, "planner_model": model, "deep_planning": {"model": model},
-    }})
+def _override_story_models(
+    config: dict[str, JsonValue],
+    *,
+    responder_model: str | None = None,
+    planner_model: str | None = None,
+    recorder_model: str | None = None,
+) -> None:
+    story_overrides: dict[str, JsonValue] = {}
+    if responder_model:
+        story_overrides["responder_model"] = responder_model
+    if planner_model:
+        story_overrides["planner_model"] = planner_model
+        story_overrides["deep_planning"] = {"model": planner_model}
+    if recorder_model:
+        story_overrides["recorder_model"] = recorder_model
+    if story_overrides:
+        deep_merge(config, {"story_planning": story_overrides})
+
+
+def _call_role_from_cache_key(cache_key: str | None) -> str:
+    if cache_key is not None and ":" in cache_key:
+        return cache_key.split(":", 1)[0]
+    return "other"
+
+
+def _int_usage_value(usage: dict[str, JsonValue], key: str) -> int:
+    raw = usage.get(key)
+    if raw is None:
+        return 0
+    return int(str(raw))
+
+
+def _cache_hit_pct(cached_tokens: int, prompt_tokens: int) -> float:
+    if prompt_tokens <= 0:
+        return 0.0
+    return round((cached_tokens / prompt_tokens) * 100.0, 1)
+
+
+def _latency_summary(values: list[float]) -> dict[str, float]:
+    if not values:
+        return {"count": 0.0, "mean_s": 0.0, "median_s": 0.0, "min_s": 0.0, "max_s": 0.0, "p95_s": 0.0}
+    ordered = sorted(values)
+    p95_index = min(len(ordered) - 1, int(round(0.95 * (len(ordered) - 1))))
+    return {
+        "count": float(len(ordered)),
+        "mean_s": round(statistics.mean(ordered), 3),
+        "median_s": round(statistics.median(ordered), 3),
+        "min_s": round(ordered[0], 3),
+        "max_s": round(ordered[-1], 3),
+        "p95_s": round(ordered[p95_index], 3),
+    }
+
+
+def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, JsonValue]:
+    decide_latencies: list[float] = []
+    turn_latencies: list[float] = []
+    total_latencies: list[float] = []
+    by_role: dict[str, dict[str, Any]] = {}
+    total_prompt = 0
+    total_cached = 0
+    total_thoughts = 0
+    total_output = 0
+    total_calls = 0
+
+    for entry in turns_data:
+        metrics = entry.get("metrics")
+        if metrics is None:
+            continue
+        decide_latencies.append(float(metrics["autoplay_decide_s"]))
+        turn_latencies.append(float(metrics["turn_s"]))
+        total_latencies.append(float(metrics["total_s"]))
+        for call in metrics.get("text_calls") or []:
+            role = str(call["role"])
+            bucket = by_role.setdefault(
+                role,
+                {
+                    "calls": 0,
+                    "prompt_tokens": 0,
+                    "cached_tokens": 0,
+                    "thought_tokens": 0,
+                    "output_tokens": 0,
+                    "latencies_s": [],
+                },
+            )
+            bucket["calls"] += 1
+            bucket["prompt_tokens"] += int(call["prompt_tokens"])
+            bucket["cached_tokens"] += int(call["cached_tokens"])
+            bucket["thought_tokens"] += int(call["thought_tokens"])
+            bucket["output_tokens"] += int(call["output_tokens"])
+            bucket["latencies_s"].append(float(call["elapsed_s"]))
+            total_calls += 1
+            total_prompt += int(call["prompt_tokens"])
+            total_cached += int(call["cached_tokens"])
+            total_thoughts += int(call["thought_tokens"])
+            total_output += int(call["output_tokens"])
+
+    roles_summary: dict[str, JsonValue] = {}
+    for role, bucket in sorted(by_role.items()):
+        lat_stats = _latency_summary(bucket["latencies_s"])
+        roles_summary[role] = {
+            "calls": bucket["calls"],
+            "prompt_tokens": bucket["prompt_tokens"],
+            "cached_tokens": bucket["cached_tokens"],
+            "cache_hit_pct": _cache_hit_pct(bucket["cached_tokens"], bucket["prompt_tokens"]),
+            "thought_tokens": bucket["thought_tokens"],
+            "output_tokens": bucket["output_tokens"],
+            "mean_latency_s": lat_stats["mean_s"],
+            "max_latency_s": lat_stats["max_s"],
+        }
+
+    return {
+        "turn_latency": _latency_summary(turn_latencies),
+        "total_latency": _latency_summary(total_latencies),
+        "autoplay_decide_latency": _latency_summary(decide_latencies),
+        "text_calls": total_calls,
+        "prompt_tokens": total_prompt,
+        "cached_tokens": total_cached,
+        "cache_hit_pct": _cache_hit_pct(total_cached, total_prompt),
+        "thought_tokens": total_thoughts,
+        "output_tokens": total_output,
+        "by_role": roles_summary,
+    }
+
+
+def _format_turn_metrics_lines(turn_idx: int, max_turns: int, metrics: dict[str, Any]) -> list[str]:
+    hit_pct = _cache_hit_pct(int(metrics["cached_tokens"]), int(metrics["prompt_tokens"]))
+    lines = [
+        f"[Turn {turn_idx}/{max_turns} Metrics] total={metrics['total_s']:.2f}s "
+        f"(decide={metrics['autoplay_decide_s']:.2f}s, turn={metrics['turn_s']:.2f}s) | "
+        f"calls={len(metrics['text_calls'])} prompt={metrics['prompt_tokens']} "
+        f"cached={metrics['cached_tokens']} ({hit_pct:.1f}%) "
+        f"thoughts={metrics['thought_tokens']} out={metrics['output_tokens']}"
+    ]
+    for call in metrics["text_calls"]:
+        call_hit = _cache_hit_pct(int(call["cached_tokens"]), int(call["prompt_tokens"]))
+        lines.append(
+            f"  - {call['role']} ({call['model']}): {call['elapsed_s']:.2f}s "
+            f"prompt={call['prompt_tokens']} cached={call['cached_tokens']} ({call_hit:.1f}%) "
+            f"thoughts={call['thought_tokens']} out={call['output_tokens']}"
+        )
+    return lines
+
+
+class _RecordingTextResponseProvider(TextResponseProvider):
+    """Wraps a TextResponseProvider to record per-call latency, token, and cache telemetry."""
+
+    def __init__(self, inner: TextResponseProvider) -> None:
+        self._inner = inner
+        self.id = inner.id
+        self.display_name = inner.display_name
+        self.model = inner.model
+        self._lock = RLock()
+        self._calls: list[dict[str, JsonValue]] = []
+
+    def generate(self, request: TextResponseRequest) -> TextResponseResult:
+        started = time.perf_counter()
+        result = self._inner.generate(request)
+        elapsed_s = time.perf_counter() - started
+        usage: dict[str, JsonValue] = dict(result.usage)
+        record: dict[str, JsonValue] = {
+            "role": _call_role_from_cache_key(request.cache_key),
+            "model": result.model,
+            "elapsed_s": round(elapsed_s, 3),
+            "prompt_tokens": _int_usage_value(usage, "prompt_token_count"),
+            "cached_tokens": _int_usage_value(usage, "cached_content_token_count"),
+            "thought_tokens": _int_usage_value(usage, "thoughts_token_count"),
+            "output_tokens": _int_usage_value(usage, "candidates_token_count"),
+            "cache_prefix_chars": len(request.cache_prefix) if request.cache_prefix is not None else 0,
+            "prompt_chars": len(request.prompt),
+        }
+        with self._lock:
+            self._calls.append(record)
+        return result
+
+    def drain_calls(self) -> list[dict[str, JsonValue]]:
+        with self._lock:
+            drained = list(self._calls)
+            self._calls.clear()
+        return drained
+
+    def delete_cache(self, cache_key: str) -> None:
+        self._inner.delete_cache(cache_key)
+
+    def close(self) -> None:
+        self._inner.close()
 
 
 class AdventureSession:
@@ -487,6 +682,8 @@ class AdventureSession:
         adventure_id_or_path: str,
         agent_model: Optional[str] = None,
         planner_model: Optional[str] = None,
+        responder_model: Optional[str] = None,
+        recorder_model: Optional[str] = None,
         nodes_ahead: Optional[int] = None,
         session_id: Optional[str] = None,
         drain_story_turns: bool = True,
@@ -494,6 +691,8 @@ class AdventureSession:
         self.adventure_id_or_path = adventure_id_or_path
         self.agent_model_override = agent_model
         self.planner_model_override = planner_model
+        self.responder_model_override = responder_model
+        self.recorder_model_override = recorder_model
         self.nodes_ahead_override = nodes_ahead
         self.session_id = session_id or f"adv_runner_{Path(adventure_id_or_path).name}_{uuid.uuid4().hex[:8]}"
         self.drain_story_turns = drain_story_turns
@@ -505,7 +704,12 @@ class AdventureSession:
 
         # Setup TheaterManager workspace populated from adventure lore and references
         self.theaters_root = THEATERS_DIR / f"_temp_runner_{self.session_id}"
-        self.theater_manager = _RunnerTheaterManager(self.theaters_root, planner_model)
+        self.theater_manager = _RunnerTheaterManager(
+            self.theaters_root,
+            responder_override=responder_model,
+            planner_override=planner_model,
+            recorder_override=recorder_model,
+        )
 
         self._init_components()
 
@@ -515,8 +719,12 @@ class AdventureSession:
 
         self.agent_model = self.agent_model_override or default_text_model()
         self.config.setdefault("live_agent", {})["model_id"] = self.agent_model
-        if self.planner_model_override:
-            _override_story_models(self.config, self.planner_model_override)
+        _override_story_models(
+            self.config,
+            responder_model=self.responder_model_override,
+            planner_model=self.planner_model_override,
+            recorder_model=self.recorder_model_override,
+        )
 
         self._populate_theater_workspace()
 
@@ -539,6 +747,7 @@ class AdventureSession:
             str(sp_config.get("text_provider", "gemini-3")),
             {"model": responder_model},
         )
+        self.text_provider_telemetry = _RecordingTextResponseProvider(story_planning_text_provider)
         import object_registry
 
         story_planning_decision_provider = object_registry.decision_provider
@@ -555,7 +764,7 @@ class AdventureSession:
             StoryTool(
                 theater, lore_library=LoreLibrary(theater),
                 canvas_manager=canvas_manager,
-                text_response_provider=story_planning_text_provider,
+                text_response_provider=self.text_provider_telemetry,
                 reference_manager=reference_manager,
                 decision_provider=story_planning_decision_provider,
             )
@@ -1357,7 +1566,7 @@ class AutoplayLogger:
         thought: str,
         action: str,
         turn_result: Dict[str, Any],
-        state_after: Dict[str, Any],
+        state_after: Dict[str, Any], metrics: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Incrementally append a completed turn to the log file."""
         turn_record = {
@@ -1366,7 +1575,7 @@ class AutoplayLogger:
             "thought": thought,
             "action": action,
             "turn": turn_result,
-            "game": state_after.get("game"),
+            "game": state_after.get("game"), "metrics": metrics,
         }
         self.turns_data.append(turn_record)
 
@@ -1402,6 +1611,23 @@ class AutoplayLogger:
         ] if stickies else ["  *(None)*"]
         sticky_str = "\n".join(sticky_lines)
 
+        metrics_lines: list[str] = []
+        if metrics is not None:
+            hit_pct = _cache_hit_pct(int(metrics["cached_tokens"]), int(metrics["prompt_tokens"]))
+            metrics_lines = [
+                "**Latency & Token Telemetry**:",
+                f"- **Total**: `{metrics['total_s']:.2f}s` (decide: `{metrics['autoplay_decide_s']:.2f}s`, turn: `{metrics['turn_s']:.2f}s`)",
+                f"- **Tokens**: prompt `{metrics['prompt_tokens']}`, cached `{metrics['cached_tokens']}` (`{hit_pct:.1f}%`), thoughts `{metrics['thought_tokens']}`, output `{metrics['output_tokens']}`",
+            ]
+            for call in metrics.get("text_calls") or []:
+                call_hit = _cache_hit_pct(int(call["cached_tokens"]), int(call["prompt_tokens"]))
+                metrics_lines.append(
+                    f"  - `{call['role']}` (`{call['model']}`): `{call['elapsed_s']:.2f}s` — "
+                    f"prompt `{call['prompt_tokens']}`, cached `{call['cached_tokens']}` (`{call_hit:.1f}%`), "
+                    f"thoughts `{call['thought_tokens']}`, output `{call['output_tokens']}`"
+                )
+            metrics_lines.append("")
+
         turn_md = [
             f"### Turn {turn_index}",
             f"- **Timestamp**: `{turn_record['timestamp']}`",
@@ -1420,6 +1646,7 @@ class AutoplayLogger:
             "**Active Sticky Notes**:",
             sticky_str,
             "",
+            *metrics_lines,
             "---",
             "",
         ]
@@ -1440,6 +1667,34 @@ class AutoplayLogger:
         ] if stickies else ["- None"]
         sticky_str = "\n".join(sticky_lines)
 
+        summary_metrics = _summarize_autoplay_metrics(self.turns_data)
+        turn_lat = summary_metrics["turn_latency"]
+        total_lat = summary_metrics["total_latency"]
+        decide_lat = summary_metrics["autoplay_decide_latency"]
+        role_rows: list[str] = []
+        for role, stats in summary_metrics["by_role"].items():
+            role_rows.append(
+                f"| `{role}` | {stats['calls']} | {stats['mean_latency_s']:.2f}s | {stats['max_latency_s']:.2f}s | "
+                f"{stats['prompt_tokens']} | {stats['cached_tokens']} | {stats['cache_hit_pct']:.1f}% | "
+                f"{stats['thought_tokens']} | {stats['output_tokens']} |"
+            )
+        role_table = (
+            [
+                "| Role | Calls | Mean Lat | Max Lat | Prompt | Cached | Hit % | Thoughts | Output |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+                *role_rows,
+                "",
+            ]
+            if role_rows
+            else []
+        )
+        summary_lines = [
+            f"- **Turn Latency**: mean `{turn_lat['mean_s']:.2f}s`, median `{turn_lat['median_s']:.2f}s`, p95 `{turn_lat['p95_s']:.2f}s`, min `{turn_lat['min_s']:.2f}s`, max `{turn_lat['max_s']:.2f}s`",
+            f"- **Total Latency (incl. decide)**: mean `{total_lat['mean_s']:.2f}s`, median `{total_lat['median_s']:.2f}s`, p95 `{total_lat['p95_s']:.2f}s`, max `{total_lat['max_s']:.2f}s` (decide mean `{decide_lat['mean_s']:.2f}s`)",
+            f"- **Text Tokens**: prompt `{summary_metrics['prompt_tokens']}`, cached `{summary_metrics['cached_tokens']}` (`{summary_metrics['cache_hit_pct']:.1f}%`), thoughts `{summary_metrics['thought_tokens']}`, output `{summary_metrics['output_tokens']}`",
+            "",
+            *role_table,
+        ]
         status_str = "Interrupted by user" if interrupted else "Completed successfully"
         summary_md = [
             "## Autoplay Session Summary",
@@ -1447,6 +1702,7 @@ class AutoplayLogger:
             f"- **Status**: {status_str}",
             f"- **Completed Turns**: {len(self.turns_data)} / {self.max_turns}",
             f"- **Elapsed Time**: {elapsed:.1f} seconds",
+            *summary_lines,
             "",
             "### Ending Sticky Notes",
             sticky_str,
@@ -1471,6 +1727,7 @@ class AutoplayLogger:
             "start_time": datetime.fromtimestamp(self.start_time, timezone.utc).isoformat(),
             "interrupted": interrupted,
             "turns": self.turns_data,
+            "summary_metrics": _summarize_autoplay_metrics(self.turns_data),
             "final_state": final_state or {},
         }
         self.path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -1537,6 +1794,8 @@ def run_autoplay(
             current_state = session.get_state()
 
             # Determine player action
+            session.text_provider_telemetry.drain_calls()
+            decide_started = time.perf_counter()
             if turn_idx == 1 and initial_action:
                 thought = "Using initial action supplied via command line."
                 action = initial_action
@@ -1548,6 +1807,7 @@ def run_autoplay(
                     history=session.history,
                     turn_index=turn_idx,
                 )
+            decide_s = time.perf_counter() - decide_started
 
             print(f"\n>>> [Turn {turn_idx}/{max_turns}]")
             if thought:
@@ -1556,6 +1816,7 @@ def run_autoplay(
             print("\n[Thinking & Planning...]")
 
             # Attempt turn with retry logic for transient API or rate limit errors
+            turn_started = time.perf_counter()
             max_turn_retries = 3
             res: Dict[str, Any] = {}
             for attempt in range(1, max_turn_retries + 1):
@@ -1577,9 +1838,26 @@ def run_autoplay(
                     print(f"\n[Turn {turn_idx}] Attempt {attempt} failed ({err_msg[:100]}...). Retrying in {backoff:.1f}s...")
                     time.sleep(backoff)
 
+            turn_s = time.perf_counter() - turn_started
+            text_calls = session.text_provider_telemetry.drain_calls()
+            turn_metrics: dict[str, Any] = {
+                "autoplay_decide_s": round(decide_s, 3),
+                "turn_s": round(turn_s, 3),
+                "total_s": round(decide_s + turn_s, 3),
+                "text_calls": text_calls,
+                "prompt_tokens": sum(int(call["prompt_tokens"]) for call in text_calls),
+                "cached_tokens": sum(int(call["cached_tokens"]) for call in text_calls),
+                "thought_tokens": sum(int(call["thought_tokens"]) for call in text_calls),
+                "output_tokens": sum(int(call["output_tokens"]) for call in text_calls),
+            }
+            for line in _format_turn_metrics_lines(turn_idx, max_turns, turn_metrics):
+                print(line)
+
             if "error" in res:
                 print(f"\n[Error on Turn {turn_idx}]: {res['error']}")
-                logger_inst.log_turn(turn_idx, thought, action, {"error": res["error"]}, current_state)
+                logger_inst.log_turn(
+                    turn_idx, thought, action, {"error": res["error"]}, current_state, metrics=turn_metrics
+                )
                 break
 
             turn = res["turn"]
@@ -1592,6 +1870,7 @@ def run_autoplay(
                 action=action,
                 turn_result=turn,
                 state_after=state_after,
+                metrics=turn_metrics,
             )
 
             if turn.get("planning_completed") is False:
@@ -1608,9 +1887,28 @@ def run_autoplay(
         final_state = session.get_state()
         logger_inst.finalize(final_state, interrupted=interrupted)
 
+    summary_metrics = _summarize_autoplay_metrics(logger_inst.turns_data)
+    turn_lat = summary_metrics["turn_latency"]
+    total_lat = summary_metrics["total_latency"]
     print("\n========================================================")
     print("  AUTOPLAY FINISHED")
     print(f"  Completed Turns: {len(logger_inst.turns_data)} / {max_turns}")
+    print(
+        f"  Turn Latency: mean={turn_lat['mean_s']:.2f}s median={turn_lat['median_s']:.2f}s "
+        f"p95={turn_lat['p95_s']:.2f}s max={turn_lat['max_s']:.2f}s "
+        f"(total mean={total_lat['mean_s']:.2f}s)"
+    )
+    print(
+        f"  Text Tokens: prompt={summary_metrics['prompt_tokens']} "
+        f"cached={summary_metrics['cached_tokens']} ({summary_metrics['cache_hit_pct']:.1f}%) "
+        f"thoughts={summary_metrics['thought_tokens']} out={summary_metrics['output_tokens']}"
+    )
+    for role, stats in summary_metrics["by_role"].items():
+        print(
+            f"    - {role}: calls={stats['calls']} mean={stats['mean_latency_s']:.2f}s "
+            f"max={stats['max_latency_s']:.2f}s prompt={stats['prompt_tokens']} "
+            f"cached={stats['cached_tokens']} ({stats['cache_hit_pct']:.1f}%)"
+        )
     print(f"  Log File Saved: {logger_inst.path}")
     print("========================================================\n")
 
@@ -1619,6 +1917,7 @@ def run_autoplay(
         "turns_completed": len(logger_inst.turns_data),
         "max_turns": max_turns,
         "interrupted": interrupted,
+        "summary_metrics": summary_metrics,
         "final_state": final_state,
     }
 
@@ -1630,8 +1929,10 @@ def run_autoplay(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Local Adventure Runner for narrative consistency testing.")
     parser.add_argument("--adventure", default="example_adventure", help="Adventure folder name or path.")
-    parser.add_argument("--agent-model", help="Override the app story text model for the text agent.")
-    parser.add_argument("--planner-model", help="Override the configured story responder and planner models.")
+    parser.add_argument("--agent-model", help="Override the text agent model (defaults to app.yaml).")
+    parser.add_argument("--responder-model", help="Override only story_planning.responder_model.")
+    parser.add_argument("--planner-model", help="Override only story_planning.planner_model and deep_planning.model.")
+    parser.add_argument("--recorder-model", help="Override only story_planning.recorder_model.")
     parser.add_argument("--nodes", type=int, default=3, help="Nodes ahead buffer.")
     parser.add_argument("--smoke", action="store_true", help="Run a single automated smoke action and exit.")
     parser.add_argument("--action", default="", help="Optional single action to execute.")
@@ -1699,6 +2000,8 @@ def main() -> int:
             adventure_id_or_path=args.adventure,
             agent_model=args.agent_model,
             planner_model=args.planner_model,
+            responder_model=args.responder_model,
+            recorder_model=args.recorder_model,
             nodes_ahead=args.nodes,
         )
     except Exception as e:

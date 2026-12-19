@@ -198,25 +198,41 @@ def test_game_narration_finishes_before_return_and_state_serializes(sample_adven
 
 
 def test_runner_follows_app_story_models_and_respects_overrides(sample_adventure: Path) -> None:
-    config = {"story_planning": {"responder_model": "test-response", "planner_model": "test-plan"}}
+    config = {
+        "interactive_canvas": {"model": "test-canvas"},
+        "story_planning": {"responder_model": "test-response", "planner_model": "test-plan"},
+    }
     with (
         patch.object(adventure_runner, "get_app_config", return_value=config),
         patch("utils.config_loader.get_app_config", return_value=config),
     ):
         session = AdventureSession(str(sample_adventure))
         try:
-            assert session.agent.model.model == "test-response"
+            assert session.agent.model.model == "test-plan"
             assert session.story_tool.response_module.responder_model == "test-response"
             assert session.story_tool.planning_module.deep_planner_model == session.planner_model == "test-plan"
-            assert AutoPlayer().model == "test-response"
+            assert AutoPlayer().model == "test-plan"
         finally:
             session.cleanup()
-        session = AdventureSession(str(sample_adventure), agent_model="agent-override", planner_model="plan-override")
+        session = AdventureSession(
+            str(sample_adventure),
+            agent_model="agent-override",
+            planner_model="plan-override",
+            responder_model="resp-override",
+            recorder_model="rec-override",
+        )
         try:
             assert session.agent.model.model == "agent-override"
-            assert session.story_tool.response_module.responder_model == "plan-override"
+            assert session.story_tool.response_module.responder_model == "resp-override"
             assert session.story_tool.planning_module.deep_planner_model == session.planner_model == "plan-override"
+            assert session.story_tool.recorder_module.model == "rec-override"
             assert AutoPlayer(model="player-override").model == "player-override"
+        finally:
+            session.cleanup()
+        session = AdventureSession(str(sample_adventure), planner_model="plan-only")
+        try:
+            assert session.story_tool.response_module.responder_model == "test-response"
+            assert session.story_tool.planning_module.deep_planner_model == session.planner_model == "plan-only"
         finally:
             session.cleanup()
 
@@ -1152,3 +1168,84 @@ def test_adventure_lab_game_moves_and_reset(
         for session in server._adventure_runner_sessions.values():
             session.cleanup()
         client.close()
+
+
+def test_recording_text_response_provider_and_autoplay_metrics(tmp_path):
+    from providers.text_response_provider import TextResponseProvider
+    from testlab.labs.adventure_runner import (
+        _RecordingTextResponseProvider,
+        _summarize_autoplay_metrics,
+    )
+
+    class StubProvider(TextResponseProvider):
+        id = "stub"
+        display_name = "Stub"
+        model = "gemini-4-helium"
+
+        def generate(self, request: TextResponseRequest) -> TextResponseResult:
+            return TextResponseResult(
+                text="ok",
+                provider=self.id,
+                model=request.model or self.model,
+                usage={
+                    "prompt_token_count": 5000,
+                    "cached_content_token_count": 3000,
+                    "thoughts_token_count": 400,
+                    "candidates_token_count": 120,
+                },
+            )
+
+    recorder = _RecordingTextResponseProvider(StubProvider())
+    recorder.generate(
+        TextResponseRequest(
+            prompt="prefix body",
+            model="gemini-4-helium",
+            cache_key="responder:test_session",
+            cache_prefix="prefix",
+        )
+    )
+    calls = recorder.drain_calls()
+    assert len(calls) == 1
+    assert calls[0]["role"] == "responder"
+    assert calls[0]["model"] == "gemini-4-helium"
+    assert calls[0]["prompt_tokens"] == 5000
+    assert calls[0]["cached_tokens"] == 3000
+    assert calls[0]["thought_tokens"] == 400
+    assert calls[0]["output_tokens"] == 120
+    assert recorder.drain_calls() == []
+
+    metrics = {
+        "autoplay_decide_s": 1.2,
+        "turn_s": 8.4,
+        "total_s": 9.6,
+        "text_calls": calls,
+        "prompt_tokens": 5000,
+        "cached_tokens": 3000,
+        "thought_tokens": 400,
+        "output_tokens": 120,
+    }
+    log_json = tmp_path / "metrics.json"
+    autoplay_logger = AutoplayLogger(
+        adventure_id="test_adv",
+        adventure_title="Test Adventure",
+        session_id="sess_1",
+        instructions="explore",
+        agent_model="gemini-3.5-flash-lite",
+        planner_model="gemini-3.5-flash-lite",
+        autoplay_model="gemini-3.5-flash-lite",
+        max_turns=1,
+        log_path=log_json,
+    )
+    autoplay_logger.start_log({})
+    autoplay_logger.log_turn(1, "look", "I look around.", {"narration": "Dark hall."}, {}, metrics=metrics)
+    autoplay_logger.finalize({})
+
+    payload = json.loads(log_json.read_text(encoding="utf-8"))
+    assert payload["turns"][0]["metrics"]["turn_s"] == 8.4
+    summary = payload["summary_metrics"]
+    assert summary == _summarize_autoplay_metrics(payload["turns"])
+    assert summary["prompt_tokens"] == 5000
+    assert summary["cached_tokens"] == 3000
+    assert summary["cache_hit_pct"] == 60.0
+    assert summary["turn_latency"]["mean_s"] == 8.4
+    assert summary["by_role"]["responder"]["cache_hit_pct"] == 60.0

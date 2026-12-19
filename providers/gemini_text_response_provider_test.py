@@ -297,6 +297,70 @@ def test_gemini_text_provider_skips_cache_below_min_chars():
     assert client.models.last_kwargs["config"].cached_content is None
 
 
+def test_gemini_text_provider_skips_explicit_cache_for_helium():
+    client = DummyClient()
+    provider = GeminiTextResponseProvider(client=client, min_cache_chars=10)
+    prefix = "shared history prefix. "
+    prompt = f"{prefix}\n\nturn 1"
+    req = TextResponseRequest(
+        prompt=prompt,
+        model="gemini-4-helium",
+        system_instruction="system guide",
+        cache_key="responder:t1",
+        cache_prefix=prefix,
+    )
+
+    provider.generate(req)
+
+    assert client.caches.created == []
+    assert client.models.last_kwargs["model"] == "gemini-4-helium"
+    assert client.models.last_kwargs["contents"] == prompt
+    assert client.models.last_kwargs["config"].system_instruction == "system guide"
+    assert client.models.last_kwargs["config"].cached_content is None
+
+
+def test_gemini_text_provider_routes_helium_to_api_key_client_and_json_schema():
+    vertex_client = DummyClient()
+    api_key_client = DummyClient()
+    api_key_client.models.generate_content = lambda **kwargs: (
+        setattr(api_key_client.models, "last_kwargs", kwargs)
+        or DummyTextResponse(text='{"title": "Crystal Vault", "danger_level": 2, "tags": []}')
+    )
+    provider = GeminiTextResponseProvider(
+        model="gemini-3.5-flash-lite",
+        client=vertex_client,
+        api_key_client=api_key_client,
+    )
+
+    result = provider.generate(TextResponseRequest(
+        prompt="Summarize",
+        model="gemini-4-helium",
+        response_schema=AdventureSummary,
+    ))
+
+    assert vertex_client.models.last_kwargs is None
+    kwargs = api_key_client.models.last_kwargs
+    assert kwargs["model"] == "gemini-4-helium"
+    assert kwargs["config"].response_schema is None
+    assert kwargs["config"].response_json_schema == AdventureSummary.model_json_schema()
+    assert result.parsed == AdventureSummary(title="Crystal Vault", danger_level=2, tags=[])
+
+    provider.generate(TextResponseRequest(prompt="Planner call", model="gemini-3.5-flash-lite"))
+    assert vertex_client.models.last_kwargs["model"] == "gemini-3.5-flash-lite"
+
+
+def test_gemini_text_provider_requires_api_key_for_helium_on_vertex(monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-vertex-project")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    with patch("providers.gemini_text_response_provider.genai.Client") as mock_client:
+        mock_client.return_value = DummyClient()
+        provider = GeminiTextResponseProvider(model="gemini-3.5-flash-lite")
+
+    with pytest.raises(TextResponseProviderError, match="GEMINI_API_KEY or GOOGLE_API_KEY is required"):
+        provider.generate(TextResponseRequest(prompt="Hello", model="gemini-4-helium"))
+
+
 def test_gemini_text_provider_creates_reuses_refreshes_and_deletes_explicit_cache():
     client = DummyClient()
     provider = GeminiTextResponseProvider(
