@@ -5,7 +5,6 @@ import UIKit
 
 @main
 struct NarratronApp: App {
-    @UIApplicationDelegateAdaptor(NarratronAppDelegate.self) private var appDelegate
     @State private var sessionStore: NarratronSessionStore
     @State private var storeKitCredits: StoreKitCreditStore
     @State private var pendingTheaterRoute: TheaterRoute?
@@ -23,6 +22,13 @@ struct NarratronApp: App {
                 storeKitCredits: storeKitCredits,
                 pendingTheaterRoute: $pendingTheaterRoute
             )
+            #if compiler(>=6.4)
+            .background {
+                if #available(iOS 27.0, *) {
+                    ExternalStageAccessory().allowsHitTesting(false)
+                }
+            }
+            #endif
             .preferredColorScheme(.dark)
             .tint(NarratronTheme.goldAccent)
             .onOpenURL { url in
@@ -118,23 +124,41 @@ struct RootContentView: View {
     }
 }
 
-final class NarratronAppDelegate: NSObject, UIApplicationDelegate {
-    func application(
-        _ application: UIApplication,
-        configurationForConnecting connectingSceneSession: UISceneSession,
-        options: UIScene.ConnectionOptions
-    ) -> UISceneConfiguration {
-        if connectingSceneSession.role == .windowExternalDisplayNonInteractive {
-            let config = UISceneConfiguration(
-                name: "External Display Stage",
-                sessionRole: connectingSceneSession.role
+// iOS 26 and earlier discover the same scene delegate through Info.plist.
+#if compiler(>=6.4)
+@available(iOS 27.0, *)
+private struct ExternalStageAccessory: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> RegistrationController {
+        RegistrationController()
+    }
+
+    func updateUIViewController(_ controller: RegistrationController, context: Context) {}
+
+    static func dismantleUIViewController(_ controller: RegistrationController, coordinator: Void) {
+        controller.unregisterExternalStage()
+    }
+
+    final class RegistrationController: UIViewController {
+        private var registration: UISceneAccessoryRegistration?
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            let configuration = UISceneConfiguration(
+                name: nil,
+                sessionRole: .windowExternalDisplayNonInteractive
             )
-            config.delegateClass = ExternalDisplaySceneDelegate.self
-            return config
+            configuration.delegateClass = ExternalDisplaySceneDelegate.self
+            registration = registerSceneAccessory(.externalNonInteractive(sceneConfiguration: configuration))
         }
-        return UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
+
+        func unregisterExternalStage() {
+            guard let registration else { return }
+            unregisterSceneAccessory(registration)
+            self.registration = nil
+        }
     }
 }
+#endif
 
 @MainActor
 final class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
