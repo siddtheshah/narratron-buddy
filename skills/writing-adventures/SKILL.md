@@ -288,7 +288,7 @@ Every adventure requires `RESPONDER.md`, `PLANNER.md`, and `RECORDER.md` at the 
 `StoryInputGatheringCycle` batches accepted spoken actions and committed game receipts before the foreground worker runs `StoryGameModule`, `StoryResponderModule`, and `StoryRecorderModule`. `BackgroundPlanning` runs independently on a durable stream of accepted player intentions, committed game actions, generated responses, and recorded outcomes. Treat an initial Player Action event as unresolved intent: research and prepare, but await the separate Responder Response or committed game event before committing costs, clocks, or consequences. Never count the two events as two player actions.
 
 #### Open Knowledge Format (OKF) Lore Frontmatter
-Shared lore documents (prefer `.md`) may include a leading YAML frontmatter block parsed by `LoreLibrary`. Frontmatter fields are indexed for TF-IDF search and shown as compact summaries (`[type] Title — description (tags: ...)`) to decision-model selectors and search results, while stripped from full document excerpts returned to models:
+Shared lore documents (prefer `.md`) may include a leading YAML frontmatter block parsed by `LoreLibrary`. Frontmatter is omitted from the TF-IDF search corpus (which indexes only the document body), shown as compact summaries (`[type] Title — description (tags: ...)`) to decision-model selectors and search results, and stripped from full document excerpts returned to models:
 
 ```markdown
 ---
