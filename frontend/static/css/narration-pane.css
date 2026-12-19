@@ -82,8 +82,28 @@
     max-width: 100%;
 }
 
+@keyframes scene-reveal-fade-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
 .scene-reveal-hidden {
     visibility: hidden;
+    opacity: 0;
+}
+
+.scene-reveal-visible {
+    animation: scene-reveal-fade-in 140ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .scene-reveal-visible {
+        animation: none;
+    }
 }
 
 .narration,

@@ -844,13 +844,13 @@ test('canvas narration and dialogue text positions remain stable throughout mult
     readonly bubble2: RectSnapshot;
     readonly speaker1: RectSnapshot;
     readonly speaker2: RectSnapshot;
-    readonly firstChar: RectSnapshot;
-    readonly midChar: RectSnapshot;
-    readonly lastChar: RectSnapshot;
+    readonly firstWord: RectSnapshot;
+    readonly midWord: RectSnapshot;
+    readonly lastWord: RectSnapshot;
     readonly speaker1Visibility: string;
     readonly speaker2Visibility: string;
-    readonly hiddenCharCount: number;
-    readonly totalCharCount: number;
+    readonly hiddenWordCount: number;
+    readonly totalWordCount: number;
   }
 
   const readGeometry = (): Promise<RevealGeometrySnapshot> =>
@@ -871,9 +871,9 @@ test('canvas narration and dialogue text positions remain stable throughout mult
       const bubble2 = bubbles[1];
       const speaker1 = bubble1.querySelector('.scene-dialogue-speaker')!;
       const speaker2 = bubble2.querySelector('.scene-dialogue-speaker')!;
-      const bubble1Chars = bubble1.querySelectorAll('.scene-reveal-char');
-      const allRevealTargets = overlay.querySelectorAll('.scene-reveal-char, .text-span .char, .text-span .whitespace');
-      const hiddenChars = overlay.querySelectorAll('.scene-dialogue-text .scene-reveal-hidden');
+      const bubble1Words = bubble1.querySelectorAll('.scene-reveal-word');
+      const allRevealTargets = overlay.querySelectorAll('.scene-reveal-word, .text-span .word, .text-span .char');
+      const hiddenWords = overlay.querySelectorAll('.scene-dialogue-text .scene-reveal-hidden');
 
       return {
         overlay: toRect(overlay),
@@ -882,13 +882,13 @@ test('canvas narration and dialogue text positions remain stable throughout mult
         bubble2: toRect(bubble2),
         speaker1: toRect(speaker1),
         speaker2: toRect(speaker2),
-        firstChar: toRect(bubble1Chars[0]),
-        midChar: toRect(bubble1Chars[Math.floor(bubble1Chars.length / 2)]),
-        lastChar: toRect(bubble1Chars[bubble1Chars.length - 1]),
+        firstWord: toRect(bubble1Words[0]),
+        midWord: toRect(bubble1Words[Math.floor(bubble1Words.length / 2)]),
+        lastWord: toRect(bubble1Words[bubble1Words.length - 1]),
         speaker1Visibility: getComputedStyle(speaker1).visibility,
         speaker2Visibility: getComputedStyle(speaker2).visibility,
-        hiddenCharCount: hiddenChars.length,
-        totalCharCount: allRevealTargets.length,
+        hiddenWordCount: hiddenWords.length,
+        totalWordCount: allRevealTargets.length,
       };
     });
 
@@ -915,23 +915,23 @@ test('canvas narration and dialogue text positions remain stable throughout mult
 
   const initial = await readGeometry();
   // Verify the long sentence actually wraps across multiple lines and reveal is still in progress.
-  expect(initial.lastChar.top).toBeGreaterThan(initial.firstChar.top + 10);
-  expect(initial.hiddenCharCount).toBeGreaterThan(0);
+  expect(initial.lastWord.top).toBeGreaterThan(initial.firstWord.top + 10);
+  expect(initial.hiddenWordCount).toBeGreaterThan(0);
   expect(initial.speaker1Visibility).toBe('visible');
   expect(initial.speaker2Visibility).toBe('hidden');
 
   // Sample geometry partway through the reveal.
   await expect
-    .poll(async () => (await readGeometry()).hiddenCharCount, { timeout: 6000 })
-    .toBeLessThan(initial.hiddenCharCount);
+    .poll(async () => (await readGeometry()).hiddenWordCount, { timeout: 6000 })
+    .toBeLessThan(initial.hiddenWordCount);
   const midReveal = await readGeometry();
 
-  // Wait until all characters and the second speaker are revealed.
+  // Wait until all words and the second speaker are revealed.
   await expect
     .poll(
       async () => {
         const snap = await readGeometry();
-        return snap.hiddenCharCount === 0 && snap.speaker2Visibility === 'visible';
+        return snap.hiddenWordCount === 0 && snap.speaker2Visibility === 'visible';
       },
       { timeout: 10000 },
     )
@@ -952,9 +952,9 @@ test('canvas narration and dialogue text positions remain stable throughout mult
     expectSameRect(`${phase}.bubble2`, snapshot.bubble2, initial.bubble2);
     expectSameRect(`${phase}.speaker1`, snapshot.speaker1, initial.speaker1);
     expectSameRect(`${phase}.speaker2`, snapshot.speaker2, initial.speaker2);
-    expectSameRect(`${phase}.firstChar`, snapshot.firstChar, initial.firstChar);
-    expectSameRect(`${phase}.midChar`, snapshot.midChar, initial.midChar);
-    expectSameRect(`${phase}.lastChar`, snapshot.lastChar, initial.lastChar);
+    expectSameRect(`${phase}.firstWord`, snapshot.firstWord, initial.firstWord);
+    expectSameRect(`${phase}.midWord`, snapshot.midWord, initial.midWord);
+    expectSameRect(`${phase}.lastWord`, snapshot.lastWord, initial.lastWord);
   }
 });
 

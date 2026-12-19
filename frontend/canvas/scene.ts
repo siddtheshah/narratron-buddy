@@ -277,13 +277,17 @@ export function createCanvasScene(options: CreateCanvasSceneOptions): CanvasScen
     }
   }
 
+  const DIALOGUE_WORD_REVEAL_DELAY_MS = 95;
+
   function hideRevealElement(element: HTMLElement): void {
+    element.classList.remove('scene-reveal-visible');
     element.classList.add('scene-reveal-hidden');
     element.style.visibility = 'hidden';
   }
 
   function showRevealElement(element: HTMLElement): void {
     element.classList.remove('scene-reveal-hidden');
+    element.classList.add('scene-reveal-visible');
     element.style.visibility = '';
   }
 
@@ -292,9 +296,11 @@ export function createCanvasScene(options: CreateCanvasSceneOptions): CanvasScen
       spanEl.textContent = span.text;
       applySplittingIfAvailable(spanEl);
       if (spanEl.classList.contains('splitting')) {
-        const splitTargets = Array.from(
-          spanEl.querySelectorAll<HTMLElement>('.char, .whitespace'),
-        );
+        const splitWords = Array.from(spanEl.querySelectorAll<HTMLElement>('.word'));
+        const splitTargets =
+          splitWords.length > 0
+            ? splitWords
+            : Array.from(spanEl.querySelectorAll<HTMLElement>('.char'));
         for (const target of splitTargets) {
           hideRevealElement(target);
         }
@@ -304,13 +310,18 @@ export function createCanvasScene(options: CreateCanvasSceneOptions): CanvasScen
     }
 
     const targets: HTMLElement[] = [];
-    for (const character of Array.from(span.text)) {
-      const charEl = document.createElement('span');
-      charEl.className = 'scene-reveal-char';
-      charEl.textContent = character;
-      hideRevealElement(charEl);
-      spanEl.appendChild(charEl);
-      targets.push(charEl);
+    for (const token of span.text.split(/(\s+)/)) {
+      if (!token) continue;
+      if (/^\s+$/.test(token)) {
+        spanEl.appendChild(document.createTextNode(token));
+        continue;
+      }
+      const wordEl = document.createElement('span');
+      wordEl.className = 'scene-reveal-word';
+      wordEl.textContent = token;
+      hideRevealElement(wordEl);
+      spanEl.appendChild(wordEl);
+      targets.push(wordEl);
     }
     return targets;
   }
@@ -361,7 +372,7 @@ export function createCanvasScene(options: CreateCanvasSceneOptions): CanvasScen
       sceneDialogueOverlay.appendChild(caption);
     }
 
-    // Pre-mount all dialogue bubbles and characters upfront so the overlay,
+    // Pre-mount all dialogue bubbles and words upfront so the overlay,
     // narration, and wrapped lines stay at their final positions during reveal.
     interface PendingDialogueReveal {
       readonly speaker: HTMLElement;
@@ -405,10 +416,11 @@ export function createCanvasScene(options: CreateCanvasSceneOptions): CanvasScen
         lineTargets.push(...buildRevealTargets(span, spanEl));
       }
 
-      const wordCount = item.text.trim().split(/\s+/).filter(Boolean).length;
-      const charCount = Math.max(Array.from(item.text).length, 1);
-      const delay = Math.round((wordCount * 1000) / (4.5 * charCount));
-      pendingReveals.push({ speaker, targets: lineTargets, delay });
+      pendingReveals.push({
+        speaker,
+        targets: lineTargets,
+        delay: DIALOGUE_WORD_REVEAL_DELAY_MS,
+      });
     }
 
     if (pendingReveals.length === 0) return;
