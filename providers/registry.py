@@ -227,6 +227,14 @@ _TEXT_RESPONSE_SPECS = (
         "status": "unconfigured",
         "notes": "Next-generation high-capability text generation model for comparison.",
     },
+    {
+        "id": "gemini-4-helium",
+        "name": "Gemini 4 Helium Text",
+        "model": "gemini-4-helium",
+        "model_options": ["gemini-4-helium"],
+        "status": "unconfigured",
+        "notes": "Gemini 4 Helium reasoning and planning text generation model.",
+    },
 )
 
 _SPEECH_SPECS = (
@@ -403,7 +411,7 @@ def list_text_response_provider_specs() -> list[dict[str, Any]]:
         or os.getenv("GOOGLE_API_KEY")
     )
     for spec in specs:
-        if spec["id"] in ("gemini-2-5", "gemini-3"):
+        if spec["id"] in ("gemini-2-5", "gemini-3", "gemini-4-helium"):
             spec["status"] = "available" if has_vertex else "unconfigured"
     return specs
 
@@ -419,6 +427,11 @@ def get_text_response_provider(provider_id: str, options: dict[str, Any] | None 
         provider = GeminiTextResponseProvider(model=str(options.get("model") or "gemini-3.8-flash"))
         provider.id = "gemini-3"
         provider.display_name = "Gemini 3 Flash Text"
+        return provider
+    if provider_id in ("gemini-4-helium", "gemini-4", "Gemini 4 Helium"):
+        provider = GeminiTextResponseProvider(model=str(options.get("model") or "gemini-4-helium"))
+        provider.id = "gemini-4-helium"
+        provider.display_name = "Gemini 4 Helium Text"
         return provider
 
     spec = next((item for item in _TEXT_RESPONSE_SPECS if item["id"] == provider_id), None)

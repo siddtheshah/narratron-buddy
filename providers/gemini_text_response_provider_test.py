@@ -150,6 +150,7 @@ def test_text_response_provider_registry(monkeypatch):
     specs = list_text_response_provider_specs()
     assert any(spec["id"] == "gemini-2-5" and spec["status"] == "available" for spec in specs)
     assert any(spec["id"] == "gemini-3" and spec["status"] == "available" for spec in specs)
+    assert any(spec["id"] == "gemini-4-helium" and spec["status"] == "available" for spec in specs)
 
     provider = get_text_response_provider("gemini-2-5", options={"model": "gemini-2.5-pro"})
     assert provider.model == "gemini-2.5-pro"
@@ -158,6 +159,11 @@ def test_text_response_provider_registry(monkeypatch):
     provider_3 = get_text_response_provider("gemini-3")
     assert provider_3.model == "gemini-3.8-flash"
     assert provider_3.id == "gemini-3"
+
+    provider_4 = get_text_response_provider("gemini-4-helium")
+    assert provider_4.model == "gemini-4-helium"
+    assert provider_4.id == "gemini-4-helium"
+    assert provider_4.display_name == "Gemini 4 Helium Text"
 
 
     with pytest.raises(TextResponseProviderError, match="Unknown text response provider: invalid_id"):
