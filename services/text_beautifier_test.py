@@ -231,6 +231,50 @@ class TestTextBeautifier(unittest.TestCase):
         self.assertNotIn("scintillate", ALLOWED_EFFECTS)
         self.assertIn("lacquer", ALLOWED_FONTS)
 
+    def test_apostrophes_do_not_split_words_into_quoted_spans(self) -> None:
+        self.mock_decision_provider.decide.return_value = DecisionResult(
+            provider="mock-dp",
+            model="gemini-decision-2",
+            answers={
+                "highlight_span": ChoiceAnswer(name="highlight_span", choice="span_1"),
+                "kinetic_effect": ChoiceAnswer(name="kinetic_effect", choice="glow"),
+                "display_font": ChoiceAnswer(name="display_font", choice="default"),
+            },
+        )
+
+        beautifier = TextBeautifier(decision_provider=self.mock_decision_provider)
+        input_text = (
+            "The warming amber light of Toby's annex radio hums to life. "
+            "Outside, the blizzard howls, but the young telegraph clerk's voice comes through clear."
+        )
+        spans = beautifier.beautify_text(input_text)
+
+        req: DecisionRequest = self.mock_decision_provider.decide.call_args[0][0]
+        self.assertNotIn('"\'s annex', req.input_text)
+        self.assertIn('- span_1: "The warming amber light of Toby\'s annex radio hums to life."', req.input_text)
+        self.assertIn('- span_4: "but the young telegraph clerk\'s voice comes through clear."', req.input_text)
+        self.assertEqual("".join(str(s["text"]) for s in spans), input_text)
+
+    def test_single_quoted_phrase_still_matches_with_internal_apostrophe(self) -> None:
+        self.mock_decision_provider.decide.return_value = DecisionResult(
+            provider="mock-dp",
+            model="gemini-decision-2",
+            answers={
+                "highlight_span": ChoiceAnswer(name="highlight_span", choice="span_2"),
+                "kinetic_effect": ChoiceAnswer(name="kinetic_effect", choice="wave"),
+                "display_font": ChoiceAnswer(name="display_font", choice="default"),
+            },
+        )
+
+        beautifier = TextBeautifier(decision_provider=self.mock_decision_provider)
+        input_text = "He whispered 'don't move' in the dark."
+        spans = beautifier.beautify_text(input_text)
+
+        self.assertEqual(len(spans), 3)
+        self.assertEqual(spans[1]["text"], "'don't move'")
+        self.assertEqual(spans[1]["effect"], "wave")
+        self.assertEqual("".join(str(s["text"]) for s in spans), input_text)
+
     def test_decision_provider_rejects_spans_exceeding_decision_provider_limit(self) -> None:
         beautifier = TextBeautifier(decision_provider=self.mock_decision_provider)
 

@@ -51,7 +51,7 @@
 /* 1. VIBRATE / SEISMIC TREMOR
    High-energy explosive impact, screaming, earthquake, terror */
 .text-effect-vibrate {
-  display: inline-block;
+  display: inline;
   animation: span-vibrate 0.1s linear infinite;
   text-shadow: 0 0 8px rgba(239, 68, 68, 0.7), 0 2px 4px rgba(0, 0, 0, 0.9);
 }
@@ -80,7 +80,7 @@
 /* 3. GLITCH / DIGITAL CORRUPTION
    Cybernetic anomalies, reality tears, dimensional rifts, eldritch glitches */
 .text-effect-glitch {
-  display: inline-block;
+  display: inline;
   position: relative;
   color: #f8fafc;
   text-shadow: 2px 0 #06b6d4, -2px 0 #ec4899;
@@ -115,7 +115,7 @@
 /* 4. FLAME / INFERNO
    Fiery rage, burning torch, hellfire, lava heat */
 .text-effect-flame {
-  display: inline-block;
+  display: inline;
   color: #fff7ed;
   text-shadow:
     0 0 4px #fbbf24,
@@ -157,9 +157,13 @@
 /* 5. PULSE / HEARTBEAT
    Ominous dread, suspense, ticking countdown, surging power */
 .text-effect-pulse {
-  display: inline-block;
+  display: inline;
   animation: span-pulse 1.3s ease-in-out infinite;
   text-shadow: 0 0 12px rgba(168, 85, 247, 0.8), 0 2px 4px rgba(0, 0, 0, 0.8);
+}
+
+.text-effect-pulse.splitting .word {
+  animation: span-pulse 1.3s ease-in-out infinite;
 }
 
 @keyframes span-pulse {
@@ -177,7 +181,7 @@
 /* 6. GLOW / RADIANCE
    Soft ethereal halos, sacred blessings, glowing runes */
 .text-effect-glow {
-  display: inline-block;
+  display: inline;
   color: #ffffff;
   text-shadow:
     0 0 8px rgba(147, 197, 253, 0.9),
@@ -203,7 +207,7 @@
 /* 7. WAVE / UNDULATION
    Eerie spirits, water currents, hypnotic sirens, ghostly drifting */
 .text-effect-wave {
-  display: inline-block;
+  display: inline;
 }
 
 .text-effect-wave.splitting .char {
@@ -221,7 +225,7 @@
 /* 8. DRIP / BLOOD OOZE
    Written in blood, sinister horror, dripping dread, visceral slaughter */
 .text-effect-drip {
-  display: inline-block;
+  display: inline;
   position: relative;
   color: #dc2626;
   text-shadow:
@@ -320,6 +324,7 @@
   .text-effect-vibrate.splitting .char,
   .text-effect-glitch.splitting .char,
   .text-effect-flame.splitting .char,
+  .text-effect-pulse.splitting .word,
   .text-effect-wave.splitting .char,
   .text-effect-drip.splitting .char,
   .text-effect-drip.splitting .char::after {

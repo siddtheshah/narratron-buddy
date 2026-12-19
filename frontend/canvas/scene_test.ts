@@ -997,3 +997,56 @@ test('reduced motion reveals all scene dialogue immediately without hidden revea
   expect(outcome.hiddenCount).toBe(0);
   expect(outcome.fullText).toEqual(['First line.', 'Second line.']);
 });
+
+test('styled narration spans flow inline without forcing block line breaks', async ({
+  canvas,
+  page,
+}) => {
+  const textEffectsCss = fs
+    .readFileSync(path.join(REPO_ROOT, 'frontend/static/css/text-effects.css'), 'utf8')
+    .replace(/@import\s+url\([^)]+\);/g, '');
+  await canvas.mount({
+    html: '<div id="narration-pane" style="width: 480px; font-size: 18px; line-height: 1.4;"></div>',
+  });
+  await page.addStyleTag({ content: textEffectsCss });
+
+  const outcome = await page.evaluate(async (sceneUrl: string) => {
+    const { createCanvasScene } = await window.__importModule<SceneModule>(sceneUrl);
+    const overlay = document.getElementById('narration-pane') as HTMLElement;
+    const scene = createCanvasScene({
+      narrationPane: { element: overlay, prepare: () => {} },
+    });
+
+    const prefix = 'The Bakelite selector clicks onto Channel 2 as ';
+    const highlighted =
+      'the warming amber light of the annex radio relay hums to life against the alpine blizzard';
+    const suffix = ' across the copper wire.';
+
+    scene.updateSceneDialogue(
+      [],
+      `${prefix}${highlighted}${suffix}`,
+      [
+        { text: prefix, effect: 'none', font: 'default' },
+        { text: highlighted, effect: 'glow', font: 'default' },
+        { text: suffix, effect: 'none', font: 'default' },
+      ],
+      1,
+    );
+
+    const spans = Array.from(overlay.querySelectorAll<HTMLElement>('.scene-description .text-span'));
+    const prefixRects = Array.from(spans[0].getClientRects());
+    const styledRects = Array.from(spans[1].getClientRects());
+    const lastPrefixLineTop = prefixRects[prefixRects.length - 1].top;
+    const firstStyledLineTop = styledRects[0].top;
+
+    return {
+      styledDisplay: window.getComputedStyle(spans[1]).display,
+      styledLineCount: styledRects.length,
+      sameLineDelta: Math.abs(firstStyledLineTop - lastPrefixLineTop),
+    };
+  }, SCENE_MODULE_URL);
+
+  expect(outcome.styledDisplay).toBe('inline');
+  expect(outcome.styledLineCount).toBeGreaterThan(1);
+  expect(outcome.sameLineDelta).toBeLessThanOrEqual(2);
+});

@@ -32,6 +32,7 @@ from components.story.story_response_module import (
     build_responder_turn_prompt,
     build_responder_instructions,
     build_story_context_prompt,
+    has_degenerate_unspaced_text,
 )
 
 
@@ -1481,6 +1482,69 @@ class TestStoryResponseLoreDecisionProvider(unittest.TestCase):
             "The iron portcullis crashes down behind you.",
             [{"speaker": "Mara", "text": "We have to find another exit!", "kind": "speech"}],
             sound_effect="heavy iron gate slamming shut",
+        )
+
+    def test_has_degenerate_unspaced_text_flags_glued_words_and_allows_normal_text(self) -> None:
+        glued = (
+            "TheBakeliteselectorclicksfirmlyontoChannel2asthewarmingamberlightofToby'sannex "
+            "radiorelayhums tolife."
+        )
+        self.assertTrue(has_degenerate_unspaced_text(glued))
+        self.assertFalse(
+            has_degenerate_unspaced_text(
+                "The Bakelite selector clicks firmly onto Channel 2 as Toby's radio hums to life."
+            )
+        )
+        self.assertFalse(
+            has_degenerate_unspaced_text(
+                "Check https://example.com/very/long/path/without/spaces/at/all/for/reference."
+            )
+        )
+        self.assertFalse(
+            has_degenerate_unspaced_text("雪に閉ざされたアルプスの信号所九番で電信機が鳴り響く。")
+        )
+
+    def test_resolve_user_action_retries_once_on_degenerate_unspaced_narration(self) -> None:
+        self.theater.config.return_value = {"story_planning": {"adventure_mode": True}}
+        module = StoryResponseModule(
+            theater=self.theater,
+            canvas_manager=self.canvas_manager,
+            lore_library=self.lore_library,
+            reference_manager=self.reference_manager,
+            text_response_provider=self.provider,
+            decision_provider=MagicMock(spec=DecisionProvider),
+        )
+        glued_result = TextResponseResult(
+            text="",
+            parsed={
+                "narration": "TheBakeliteselectorclicksfirmlyontoChannel2asthewarmingamberlightofToby'sannex radiorelayhums.",
+                "dialogue": [],
+                "manifested_characters": [],
+                "planning_signals": [],
+                "proposed_factual_changes": [],
+            },
+            provider="mock",
+            model="mock",
+        )
+        clean_result = TextResponseResult(
+            text="",
+            parsed={
+                "narration": "The Bakelite selector clicks firmly onto Channel 2 as Toby's annex radio relay hums.",
+                "dialogue": [],
+                "manifested_characters": [],
+                "planning_signals": [],
+                "proposed_factual_changes": [],
+            },
+            provider="mock",
+            model="mock",
+        )
+        self.provider.generate.side_effect = [glued_result, clean_result]
+
+        result = module._resolve_user_action("I switch to Channel 2.", publish=False)
+        self.assertEqual(self.provider.generate.call_count, 2)
+        self.assertEqual(
+            result["narration"],
+            "The Bakelite selector clicks firmly onto Channel 2 as Toby's annex radio relay hums.",
         )
 
 

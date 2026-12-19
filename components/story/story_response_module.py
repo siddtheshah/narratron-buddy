@@ -66,6 +66,24 @@ MAX_SOUND_EFFECT_CUE_CHARS = 200
 _SOUND_EFFECT_BRACKET_RE = re.compile(r"<([^<>]*)>")
 _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
 _SPACE_BEFORE_PUNCT_RE = re.compile(r"\s+([,.;:!?])")
+_ASCII_LETTER_RE = re.compile(r"[A-Za-z]")
+_DEGENERATE_UNSPACED_MIN_LETTERS = 35
+
+
+def has_degenerate_unspaced_text(text: str) -> bool:
+    """Return True when a single whitespace-free token contains an implausibly long run of ASCII letters."""
+    for token in text.split():
+        if "://" in token or "/" in token or "_" in token:
+            continue
+        if len(_ASCII_LETTER_RE.findall(token)) >= _DEGENERATE_UNSPACED_MIN_LETTERS:
+            return True
+    return False
+
+
+def _reaction_has_degenerate_spacing(reaction: SceneReaction) -> bool:
+    if has_degenerate_unspaced_text(reaction.narration):
+        return True
+    return any(has_degenerate_unspaced_text(line.text) for line in reaction.dialogue)
 
 
 def extract_sound_effect_cue(narration: str) -> tuple[str, str | None]:
@@ -1093,20 +1111,46 @@ class StoryResponseModule:
             provisional_roll is not None,
         )
         generation_started = time.perf_counter()
-        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="story-response")
-        pending = executor.submit(self.text_response_provider.generate, request)
-        try:
-            response = pending.result(timeout=self.user_action_timeout_seconds)
-        except (FutureTimeoutError, TimeoutError):
-            logger.warning("[StoryResponseModule] Generation timed out after %.3fs", time.perf_counter() - generation_started)
+        response = None
+        reaction: SceneReaction | None = None
+        for attempt in range(2):
+            remaining_timeout = self.user_action_timeout_seconds - (time.perf_counter() - generation_started)
+            if attempt > 0 and remaining_timeout <= 0:
+                break
+            executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="story-response")
+            pending = executor.submit(self.text_response_provider.generate, request)
+            try:
+                candidate_response = pending.result(timeout=max(0.0, remaining_timeout))
+            except (FutureTimeoutError, TimeoutError):
+                if attempt == 0:
+                    logger.warning(
+                        "[StoryResponseModule] Generation timed out after %.3fs",
+                        time.perf_counter() - generation_started,
+                    )
+                    return {"error": f"Story responder timed out after {self.user_action_timeout_seconds} seconds."}
+                logger.warning(
+                    "[StoryResponseModule] Spacing retry timed out after %.3fs; keeping initial response",
+                    time.perf_counter() - generation_started,
+                )
+                break
+            finally:
+                executor.shutdown(wait=False, cancel_futures=True)
+            # Validate fresh output directly; a late timed-out result cannot publish state.
+            candidate_reaction = (
+                SceneReaction.model_validate(candidate_response.parsed) if candidate_response.parsed is not None
+                else SceneReaction.model_validate_json(candidate_response.text)
+            )
+            response = candidate_response
+            reaction = candidate_reaction
+            if attempt == 0 and _reaction_has_degenerate_spacing(reaction):
+                logger.warning(
+                    "[StoryResponseModule] Detected degenerate unspaced text in response; retrying once (elapsed=%.3fs)",
+                    time.perf_counter() - generation_started,
+                )
+                continue
+            break
+        if response is None or reaction is None:
             return {"error": f"Story responder timed out after {self.user_action_timeout_seconds} seconds."}
-        finally:
-            executor.shutdown(wait=False, cancel_futures=True)
-        # Validate fresh output directly; a late timed-out result cannot publish state.
-        reaction = (
-            SceneReaction.model_validate(response.parsed) if response.parsed is not None
-            else SceneReaction.model_validate_json(response.text)
-        )
         if reaction.dice_used:
             if self._game_entry:
                 logger.warning(

@@ -78,8 +78,9 @@ def _generate_candidate_spans(text: str) -> list[_CandidateSpan]:
     candidates: list[_CandidateSpan] = []
 
     # 1. Look for uppercase phrases of 2+ words/letters, or quoted text
+    #    (ignoring apostrophes inside contractions and possessives).
     pattern = re.compile(
-        r'\b[A-Z]{2,}(?:\s+[A-Z]{2,})*[!?]*|"[^"\n]+"|\'[^\'\n]+\''
+        r'\b[A-Z]{2,}(?:\s+[A-Z]{2,})*[!?]*|"[^"\n]+"|(?<!\w)\'(?:[^\'\n]|(?<=\w)\'(?=\w))+\'(?!\w)'
     )
     matches: list[tuple[int, int]] = []
     for m in pattern.finditer(text):
