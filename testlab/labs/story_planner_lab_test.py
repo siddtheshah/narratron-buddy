@@ -2,18 +2,16 @@ from fastapi.testclient import TestClient
 import pytest
 
 from testlab.server import _story_planner_runs, app
-from components.story.story_handoffs import GameControlDecision
+from unittest.mock import MagicMock
+from providers.text_response_provider import TextResponseResult
 from components.story.story_session import StoryRole, StorySession
 
 pytestmark = pytest.mark.usefixtures("offline_lab_text_providers")
 
 
-def offline_recorder_and_planner(
+def offline_planner(
     session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "",
 ) -> str:
-    """Shared-session roles after the mocked responder: record nothing, plan nothing."""
-    if role == "recorder":
-        return GameControlDecision().model_dump_json()
     if role == "planner":
         return "No planning changes."
     raise AssertionError("The responder is mocked separately in this test.")
@@ -46,7 +44,11 @@ def test_story_planner_lab_routes_create_isolated_session() -> None:
     assert fetched.json()["id"] == payload["id"]
 
 
-def test_story_planner_lab_submits_action_and_records_event() -> None:
+def test_story_planner_lab_submits_action_and_records_event(offline_lab_text_providers: MagicMock) -> None:
+    offline_lab_text_providers.generate.side_effect = None
+    offline_lab_text_providers.generate.return_value = TextResponseResult(
+        text='{"updates":[],"reference_updates":[]}', provider="test", model="test",
+    )
     from unittest.mock import patch
 
     client = TestClient(app)
@@ -72,7 +74,7 @@ def test_story_planner_lab_submits_action_and_records_event() -> None:
             "components.story.story_response_module.StoryResponseModule._generate_response",
             return_value=mock_reaction,
         ) as mock_run,
-        patch.object(StorySession, "run", offline_recorder_and_planner),
+        patch.object(StorySession, "run", offline_planner),
     ):
         submitted = client.post(
             f"/api/story-planner/sessions/{session_id}/actions",

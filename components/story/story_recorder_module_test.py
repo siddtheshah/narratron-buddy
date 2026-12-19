@@ -10,10 +10,14 @@ from components.canvas_state import CanvasStateManager
 from components.lore_library import LoreLibrary
 from components.notepad import Notepad, NoteSnapshot
 from components.theater_manager import Theater
+from components.story.recorder_batch import FieldPatch, NotePatch, RecorderDecision
+from providers.decision_provider import ChoiceAnswer, DecisionProvider, DecisionResult
+from providers.text_response_provider import TextResponseProvider, TextResponseRequest, TextResponseResult
 from components.story.story_handoffs import GameControlDecision, NarrationRequest
 from components.story.story_recorder_module import (
     MAX_RECORDER_READ_LORE_CALLS_PER_RUN,
     MAX_RECORDER_SEARCH_LORE_CALLS_PER_RUN,
+    RecorderProviders,
     StoryRecorderModule,
 )
 from components.story.story_recording_journal import RecordingEvent, StoryRecordingJournal
@@ -162,7 +166,7 @@ def test_recording_ignores_narration_request_and_commits_facts(
         factual_updates={"Inventory": "Broken key"},
         narration_request=NarrationRequest(user_action="Narrate again", brief="The key breaks."),
     )
-    recorder = StoryRecorderModule(pad, journal)
+    recorder = StoryRecorderModule(pad, journal, providers=RecorderProviders(Mock(spec=TextResponseProvider), Mock(spec=DecisionProvider)))
     try:
         if saved:
             journal.enqueue(event)
@@ -293,7 +297,7 @@ def test_recorder_instructions_combine_source_template_and_pinned_recorder_md(
         )
         assert "# Recorder Work (record)" in turn_prompt
         assert "- [recorder] Location: Gate" in turn_prompt
-        assert "- [planner] Ambush: Wait" in turn_prompt
+        assert "Ambush" not in turn_prompt
     finally:
         journal.close()
 
@@ -337,5 +341,80 @@ def test_recorder_debug_logging(pad: Notepad, tmp_path: Path, caplog: pytest.Log
         assert "[StoryRecorderModule] Reconciled 1 update(s) for event response-1" in caplog.text
         assert "[StoryRecorderModule] Published recorded revision 1 for event response-1" in caplog.text
         assert "[StoryRecorderModule] Event response-1 already recorded at revision 1" in caplog.text
+    finally:
+        journal.close()
+
+
+def test_multi_note_batch_repairs_only_invalid_topic_and_preserves_fields(pad: Notepad, tmp_path: Path) -> None:
+    pad.configure_schema({
+        "Condition": {"owner": "recorder", "fields": {
+            "health": {"initial": "100", "description": "Health"},
+            "mood": {"initial": "alert", "description": "Mood"},
+        }},
+        **{f"Slot {i}": {"owner": "recorder", "initial": "empty"} for i in range(5)},
+        "Ambush": {"owner": "planner", "initial": "Wait for the fog"},
+    })
+    original = pad.snapshot()
+    journal = StoryRecordingJournal(tmp_path / "batch.sqlite")
+    text = Mock(spec=TextResponseProvider)
+    decisions = Mock(spec=DecisionProvider)
+    decisions.decide.return_value = DecisionResult(provider="test", model="test", answers={
+        "recorder_context_0": ChoiceAnswer(name="recorder_context_0", choice="plan Ambush"),
+    })
+    recorder = StoryRecorderModule(pad, journal, providers=RecorderProviders(text, decisions))
+
+    def generate(request: TextResponseRequest) -> TextResponseResult:
+        assert request.response_schema is RecorderDecision
+        assert "Wait for the fog" in request.prompt
+        assert original == pad.snapshot()
+        assert journal.recorder_decision("response-1") is None
+        if text.generate.call_count == 1:
+            patches = [NotePatch(topic=f"Slot {i}", text="filled") for i in range(5)]
+            patches.append(NotePatch(topic="Condition", fields=[FieldPatch(name="hp", value="80")]))
+        else:
+            assert "Allowed fields" in request.prompt
+            patches = [NotePatch(topic="Condition", fields=[FieldPatch(name="health", value="80")])]
+        decision = RecorderDecision(updates=patches, reference_updates=[])
+        return TextResponseResult(text=decision.model_dump_json(), provider="test", model="test")
+
+    text.generate.side_effect = generate
+    try:
+        recorder.record(response())
+        assert text.generate.call_count == 2
+        decisions.decide.assert_called_once()
+        after = pad.snapshot()
+        assert after.revision == original.revision + 1
+        assert after.structured_notes["Condition"] == {"health": "80", "mood": "alert"}
+        assert all(after.notes[f"Slot {i}"] == "filled" for i in range(5))
+        assert after.notes["Ambush"] == "Wait for the fog"
+    finally:
+        journal.close()
+
+
+def test_omitting_a_rejected_patch_cannot_publish_a_partial_batch(pad: Notepad, tmp_path: Path) -> None:
+    journal = StoryRecordingJournal(tmp_path / "pending.sqlite")
+    original = pad.snapshot()
+    text = Mock(spec=TextResponseProvider)
+    decisions = Mock(spec=DecisionProvider)
+    decisions.decide.return_value = DecisionResult(provider="test", model="test", answers={
+        "recorder_context_0": ChoiceAnswer(name="recorder_context_0", choice="none"),
+    })
+    valid = NotePatch(topic="Location", text="Courtyard")
+    duplicate = NotePatch(topic="Inventory", text="Broken key")
+    text.generate.side_effect = [
+        TextResponseResult(
+            text=RecorderDecision(updates=patches, reference_updates=[]).model_dump_json(),
+            provider="test", model="test",
+        )
+        for patches in ([valid, duplicate, duplicate], [], [])
+    ]
+    recorder = StoryRecorderModule(pad, journal, providers=RecorderProviders(text, decisions))
+    try:
+        with pytest.raises(ValueError, match="Combine all changes"):
+            recorder.record(response())
+        assert text.generate.call_count == 3
+        assert original == pad.snapshot()
+        assert journal.pending() == [response()]
+        assert journal.recorder_decision("response-1") is None
     finally:
         journal.close()

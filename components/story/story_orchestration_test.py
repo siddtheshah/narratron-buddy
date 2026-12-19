@@ -35,6 +35,7 @@ from services.live_agent_manager import LiveAgentSession
 from tools.image import ImageTools
 from components.story.story_handoffs import GameControlDecision, NarrationRequest
 from components.story.story_recording_journal import RecordingEvent
+from components.story.recorder_batch import NotePatch, RecorderDecision
 from components.story.story_session import StoryRole, StorySession
 from components.story.story_turn_journal import StoryTurn, StoryTurnJournal
 from tools.story.story_tool import StoryTool
@@ -80,14 +81,18 @@ class TurnHarness:
         canvas.game = game
         canvas.notepad = Notepad(self.theater, canvas_manager=canvas)
         references = MagicMock(spec=ReferenceManager)
+        references.available_scene_images.return_value = {}
         references.export_characters.return_value = []
         references.get_present_characters.return_value = []
         references.export_player_character.return_value = None
         references.get_player_character.return_value = None
+        references.lookup_character.return_value.for_model_context.return_value.player = None
+        references.lookup_character.return_value.for_model_context.return_value.characters = []
         references.lookup_character.return_value.for_model_context.return_value.model_dump_json.return_value = '{}'
         provider = MagicMock(spec=TextResponseProvider)
         decisions = MagicMock(spec=DecisionProvider)
         decisions.decide.return_value = DecisionResult(provider="test", model="test", answers={
+            **{f"recorder_context_{i}": ChoiceAnswer(name=f"recorder_context_{i}", choice="none") for i in range(4)},
             "dice_roll": ChoiceAnswer(name="dice_roll", choice="none"),
             "primary_lore_document": ChoiceAnswer(name="primary_lore_document", choice="none"),
             "secondary_lore_document": ChoiceAnswer(name="secondary_lore_document", choice="none"),
@@ -103,10 +108,13 @@ class TurnHarness:
                 if request.response_json_schema is not None
                 else None
             )
-            if request.response_schema is GameControlDecision or (
+            if request.response_schema is RecorderDecision:
+                role: StoryRole = "recorder"
+                stage_id = ""
+            elif request.response_schema is GameControlDecision or (
                 type(schema_props) is dict and "game_actions" in schema_props
             ):
-                role: StoryRole = "game"
+                role = "game"
                 stage_id = tool.game_module._game_stage_id
             else:
                 role = "responder"
@@ -141,7 +149,10 @@ class TurnHarness:
         if role == "recorder":
             if self.fail_recording:
                 raise RuntimeError("recording unavailable")
-            return self.decision.model_dump_json()
+            return RecorderDecision(
+                updates=[NotePatch(topic=k, text=v) for k, v in self.decision.factual_updates.items()],
+                reference_updates=list(self.decision.reference_updates),
+            ).model_dump_json()
         if role == "planner":
             if self.fail_planning:
                 raise RuntimeError("planning unavailable")
@@ -480,7 +491,7 @@ def test_unstructured_adventure_stages_freeform_notes_and_recovers_after_restart
 
     def run(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
         if role == "recorder":
-            assert tool.recorder_module.staged_notes.update_sticky_note("Discovery", "Found a key").endswith("staged.")
+            harness.decision = GameControlDecision(factual_updates={"Discovery": "Found a key"})
             assert "Discovery" not in tool.notepad.snapshot().notes
         elif role == "planner":
             assert tool.planning_module.staged_notes.update_sticky_note("Possibility", "A guard may investigate").endswith("staged.")
@@ -964,17 +975,18 @@ def test_next_action_waits_for_recording_commit(harness: TurnHarness) -> None:
 def test_models_have_only_their_authorized_mutation_tools(harness: TurnHarness) -> None:
     tool = harness.new_tool()
     planner = tool.planning_module._deep_planner_agent
-    recorder = tool.recorder_module.agent
-    assert recorder is not None
+    recorder = tool.recorder_module.providers
+    assert recorder is not None and recorder.text is tool.text_response_provider
     planner_tools = {function.__name__ for function in planner.tools}
     assert tool.response_module.text_response_provider is tool.text_response_provider
     assert tool.game_module.text_response_provider is tool.text_response_provider
     assert not planner_tools & {"take_game_action", "trigger_story_response", "create_or_update_character", "create_or_update_scene", "update_player_character"}
     assert tool.story_session.runner.app_name == "narratron_story"
-    assert len({agent.output_key for agent in (planner, recorder)}) == 2
-    assert all(agent.include_contents == "none" for agent in (planner, recorder))
+    assert planner.include_contents == "none"
+    assert tool.story_session.runner.app.root_agent.sub_agents == [planner]
     assert "cannot write" in tool.planning_module.staged_notes.update_sticky_note("Inventory", "Stolen")
-    assert "cannot write" in tool.recorder_module.staged_notes.update_sticky_note("Ambush", "Happened")
+    with pytest.raises(ValueError, match="cannot write"):
+        tool.notepad.validate_role_update("recorder", "Ambush", "Happened")
 
 
 def test_restart_resumes_pending_narration_without_another_recorder(harness: TurnHarness) -> None:
@@ -1273,14 +1285,7 @@ def test_cycle_combines_game_receipts_and_all_spoken_actions(harness: TurnHarnes
     assert_foreground_calls(harness, [])
     assert tool._story_log == []
 
-    def model(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
-        result = harness.model_run(role, prompt)
-        if role == "recorder" and "# Recorder Work (record)" in prompt:
-            return harness.decision.model_copy(update={"narration_request": None}).model_dump_json()
-        return result
-
-    with patch_models(harness, model):
-        assert tool.wait_for_pending_events(5)
+    assert tool.wait_for_pending_events(5)
     assert_foreground_calls(harness, ["game", "responder", "recorder", "recorder"])
     prompt = next(prompt for role, prompt in harness.prompts if role == "responder")
     assert "Ask about the merchant" in prompt

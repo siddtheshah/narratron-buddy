@@ -10,7 +10,7 @@ Every story subsystem is instantiated for real — ``Theater``, ``CanvasStateMan
 Only the actual AI API backends are mocked at their provider/SDK boundaries:
 - ``TextResponseProvider`` (responder, game controller, and text beautifier)
 - ``DecisionProvider`` (lore pre-selection and story-to-game gating)
-- ``google.genai.Client`` used by ``VertexGemini`` (ADK recorder and deep planner)
+- ``google.genai.Client`` used by ``VertexGemini`` (deep planner)
 - ``SpeechProvider`` (canvas scene TTS synthesis)
 """
 
@@ -24,7 +24,7 @@ import json
 from pathlib import Path
 from threading import Event, Lock
 import time
-from typing import Literal, cast
+from typing import Literal
 from unittest.mock import patch
 
 from google.genai import errors as genai_errors
@@ -37,7 +37,7 @@ from components.canvas.canvas_state_manager import CanvasStateManager
 from components.lore_library import LoreLibrary
 from components.reference_manager import ReferenceManager
 from components.story.engine import StoryEngine
-from components.story.story_models import VertexGemini
+from components.story.recorder_batch import FieldPatch, NotePatch, RecorderDecision
 from components.story.story_handoffs import (
     CanonicalReferenceUpdate,
     GameControlDecision,
@@ -174,24 +174,16 @@ def flatten_genai_contents(contents: Sequence[types.Content]) -> str:
     )
 
 
-def recorder_set_model_response(
-    *,
-    reason: str = "Recorded factual updates.",
-    factual_updates: dict[str, str] | None = None,
+def recorder_response(
+    *, factual_updates: dict[str, str] | None = None,
     reference_updates: Sequence[CanonicalReferenceUpdate] = (),
-    call_id: str = "recorder-final",
-) -> types.GenerateContentResponse:
-    decision = GameControlDecision(
-        narration_request=None,
-        reason=reason,
-        factual_updates=factual_updates or {},
-        reference_updates=tuple(reference_updates),
+    structured: Sequence[NotePatch] = (),
+) -> TextResponseResult:
+    batch = RecorderDecision(
+        updates=[*structured, *(NotePatch(topic=k, text=v) for k, v in (factual_updates or {}).items())],
+        reference_updates=list(reference_updates),
     )
-    return make_genai_tool_call_response(
-        "set_model_response",
-        decision.model_dump(mode="json"),
-        call_id,
-    )
+    return TextResponseResult(text=batch.model_dump_json(), provider="fake-text", model=RECORDER_MODEL)
 
 
 # ---------------------------------------------------------------------------
@@ -201,7 +193,7 @@ def recorder_set_model_response(
 
 @dataclass(frozen=True)
 class CapturedTextCall:
-    role: Literal["responder", "game", "beautifier"]
+    role: Literal["responder", "game", "beautifier", "recorder"]
     request: TextResponseRequest
     timestamp: float
 
@@ -219,10 +211,16 @@ class FakeTextResponseProvider(TextResponseProvider):
         self._lock = Lock()
         self.calls: list[CapturedTextCall] = []
         self.responder_handler: TextHandler = self._default_responder
+        self.recorder_handler: TextHandler = lambda request: recorder_response(factual_updates={"Inventory": "Brass key"})
+        self.recorder_faults: Iterator[ModelFault] = iter(())
+        self.recorder_delay_seconds = 0.0
         self.game_handler: TextHandler = self._default_game
         self.beautifier_handler: TextHandler = self._default_beautifier
 
-    def _classify(self, request: TextResponseRequest) -> Literal["responder", "game", "beautifier"]:
+    def _classify(self, request: TextResponseRequest) -> Literal["responder", "game", "beautifier", "recorder"]:
+        if request.response_schema is RecorderDecision:
+            assert request.model == RECORDER_MODEL
+            return "recorder"
         if request.model == GAME_MODEL:
             return "game"
         if request.model == RESPONDER_MODEL or request.response_schema is SceneReaction:
@@ -277,13 +275,24 @@ class FakeTextResponseProvider(TextResponseProvider):
             self.calls.append(CapturedTextCall(role=role, request=request, timestamp=time.monotonic()))
             if role == "responder":
                 handler = self.responder_handler
+            elif role == "recorder":
+                handler = self.recorder_handler
+                fault = next(self.recorder_faults, ModelFault())
             elif role == "game":
                 handler = self.game_handler
             else:
                 handler = self.beautifier_handler
+        if role == "recorder":
+            time.sleep(fault.delay + self.recorder_delay_seconds)
+            if fault.failure == "timeout":
+                raise TimeoutError("Simulated model timeout")
+            if fault.failure == "unavailable":
+                raise TextResponseProviderError("503 unavailable")
+            if fault.failure:
+                return TextResponseResult(text="invalid", provider=self.id, model=RECORDER_MODEL)
         return handler(request)
 
-    def calls_for(self, role: Literal["responder", "game", "beautifier"]) -> list[CapturedTextCall]:
+    def calls_for(self, role: Literal["responder", "game", "beautifier", "recorder"]) -> list[CapturedTextCall]:
         with self._lock:
             return [call for call in self.calls if call.role == role]
 
@@ -320,7 +329,7 @@ class FakeDecisionProvider(DecisionProvider):
 
 @dataclass(frozen=True)
 class CapturedGenAICall:
-    role: Literal["recorder", "planner"]
+    role: Literal["planner"]
     model: str
     contents: list[types.Content]
     config: types.GenerateContentConfig | None
@@ -368,35 +377,18 @@ class FakeGenAIClient:
     """Fake google.genai.Client injected into ``VertexGemini.api_client``."""
 
     def __init__(
-        self, *, recorder: Sequence[ModelFault] = (), planner: Sequence[ModelFault] = (),
+        self, *, planner: Sequence[ModelFault] = (),
     ) -> None:
-        self._scripts = {"recorder": iter(recorder), "planner": iter(planner)}
+        self._scripts = {"planner": iter(planner)}
         self.vertexai: bool = True
         self.aio = _FakeAioNamespace(self)
         self._lock = Lock()
         self.calls: list[CapturedGenAICall] = []
-        self.recorder_handler: Callable[
-            [list[types.Content], types.GenerateContentConfig | None],
-            types.GenerateContentResponse,
-        ] = self._default_recorder
         self.planner_handler: Callable[
             [list[types.Content], types.GenerateContentConfig | None],
             types.GenerateContentResponse,
         ] = self._default_planner
-        self.recorder_async_hook: Callable[[list[types.Content]], asyncio.coroutines] | None = None
         self.planner_delay_seconds: float = 0.0
-        self.recorder_delay_seconds: float = 0.0
-
-    def _default_recorder(
-        self,
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
-        return recorder_set_model_response(
-            factual_updates={"Inventory": "Brass key"},
-            reason="Default recorded update.",
-            call_id=f"rec-{len(self.calls)}",
-        )
 
     def _default_planner(
         self,
@@ -415,7 +407,7 @@ class FakeGenAIClient:
         contents: list[types.Content],
         config: types.GenerateContentConfig | None,
     ) -> types.GenerateContentResponse:
-        role: Literal["recorder", "planner"] = "recorder" if model == RECORDER_MODEL else "planner"
+        role: Literal["planner"] = "planner"
         copied_contents = [content.model_copy(deep=True) for content in contents]
         copied_config = config.model_copy(deep=True) if config is not None else None
         with self._lock:
@@ -428,8 +420,8 @@ class FakeGenAIClient:
                     timestamp=time.monotonic(),
                 )
             )
-            delay = self.recorder_delay_seconds if role == "recorder" else self.planner_delay_seconds
-            handler = self.recorder_handler if role == "recorder" else self.planner_handler
+            delay = self.planner_delay_seconds
+            handler = self.planner_handler
             fault = next(self._scripts[role], ModelFault())
         if fault.delay:
             await asyncio.sleep(fault.delay)
@@ -447,7 +439,7 @@ class FakeGenAIClient:
         # never freeze the shared story-adk asyncio event loop for concurrent roles!
         return await asyncio.to_thread(handler, copied_contents, copied_config)
 
-    def calls_for(self, role: Literal["recorder", "planner"]) -> list[CapturedGenAICall]:
+    def calls_for(self, role: Literal["planner"]) -> list[CapturedGenAICall]:
         with self._lock:
             return [call for call in self.calls if call.role == role]
 
@@ -733,6 +725,8 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
         for question in request.questions:
             if question.name == "should_take_game_action":
                 answers[question.name] = PredicateAnswer(name=question.name, probability=0.95)
+            elif question.name == "recorder_context_0":
+                answers[question.name] = ChoiceAnswer(name=question.name, choice="lore world.txt")
             elif question.name == "primary_lore_document":
                 if "Committed Event" in request.input_text:
                     answers[question.name] = ChoiceAnswer(name=question.name, choice="vault_rules.txt")
@@ -819,27 +813,13 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
     integration_harness.text_provider.game_handler = game_controller
     integration_harness.beautifier_decision_provider.handler = beautifier
 
-    recorder_step = 0
-
-    def recorder_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
-        nonlocal recorder_step
-        recorder_step += 1
-        if recorder_step == 1:
-            return make_genai_tool_call_response("check_schema", {"topic": "Status"}, "rec-1")
-        if recorder_step == 2:
-            assert "health" in flatten_genai_contents(contents)
-            return make_genai_tool_call_response(
-                "update_sticky_note",
-                {"topic": "Status", "info": '{"health": "95", "alert": "watchful"}'},
-                "rec-2",
-            )
-        if recorder_step == 3:
-            assert "staged." in flatten_genai_contents(contents)
-            return make_genai_tool_call_response("read_lore", {"document": "world.txt"}, "rec-3")
-        return recorder_set_model_response(
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
+        assert "health" in (request.system_instruction or "")
+        assert "WORLD_LORE_FACT" in request.prompt
+        return recorder_response(
+            structured=[NotePatch(topic="Status", fields=[
+                FieldPatch(name="health", value="95"), FieldPatch(name="alert", value="watchful"),
+            ])],
             factual_updates={"Location": "Inner Exchange Chamber"},
             reference_updates=(
                 CanonicalReferenceUpdate(
@@ -853,8 +833,6 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
                     voice_tags=["nonbinary", "accent=british"],
                 ),
             ),
-            reason="Recorded chamber entry, status, and Vault Keeper profile.",
-            call_id="rec-4",
         )
 
     def planner_llm(
@@ -884,7 +862,7 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
             )
         return integration_harness.genai_client._default_planner(contents, config)
 
-    integration_harness.genai_client.recorder_handler = recorder_llm
+    integration_harness.text_provider.recorder_handler = recorder_llm
     integration_harness.genai_client.planner_handler = planner_llm
 
     bundle = integration_harness.start_engine(theater, with_beautifier=True, with_speech=True)
@@ -991,26 +969,19 @@ def test_full_game_action_pipeline_with_narration_and_skip(
 
     rec_calls = 0
 
-    def recorder_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
         nonlocal rec_calls
         rec_calls += 1
         if rec_calls == 1:
-            assert "narratron_place" in flatten_genai_contents(contents)
-            return recorder_set_model_response(
+            assert "narratron_place" in request.prompt
+            return recorder_response(
                 factual_updates={"Inventory": "Blue relic (red on table)"},
-                reason="Recorded opening exchange.",
-                call_id="rec-game-1",
             )
-        return recorder_set_model_response(
+        return recorder_response(
             factual_updates={"Inventory": "No relics in pocket (red and blue on table)"},
-            reason="Recorded second placement.",
-            call_id="rec-game-2",
         )
 
-    integration_harness.genai_client.recorder_handler = recorder_llm
+    integration_harness.text_provider.recorder_handler = recorder_llm
 
     bundle = integration_harness.start_engine(theater)
     assert bundle.canvas.game is not None
@@ -1249,64 +1220,50 @@ def test_game_module_invalid_action_corrective_retry_and_timeout_recovery(
         timeout_release.set()
 
 
-def test_adk_recorder_malformed_function_calls_and_429_rate_limit_recovery(
+def test_recorder_malformed_json_and_429_rate_limit_recovery(
     integration_harness: StoryEngineIntegrationHarness,
 ) -> None:
     theater = integration_harness.prepare_theater()
 
     recorder_phase: dict[str, int] = {"mode": 1, "calls_in_mode": 0}
 
-    def recorder_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
         recorder_phase["calls_in_mode"] += 1
         count = recorder_phase["calls_in_mode"]
         mode = recorder_phase["mode"]
 
         if mode == 1:
-            # Two MALFORMED_FUNCTION_CALL responses -> VertexGemini retries internally (max 3 attempts)
             if count <= 2:
-                return make_genai_malformed_response()
-            return recorder_set_model_response(
-                factual_updates={"Inventory": "Key recovered via VertexGemini retry"},
-                reason="Succeeded on 3rd VertexGemini attempt.",
-                call_id="rec-m1",
+                return TextResponseResult(text="{", provider="fake", model=RECORDER_MODEL)
+            return recorder_response(
+                factual_updates={"Inventory": "Key recovered via JSON retry"},
             )
         if mode == 2:
-            # Four MALFORMED_FUNCTION_CALL responses -> exhausts VertexGemini (3), triggers StorySession attempt 2!
-            if count <= 4:
-                return make_genai_malformed_response()
-            return recorder_set_model_response(
-                factual_updates={"Inventory": "Key recovered via StorySession retry"},
-                reason="Succeeded on StorySession 2nd invocation.",
-                call_id="rec-m2",
+            if count == 1:
+                return TextResponseResult(text="{}", provider="fake", model=RECORDER_MODEL)
+            return recorder_response(
+                factual_updates={"Inventory": "Key recovered via schema retry"},
             )
         if mode == 3:
-            # Rate-limited with real google.genai.errors.ClientError(429) -> ADK wraps as _ResourceExhaustedError
             raise make_rate_limit_error("Vertex AI 429 rate limit")
-        return recorder_set_model_response(
+        return recorder_response(
             factual_updates={"Inventory": f"Recorded after 429 recovery #{count}"},
-            reason="Recovered after rate limit cleared.",
-            call_id=f"rec-m4-{count}",
         )
 
-    integration_harness.genai_client.recorder_handler = recorder_llm
+    integration_harness.text_provider.recorder_handler = recorder_llm
     bundle = integration_harness.start_engine(theater)
 
-    # Mode 1: VertexGemini retries 2 malformed calls transparently inside a single turn
     res1 = bundle.engine.resolve_action("Turn the first dial", drain=True)
     assert "error" not in res1
-    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Key recovered via VertexGemini retry"
+    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Key recovered via JSON retry"
     assert recorder_phase["calls_in_mode"] == 3
 
-    # Mode 2: StorySession retries after VertexGemini exhausts all 3 attempts
     recorder_phase["mode"] = 2
     recorder_phase["calls_in_mode"] = 0
     res2 = bundle.engine.resolve_action("Turn the second dial", drain=True)
     assert "error" not in res2
-    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Key recovered via StorySession retry"
-    assert recorder_phase["calls_in_mode"] == 5
+    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Key recovered via schema retry"
+    assert recorder_phase["calls_in_mode"] == 2
 
     # Mode 3: 429 rate limit fails Turn 3 recorder and blocks Turn 4 until cleared
     recorder_phase["mode"] = 3
@@ -1331,55 +1288,33 @@ def test_adk_recorder_malformed_function_calls_and_429_rate_limit_recovery(
     assert bundle.engine.recording_journal.pending() == []
 
 
-def test_adk_recorder_unauthorized_write_tool_error_and_atomic_rejection(
+def test_recorder_unauthorized_write_repair_and_atomic_rejection(
     integration_harness: StoryEngineIntegrationHarness,
 ) -> None:
     theater = integration_harness.prepare_theater()
 
     phase: dict[str, int] = {"turn": 1, "step": 0}
 
-    def recorder_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
         phase["step"] += 1
         if phase["turn"] == 1:
             if phase["step"] == 1:
-                # Attempt to write a planner-owned topic via tool -> StagedStoryNotes returns Error
-                return make_genai_tool_call_response(
-                    "update_sticky_note",
-                    {"topic": "Ambush", "info": "Unauthorized recorder overwrite"},
-                    "bad-tool-1",
-                )
-            if phase["step"] == 2:
-                # Model observes real tool error in continuation and writes its own topic instead
-                assert "cannot write" in flatten_genai_contents(contents)
-                return make_genai_tool_call_response(
-                    "update_sticky_note",
-                    {"topic": "Inventory", "info": "Verified lantern"},
-                    "good-tool-2",
-                )
-            return recorder_set_model_response(
-                reason="Corrected to recorder-owned Inventory.",
-                call_id="rec-t1-done",
-            )
+                return recorder_response(factual_updates={"Ambush": "Unauthorized recorder overwrite"})
+            assert "cannot write" in request.prompt
+            return recorder_response(factual_updates={"Inventory": "Verified lantern"})
         if phase["turn"] == 2:
             # Return unauthorized planner topic directly in structured output -> whole batch must fail atomically
-            return recorder_set_model_response(
+            return recorder_response(
                 factual_updates={"Inventory": "Atomic rollback test", "Ambush": "Illegal hijack"},
-                reason="Illegal mixed write.",
-                call_id="rec-t2-bad",
             )
-        return recorder_set_model_response(
+        return recorder_response(
             factual_updates={"Inventory": "Clean recovered lantern"},
-            reason="Valid recorder-only update.",
-            call_id="rec-t2-good",
         )
 
-    integration_harness.genai_client.recorder_handler = recorder_llm
+    integration_harness.text_provider.recorder_handler = recorder_llm
     bundle = integration_harness.start_engine(theater)
 
-    # Turn 1: Tool-level rejection recovered within the same ADK invocation
+    # Turn 1: Ownership rejection repaired in the same batch
     res1 = bundle.engine.resolve_action("Light the vault lantern", drain=True)
     assert "error" not in res1
     assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Verified lantern"
@@ -1444,7 +1379,7 @@ def test_adk_planner_failures_never_block_foreground_and_coalesce_backlog(
     assert len(bundle.engine.turn_journal.turns()) == 3
     assert all(turn.completed for turn in bundle.engine.turn_journal.turns())
     responder_count = len(integration_harness.text_provider.calls_for("responder"))
-    recorder_count = len(integration_harness.genai_client.calls_for("recorder"))
+    recorder_count = len(integration_harness.text_provider.calls_for("recorder"))
 
     # Bring planner back online and retry -> no foreground stage repeats, backlog is coalesced
     planner_online = True
@@ -1452,7 +1387,7 @@ def test_adk_planner_failures_never_block_foreground_and_coalesce_backlog(
     assert bundle.engine.wait_for_pending_events(10.0)
 
     assert len(integration_harness.text_provider.calls_for("responder")) == responder_count
-    assert len(integration_harness.genai_client.calls_for("recorder")) == recorder_count
+    assert len(integration_harness.text_provider.calls_for("recorder")) == recorder_count
     assert bundle.engine.notepad.snapshot().notes["Ambush"] == "Coalesced plan from newest state."
     assert captured_planner_prompts
     assert "ALPHA_OLDEST_ACTION" not in captured_planner_prompts[0]
@@ -1590,38 +1525,31 @@ def test_slow_background_recorder_delivers_canvas_immediately_but_serializes_nex
 
     rec_calls = 0
 
-    def recorder_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
         nonlocal rec_calls
         rec_calls += 1
         if rec_calls == 1:
             rec1_started.set()
             assert rec1_release.wait(10.0)
-            return recorder_set_model_response(
+            return recorder_response(
                 factual_updates={"Inventory": "Silver Key"},
-                reason="Upgraded key.",
-                call_id="rec-slow-1",
             )
-        return recorder_set_model_response(
+        return recorder_response(
             factual_updates={"Location": "Inner Sanctum"},
-            reason="Entered sanctum.",
-            call_id="rec-slow-2",
         )
 
     integration_harness.text_provider.responder_handler = responder
-    integration_harness.genai_client.recorder_handler = recorder_llm
+    integration_harness.text_provider.recorder_handler = recorder_llm
 
     bundle = integration_harness.start_engine(theater)
 
     try:
         bundle.engine.process_user_action("Reforge the rusty key")
         assert rec1_started.wait(5.0)
-        # Canvas already updated immediately before slow ADK recorder finished!
+        # Canvas already updated immediately before slow recorder finished!
         assert bundle.canvas.story.narration == "You forge the rusty key into a silver key."
 
-        # Submit Turn 2 while Turn 1 ADK recorder is still blocked
+        # Submit Turn 2 while Turn 1 recorder is still blocked
         first_recording = bundle.engine._recorder_future
         bundle.engine.process_user_action("Unlock the inner sanctum")
         assert not resp2_started.wait(0.15)
@@ -1644,21 +1572,18 @@ def test_slow_background_recorder_delivers_canvas_immediately_but_serializes_nex
 
 def test_unreliable_story_backend_stress(integration_harness: StoryEngineIntegrationHarness) -> None:
     """Submit the next turn immediately after delivery, while recording is still pending."""
-    client = FakeGenAIClient(
-        recorder=[
-            ModelFault(delay=10), ModelFault(), ModelFault(failure="unavailable"),
-            ModelFault(), ModelFault(failure="timeout"), ModelFault(failure="malformed"),
-        ],
+    client = integration_harness.text_provider
+    client.recorder_faults = iter([
+        ModelFault(delay=1), ModelFault(), ModelFault(failure="unavailable"),
+        ModelFault(), ModelFault(failure="timeout"), ModelFault(failure="malformed"),
+    ])
+    client.recorder_delay_seconds = 0.01
+    integration_harness.genai_client = FakeGenAIClient(
         planner=[ModelFault(failure="timeout"), ModelFault(delay=0.05)],
     )
-    client.recorder_delay_seconds = 0.01
-    integration_harness.genai_client = client
     bundle = integration_harness.start_engine(integration_harness.prepare_theater())
     engine = bundle.engine
-    agent = engine.recorder_module.agent
-    assert agent is not None
-    model = cast(VertexGemini, agent.model)
-    model.request_timeout = 0.5
+    engine.recorder_module.request_timeout = 0.5
     count = 25
     for index in range(count):
         _, delivered = engine.submit_action(f"Inspect lock {index}")
@@ -1676,31 +1601,28 @@ def test_unreliable_story_backend_stress(integration_harness: StoryEngineIntegra
 def test_unreliable_continuation_keeps_staged_notes(
     integration_harness: StoryEngineIntegrationHarness, failure: Literal["timeout", "invalid_text"],
 ) -> None:
-    client = FakeGenAIClient(recorder=[ModelFault(), ModelFault(failure=failure)])
-    integration_harness.genai_client = client
+    client = integration_harness.text_provider
+    client.recorder_faults = iter([ModelFault(), ModelFault(failure=failure)])
 
-    def record(
-        contents: list[types.Content], config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
-        if "staged." not in flatten_genai_contents(contents):
-            return make_genai_tool_call_response(
-                "update_sticky_note", {"topic": "Inventory", "info": "Lantern"}, "stage-once",
-            )
-        return recorder_set_model_response()
+    def record(request: TextResponseRequest) -> TextResponseResult:
+        if "Repair the rejected output" not in request.prompt:
+            return recorder_response(factual_updates={"Inventory": "Lantern", "Status": "invalid"})
+        assert "Inventory" in request.prompt
+        return recorder_response(structured=[NotePatch(topic="Status", fields=[FieldPatch(name="health", value="95")])])
 
     client.recorder_handler = record
     bundle = integration_harness.start_engine(integration_harness.prepare_theater())
     assert "error" not in bundle.engine.resolve_action("Pick up the lantern", drain=True)
     first, interrupted, retried = client.calls_for("recorder")
-    assert first.contents != interrupted.contents
-    assert interrupted.contents == retried.contents
+    assert first.request.prompt != interrupted.request.prompt
+    assert "Repair the rejected output" in retried.request.prompt
     assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Lantern"
     assert len(bundle.scene_reactions) == 1
 
 
 def test_exhausted_recorder_retries_preserve_delivery(integration_harness: StoryEngineIntegrationHarness) -> None:
-    client = FakeGenAIClient(recorder=[ModelFault(failure="timeout")] * 3)
-    integration_harness.genai_client = client
+    client = integration_harness.text_provider
+    client.recorder_faults = iter([ModelFault(failure="timeout")] * 3)
     bundle = integration_harness.start_engine(integration_harness.prepare_theater())
     engine = bundle.engine
     result = engine.resolve_action("Light the torch")
@@ -1921,7 +1843,7 @@ def test_private_planner_scratchpad_requires_a_write_and_survives_restart(
     start = len(client.calls_for("planner"))
     assert "error" not in bundle.engine.resolve_action("Leave the gate", drain=True)
     assert consolidated in flatten_genai_contents(client.calls_for("planner")[start].contents)
-    assert all("PRIVATE:" not in flatten_genai_contents(call.contents) for call in client.calls_for("recorder"))
+    assert all("PRIVATE:" not in call.request.prompt for call in integration_harness.text_provider.calls_for("recorder"))
     assert all("PRIVATE:" not in call.request.prompt for call in integration_harness.text_provider.calls_for("responder"))
 
 
@@ -1972,20 +1894,15 @@ def test_slow_planner_assimilates_mid_invocation_updates_and_retries_stale_snaps
 
     rec_calls = 0
 
-    def recorder_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
         nonlocal rec_calls
         rec_calls += 1
-        return recorder_set_model_response(
+        return recorder_response(
             factual_updates={"Inventory": f"Artifact stage {rec_calls}"},
-            reason=f"Recorded turn {rec_calls}.",
-            call_id=f"rec-mid-{rec_calls}",
         )
 
     integration_harness.genai_client.planner_handler = planner_llm
-    integration_harness.genai_client.recorder_handler = recorder_llm
+    integration_harness.text_provider.recorder_handler = recorder_llm
 
     bundle = integration_harness.start_engine(theater)
 
@@ -2132,18 +2049,13 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
     recorder_fail = False
     rec_step = 0
 
-    def recorder_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
         nonlocal rec_step
         if recorder_fail:
             raise make_server_error("503 Recorder crashed mid-flight")
         rec_step += 1
-        return recorder_set_model_response(
+        return recorder_response(
             factual_updates={"Inventory": f"Recovered item v{rec_step}"},
-            reason=f"Recorded v{rec_step}.",
-            call_id=f"rec-restart-{rec_step}",
         )
 
     planner_call_id = 0
@@ -2165,7 +2077,7 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
             )
         return integration_harness.genai_client._default_planner(contents, config)
 
-    integration_harness.genai_client.recorder_handler = recorder_llm
+    integration_harness.text_provider.recorder_handler = recorder_llm
     integration_harness.genai_client.planner_handler = planner_llm
 
     # --- Engine Run 1 ---
@@ -2178,7 +2090,7 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
     assert first.engine.notepad.snapshot().notes["Ambush"] == "PERSISTED_PLANNER_NOTE_V1"
 
     # Turn 2: Responder delivers & StoryGameModule commits narratron_place (game rev -> 1),
-    # then ADK recorder crashes with 503!
+    # then recorder crashes with 503!
     should_act_in_game = True
     recorder_fail = True
     res2 = first.engine.resolve_action("TURN_TWO_CRASHED_RECORDER")
@@ -2255,10 +2167,7 @@ def test_concurrent_spoken_and_game_ingress_under_variable_backend_latency(
             model=GAME_MODEL,
         )
 
-    def recorder_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
         nonlocal recorder_attempts
         time.sleep(0.02)
         with state_lock:
@@ -2267,15 +2176,13 @@ def test_concurrent_spoken_and_game_ingress_under_variable_backend_latency(
         if attempt_no == 1:
             # First recorder call fails transiently; subsequent queued cycle recovers it!
             raise make_server_error("Transient 503 during concurrent burst")
-        return recorder_set_model_response(
+        return recorder_response(
             factual_updates={"Inventory": f"Concurrent state #{attempt_no}"},
-            reason=f"Concurrent commit #{attempt_no}.",
-            call_id=f"rec-conc-{attempt_no}",
         )
 
     integration_harness.text_provider.responder_handler = responder
     integration_harness.text_provider.game_handler = game_controller
-    integration_harness.genai_client.recorder_handler = recorder_llm
+    integration_harness.text_provider.recorder_handler = recorder_llm
     integration_harness.genai_client.planner_delay_seconds = 0.03
 
     bundle = integration_harness.start_engine(theater)
@@ -2553,16 +2460,13 @@ def test_responder_voice_tags_inherited_by_recorder_and_explicit_recorder_gender
 
     rec_turn = 0
 
-    def recorder_llm(
-        contents: list[types.Content],
-        config: types.GenerateContentConfig | None,
-    ) -> types.GenerateContentResponse:
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
         nonlocal rec_turn
         rec_turn += 1
         if rec_turn == 1:
             # Recorder omits gender & voice_tags -> accepts responder's dialogue voice_tags!
-            assert "accent=scottish" in flatten_genai_contents(contents)
-            return recorder_set_model_response(
+            assert "accent=scottish" in request.prompt
+            return recorder_response(
                 reference_updates=(
                     CanonicalReferenceUpdate(
                         kind="character",
@@ -2573,11 +2477,9 @@ def test_responder_voice_tags_inherited_by_recorder_and_explicit_recorder_gender
                         quirk="Taps compass glass",
                     ),
                 ),
-                reason="Recorded Captain Soren accepting responder voice tags.",
-                call_id="rec-vt-1",
             )
         # Responder omitted voice_tags so TTS only assigned voice_id; recorder explicitly sets nonbinary + low pitch!
-        return recorder_set_model_response(
+        return recorder_response(
             reference_updates=(
                 CanonicalReferenceUpdate(
                     kind="character",
@@ -2590,12 +2492,10 @@ def test_responder_voice_tags_inherited_by_recorder_and_explicit_recorder_gender
                     voice_tags=["nonbinary", "pitch=low"],
                 ),
             ),
-            reason="Recorded Oracle Vex with explicit nonbinary voice tags.",
-            call_id="rec-vt-2",
         )
 
     integration_harness.text_provider.responder_handler = responder
-    integration_harness.genai_client.recorder_handler = recorder_llm
+    integration_harness.text_provider.recorder_handler = recorder_llm
     bundle = integration_harness.start_engine(theater, with_speech=True)
 
     # Turn 1: Responder supplies voice_tags -> TTS uses them immediately AND recorder inherits them

@@ -3,40 +3,44 @@
 from collections.abc import Callable
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from threading import Lock, RLock
 
-from google.adk.agents import Agent
-from google.adk.agents.readonly_context import ReadonlyContext
-from google.genai import types
 from jinja2 import Template
 from pydantic import JsonValue
 
-from components.lore_library import LoreLibrary
+from providers.decision_provider import MAX_CHOICE_OPTIONS, ChoiceQuestion, DecisionProvider, DecisionRequest
+from providers.text_response_provider import TextResponseProvider, TextResponseProviderError, TextResponseRequest
+
+from components.lore_library import LoreLibrary, ROLE_DOCUMENTS
 from components.notepad import Notepad, NoteSnapshot
 from components.reference_manager import ReferenceManager
+from components.story.recorder_batch import RecorderBatch, RecorderDecision
 from components.story.story_handoffs import (
     CommittedGameReceipt,
     GameControlDecision,
 )
 from components.story.story_models import (
-    DEFAULT_STORY_PLANNING_STYLE, STORY_REQUEST_TIMEOUT, STORY_STAGE_TIMEOUT, VertexGemini,
+    DEFAULT_STORY_PLANNING_STYLE, STORY_REQUEST_TIMEOUT,
 )
 from components.story.story_recording_journal import RecordingEvent, StoryRecordingJournal
-from components.story.story_session import StorySession
-from components.story.story_staged_notes import StagedStoryNotes
 
 logger = logging.getLogger(__name__)
 
-MAX_RECORDER_READ_LORE_CALLS_PER_RUN = 4
+MAX_RECORDER_ATTEMPTS = 3
+MAX_RECORDER_CONTEXT_SOURCES = 4
+MAX_RECORDER_READ_LORE_CALLS_PER_RUN = MAX_RECORDER_CONTEXT_SOURCES
 MAX_RECORDER_SEARCH_LORE_CALLS_PER_RUN = 4
 
 _RECORDER_INSTRUCTION_TEMPLATE = Template(
     """# Role & Mission
 You are the factual recorder for an interactive adventure. You do not narrate the current scene, speak for NPCs, roll dice, take game actions, or invent conditional future plans.
 
-You own only `recorder`-owned sticky notes and canonical reference updates. Assimilate the committed event by deciding which recorder-owned sticky notes, if any, require an update. Use the supplied schemas directly and call `update_sticky_note(topic, info)` once per changed note; never attempt to write `planner`-owned sticky notes or restate notes that did not change.
+You own only `recorder`-owned sticky notes and canonical reference updates. Assimilate the committed event by deciding which recorder-owned sticky notes, if any, require an update. Return one RecorderDecision with updates and reference_updates (empty arrays if unchanged).
+For each changed topic, return one patch. For field-backed notes supply fields as a list of {name, value} pairs for changed fields only, using exact field names and plain strings. Omitted fields are preserved. For single-value notes supply text instead. Never write planner topics.
 {% if allow_freeform -%}
-Freeform sticky creation is enabled. You may also create and update shared freeform topics with `update_sticky_note(topic, info)`, using a descriptive topic and a concise plain string for established facts. No planning.yaml entry is needed for a new topic. Shared freeform notes can be updated by either recorder or planner; keep contingent plans distinct from established facts and avoid duplicating existing topics. Declared topics still require their owner's schema. Notes have a bounded capacity; older freeform topics may be evicted.
+Freeform sticky creation is enabled. Use text for established facts with no declared topic. Avoid duplicating existing topics.
 {% endif -%}
 Follow your pinned RECORDER.md for adventure-specific recording rules. The responder (RESPONDER.md) owns immediate action resolution and narration, the game controller (GAME.md) owns validated Narratron game actions and game-to-story narration gating, and the deep planner (PLANNER.md) owns long-horizon conditional plans and `planner`-owned sticky notes.
 
@@ -46,11 +50,9 @@ Follow your pinned RECORDER.md for adventure-specific recording rules. The respo
 - Independently audit the entire committed event (player action, narration, dialogue, dice results, `planning_signals`, and game receipts) so required updates to inventory, location, stats, resources, or status are recorded even if omitted from `proposed_factual_changes`.
 - Preserve causal continuity and never count a single action or its costs twice.
 
-# Lore and Reference Tools
-Use `read_lore` and `search_lore` to verify mechanics, item properties, locations, and state-tracking rules, with up to {{ max_read_lore_calls }} reads and {{ max_search_lore_calls }} searches per run. Prefer established lore over invention.
-
 # Completion
-Stage all factual updates for the committed event and every associated game receipt before completing this one logical stage. Return JSON matching GameControlDecision with narration_request=null and an explicit reason. Use reference_updates only to reconcile established canonical player, character, or scene changes; conditional future character or scene developments belong in planner notes. When creating or updating a character via reference_updates, preserve and accept any character `voice_tags` (and implied gender) provided on responder dialogue lines unless established lore or canonical state specifies otherwise. The application publishes staged factual updates together.
+Use the supplied context to verify the event. Prior outcomes and conditional plans are context only, never new facts to apply again.
+Use reference_updates only to reconcile established canonical player, character, or scene changes; conditional future character or scene developments belong in planner notes. When creating or updating a character via reference_updates, preserve and accept any character `voice_tags` (and implied gender) provided on responder dialogue lines unless established lore or canonical state specifies otherwise. The application publishes staged factual updates together.
 {% if style -%}
 
 # Story-Planning Style
@@ -59,7 +61,6 @@ Stage all factual updates for the committed event and every associated game rece
 {% if sticky_schema_json -%}
 
 # Recorder Sticky State Schema Reference
-Each recorder-owned topic below is independently validated by the notepad tool. Only call `check_schema(topic)` if a schema is missing or unclear. For field-backed notes, pass `info` as a JSON object encoded as a string.
 {{ sticky_schema_json }}
 {% endif -%}
 {% if lore_context -%}
@@ -100,16 +101,12 @@ def build_recorder_instructions(
     sticky_schema_json: str = "",
     lore_context: str = "",
     allow_freeform: bool = False,
-    max_read_lore_calls: int = MAX_RECORDER_READ_LORE_CALLS_PER_RUN,
-    max_search_lore_calls: int = MAX_RECORDER_SEARCH_LORE_CALLS_PER_RUN,
 ) -> str:
     return _RECORDER_INSTRUCTION_TEMPLATE.render(
         style=style,
         sticky_schema_json=sticky_schema_json,
         lore_context=lore_context,
         allow_freeform=allow_freeform,
-        max_read_lore_calls=max_read_lore_calls,
-        max_search_lore_calls=max_search_lore_calls,
     ).strip()
 
 
@@ -126,11 +123,11 @@ def build_recorder_turn_prompt(
             "info": info,
             "owner": owner_map.get(topic, "unknown"),
         }
-        for topic, info in snapshot.notes.items()
+        for topic, info in snapshot.notes.items() if owner_map.get(topic) != "planner"
     ]
     return _RECORDER_TURN_PROMPT_TEMPLATE.render(
         event=event,
-        event_payload_json=json.dumps(event.payload, ensure_ascii=False, indent=2),
+        event_payload_json=json.dumps(event.payload, ensure_ascii=False),
         snapshot_revision=snapshot.revision,
         current_notes=current_notes,
     ).strip()
@@ -139,10 +136,17 @@ def build_recorder_turn_prompt(
 ReconcileFacts = Callable[[RecordingEvent, NoteSnapshot], dict[str, str]]
 
 
+@dataclass(frozen=True)
+class RecorderProviders:
+    text: TextResponseProvider
+    decisions: DecisionProvider
+
+
 class StoryRecorderModule:
     """Reconcile persisted outcomes and commit recorder-owned sticky notes atomically.
 
-    The injected reconciler receives committed events and a consistent snapshot.
+    Supply providers for model recording or a custom reconciler for deterministic recording.
+    The reconciler receives committed events and a consistent snapshot.
     Its returned changes are independently authorized and validated by Notepad.
     """
 
@@ -154,16 +158,17 @@ class StoryRecorderModule:
         *,
         lore_library: LoreLibrary | None = None,
         style: str = "",
-        story_session: StorySession | None = None,
+        providers: RecorderProviders | None = None,
         reference_manager: ReferenceManager | None = None,
     ) -> None:
         self.scoped_notepad = notepad.for_role("recorder")  # Fail early on unmigrated ownership.
         self.notepad = notepad
         self.journal = journal
         self.lore_library = lore_library
-        self.story_session = story_session
+        self.providers = providers
         self.reference_manager = reference_manager
-        self.staged_notes = StagedStoryNotes(notepad, "recorder")
+        if providers is None and reconcile is None:
+            raise ValueError("Supply recorder providers or a custom reconciler.")
         self._reconcile = reconcile or self._reconcile_model
         self._active_story_response: dict[str, JsonValue] | None = None
         raw_config = notepad.theater.config()
@@ -174,50 +179,18 @@ class StoryRecorderModule:
         self._search_lore_calls_this_run = 0
         self._lore_calls_lock = Lock()
         self._lock = RLock()
-        self.agent: Agent | None = None
-        if story_session is not None:
-            self.agent = Agent(
-                name="story_recorder",
-                model=VertexGemini(
-                    request_timeout=STORY_REQUEST_TIMEOUT,
-                    final_schema=GameControlDecision,
-                    model=str(config.get("recorder_model") or config.get("responder_model") or "gemini-3.5-flash-lite"),
-                    project_id=config.get("vertex_project"),
-                    location=str(config.get("vertex_location") or "global"),
-                ),
-                instruction=self._build_recorder_instruction,
-                tools=[
-                    self.read_lore,
-                    self.search_lore,
-                    self.staged_notes.check_schema,
-                    self.staged_notes.update_sticky_note,
-                    *(
-                        [reference_manager.lookup_character, reference_manager.get_player_character]
-                        if reference_manager is not None
-                        else []
-                    ),
-                ],
-                output_schema=GameControlDecision,
-                output_key="story_recorder_output",
-                include_contents="none",
-                disallow_transfer_to_parent=True,
-                disallow_transfer_to_peers=True,
-                generate_content_config=types.GenerateContentConfig(temperature=0.2),
-            )
-        logger.debug(
-            "[StoryRecorderModule] Initialized (has_story_session=%s, has_lore=%s, has_reference_manager=%s)",
-            story_session is not None,
-            lore_library is not None,
-            reference_manager is not None,
-        )
+        self.model = str(config.get("recorder_model") or config.get("responder_model") or "gemini-3.5-flash-lite")
+        self.history_limit = min(MAX_RECORDER_CONTEXT_SOURCES, int(config.get("history_event_limit", 20)))
+        self.request_timeout = STORY_REQUEST_TIMEOUT
+        logger.debug("[StoryRecorderModule] Initialized (model=%s, history_limit=%d)", self.model, self.history_limit)
         saved = journal.latest_snapshot()
         if saved is not None:
             logger.debug("[StoryRecorderModule] Restoring recorded snapshot revision=%d", saved.revision)
             notepad.restore_recorded_snapshot(saved)
 
     def _run_model(self, event: RecordingEvent, snapshot: NoteSnapshot) -> GameControlDecision:
-        if self.story_session is None:
-            raise RuntimeError("A shared story session is required for model recording.")
+        if self.providers is None:
+            raise RuntimeError("Model recording requires injected providers.")
         logger.debug(
             "[StoryRecorderModule] Running recorder model for event %s (action_id=%s, snapshot_revision=%d)",
             event.event_id,
@@ -225,7 +198,6 @@ class StoryRecorderModule:
             snapshot.revision,
         )
         self.reset_lore_call_counts()
-        self.staged_notes.updates.clear()
         prompt = self._build_recorder_turn_prompt(event, snapshot)
         if self._active_story_response is not None:
             prompt += "\n# Associated Story Response\n" + json.dumps(
@@ -238,19 +210,95 @@ class StoryRecorderModule:
                 [receipt.model_dump(mode="json") for receipt in receipts],
                 ensure_ascii=False,
             )
-        raw = self.story_session.run("recorder", prompt, timeout=STORY_STAGE_TIMEOUT, stage_id=event.action_id)
-        logger.debug("[StoryRecorderModule] Recorder model returned for event %s: %s", event.event_id, raw)
-        decision = GameControlDecision.model_validate_json(raw)
-        updates = {**decision.factual_updates, **self.staged_notes.updates}
-        for topic, info in updates.items():
-            self.notepad.validate_role_update("recorder", topic, info)
-        logger.debug(
-            "[StoryRecorderModule] Model decision validated for event %s: updates=%s, reference_updates=%d",
-            event.event_id,
-            list(updates.keys()),
-            len(decision.reference_updates),
-        )
-        return decision.model_copy(update={"factual_updates": updates})
+        context = self._select_context(prompt, snapshot, self.providers.decisions)
+        if context:
+            prompt += "\n# Selected background (not new events)\n" + context
+        instruction = self._build_recorder_instruction()
+        batch = RecorderBatch(self.notepad, snapshot)
+        repair = ""
+        for attempt in range(1, MAX_RECORDER_ATTEMPTS + 1):
+            request = TextResponseRequest(
+                model=self.model, system_instruction=instruction, prompt=prompt + repair,
+                temperature=0.2, response_schema=RecorderDecision,
+            )
+            executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recorder-request")
+            try:
+                response = executor.submit(self.providers.text.generate, request).result(timeout=self.request_timeout)
+                logger.info("Recorder event=%s attempt=%d model=%s usage=%s",
+                            event.event_id, attempt, response.model, response.usage)
+                decision = (
+                    RecorderDecision.model_validate(response.parsed) if response.parsed is not None
+                    else RecorderDecision.model_validate_json(response.text)
+                )
+                return batch.validate(decision)
+            except TimeoutError:
+                if attempt == MAX_RECORDER_ATTEMPTS:
+                    raise
+            except (ValueError, TextResponseProviderError) as exc:
+                if attempt == MAX_RECORDER_ATTEMPTS:
+                    raise
+                repair = (
+                    "\n# Repair the rejected output\n"
+                    f"Error: {str(exc)[:1500]}\nAlready accepted topics: {list(batch.accepted)}. "
+                    f"Outstanding corrections: {list(batch.rejected)}. "
+                    "Return the corrected batch, omitting accepted topics. "
+                    "Never include planner topics. Preserve all other required changes."
+                )
+                if batch.references is not None:
+                    repair += " Reference updates are staged. Return reference_updates=[]."
+            finally:
+                executor.shutdown(wait=False, cancel_futures=True)
+        raise RuntimeError("Recorder attempts exhausted.")
+
+    def _select_context(self, prompt: str, snapshot: NoteSnapshot, decisions: DecisionProvider) -> str:
+        """Select from visible candidates once. Repairs reuse exactly the same evidence."""
+        candidates: dict[str, str] = {}
+        for index, event in enumerate(self.journal.recent_history(self.history_limit)):
+            view = event.for_role("recorder")
+            if view is not None and event.kind != "lore_read":
+                candidates[f"history {index} ({event.kind})"] = json.dumps(view["payload"], ensure_ascii=False)
+        for topic, definition in self.notepad.sticky_definitions.items():
+            if definition.get("owner") == "planner" and topic in snapshot.notes:
+                candidates[f"plan {topic}"] = snapshot.notes[topic]
+        scenes: dict[str, str] = {}
+        if self.reference_manager is not None:
+            scenes = {f"scene {name}": name for name in self.reference_manager.available_scene_images()}
+            profiles = self.reference_manager.lookup_character().for_model_context()
+            if profiles.player is not None:
+                candidates["player"] = profiles.player.model_dump_json()
+            for character in profiles.characters:
+                candidates[f"character {character.name}"] = character.model_dump_json()
+        docs: dict[str, str] = {}
+        if self.lore_library is not None:
+            visible = self.lore_library._visible_documents("recorder")
+            docs = {f"lore {doc}": doc for doc in visible if not doc.endswith("/") and doc != ROLE_DOCUMENTS["recorder"]}
+            matches = self.lore_library.match_lore(prompt, limit=8)
+            ranked = [f"lore {match.document}" for match in matches if f"lore {match.document}" in docs]
+            docs = {key: docs[key] for key in [*ranked, *docs]}
+        # Keep the selector small even in adventures with hundreds of references.
+        options = [*list(docs)[:16], *list(candidates)[:24], *list(scenes)[:12]][:MAX_CHOICE_OPTIONS - 1]
+        if not options:
+            return ""
+        questions = tuple(ChoiceQuestion(
+            name=f"recorder_context_{index}",
+            instructions="Select a distinct source needed to verify factual changes, or none.",
+            choices=("none", *options),
+        ) for index in range(min(MAX_RECORDER_CONTEXT_SOURCES, len(options))))
+        previews = [f"{key}: {value[:160]}" for key, value in candidates.items() if key in options]
+        result = decisions.decide(DecisionRequest(input_text="\n".join([prompt, *previews]), questions=questions))
+        selected = dict.fromkeys(result.get_choice(q.name).choice for q in questions)
+        sections: list[str] = []
+        for key in selected:
+            if key not in options:
+                continue
+            if key in docs:
+                content = self.read_lore(docs[key])
+            elif key in scenes and self.reference_manager is not None:
+                content = self.reference_manager.get_reference_description(scenes[key])
+            else:
+                content = candidates[key]
+            sections.append(f"{key}: {content}")
+        return "\n".join(sections)
 
     def _reconcile_model(self, event: RecordingEvent, snapshot: NoteSnapshot) -> dict[str, str]:
         decision = self.journal.recorder_decision(event.event_id)
@@ -424,9 +472,9 @@ class StoryRecorderModule:
         }
         if not recorder_definitions:
             return ""
-        return json.dumps(recorder_definitions, ensure_ascii=False, indent=2)
+        return json.dumps(recorder_definitions, ensure_ascii=False)
 
-    def _build_recorder_instruction(self, ctx: ReadonlyContext | None = None) -> str:
+    def _build_recorder_instruction(self) -> str:
         lore_context = (
             self.lore_library.get_lore_context(role="recorder")
             if self.lore_library is not None

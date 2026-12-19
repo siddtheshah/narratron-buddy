@@ -31,7 +31,7 @@ from components.story.story_game_module import StoryGameModule
 from components.story.story_planning_module import StoryPlanningModule
 from components.story.story_response_module import GameEntryNarrationRejected, StoryResponseModule
 from components.story.story_handoffs import ProposedFactChange
-from components.story.story_recorder_module import StoryRecorderModule
+from components.story.story_recorder_module import RecorderProviders, StoryRecorderModule
 from components.story.story_recording_journal import (
     DEFAULT_HISTORY_EVENT_LIMIT, RecordingEvent, StoryHistoryEvent, StoryRecordingJournal,
     default_history_chunk_size,
@@ -171,11 +171,10 @@ class StoryEngine:
         self.recorder_module = StoryRecorderModule(
             self.notepad, self.recording_journal,
             lore_library=self.lore_library,
-            story_session=self.story_session, reference_manager=self.reference_manager,
+            providers=RecorderProviders(self.text_response_provider, decision_provider),
+            reference_manager=self.reference_manager,
         )
-        assert self.recorder_module.agent is not None
         self.story_session.bind([
-            self.recorder_module.agent,
             self.planning_module._deep_planner_agent,
         ])
         self.background_planning = BackgroundPlanning(

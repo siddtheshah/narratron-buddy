@@ -7,6 +7,7 @@ from pydantic import JsonValue
 from components.notepad import NoteSnapshot
 from components.story.story_handoffs import GameControlDecision, NarrationRequest
 from components.story.story_recording_journal import RecordingEvent
+from components.story.recorder_batch import RecorderDecision
 from components.story.story_session import StoryRole, StorySession
 from components.story.story_response_module import SceneReaction
 from providers.text_response_provider import TextResponseRequest, TextResponseResult
@@ -206,12 +207,20 @@ def test_synchronous_action_uses_production_order_before_deterministic_drain(sam
 
     def run(shared: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
         order.append(role)
-        return GameControlDecision().model_dump_json() if role == "recorder" else "No changes."
+        return "No changes."
+
+    generate = session.story_tool.text_response_provider.generate
+
+    def record(request: TextResponseRequest) -> TextResponseResult:
+        if request.response_schema is RecorderDecision:
+            order.append("recorder")
+        return generate(request)
 
     try:
         with (
             patch.object(session.story_tool.response_module, "_generate_response", side_effect=respond),
             patch.object(StorySession, "run", run),
+            patch.object(session.story_tool.text_response_provider, "generate", side_effect=record),
         ):
             session._process_user_action_wrapper("  Begin the hearing.  ")
         assert [role for role in order if role != "planner"] == ["responder", "recorder"]
@@ -228,11 +237,11 @@ def sample_adventure(
 ) -> Path:
     """Create an isolated, synthetic adventure directory for unit testing without depending on disk assets."""
     def run(shared: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
-        if role == "recorder":
-            return GameControlDecision().model_dump_json()
         return "No changes."
 
     def generate(request: TextResponseRequest) -> TextResponseResult:
+        if request.response_schema is RecorderDecision:
+            return TextResponseResult(text='{"updates":[],"reference_updates":[]}', provider="test", model="test")
         if request.response_schema is SceneReaction:
             return TextResponseResult(text='{"narration":"The synthetic scene changes."}', provider="test", model="test")
         schema_props = (
@@ -248,6 +257,7 @@ def sample_adventure(
         return TextResponseResult(
             text="", provider="test", model="test",
             parsed={
+                **{f"recorder_context_{i}": "none" for i in range(4)},
                 "primary_lore_document": "none",
                 "secondary_lore_document": "none",
                 "dice_roll": "none",
@@ -1031,6 +1041,8 @@ def test_adventure_lab_game_moves_and_reset(
     monkeypatch.setattr(server, "_adventure_runner_sessions", {})
 
     def generate(request: TextResponseRequest) -> TextResponseResult:
+        if request.response_schema is RecorderDecision:
+            return TextResponseResult(text='{"updates":[],"reference_updates":[]}', provider="test", model="test")
         schema_props = (
             request.response_json_schema.get("properties")
             if request.response_json_schema is not None
@@ -1043,6 +1055,7 @@ def test_adventure_lab_game_moves_and_reset(
         return TextResponseResult(
             text="", provider="test", model="test",
             parsed={
+                **{f"recorder_context_{i}": "none" for i in range(4)},
                 "primary_lore_document": "none",
                 "secondary_lore_document": "none",
                 "dice_roll": "none",
@@ -1056,8 +1069,6 @@ def test_adventure_lab_game_moves_and_reset(
         session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "",
     ) -> str:
         """A minor game move: record it, skip narration, and plan nothing."""
-        if role == "recorder":
-            return GameControlDecision().model_dump_json()
         if role == "planner":
             return "No planning changes."
         raise AssertionError("A routine counter move must not invoke the responder.")

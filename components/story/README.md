@@ -64,7 +64,25 @@ The journal exposes filtered `recent_history(kinds=...)` and role-specific
 and lore reads in one sequence. Event insertion/history publication is atomic;
 factual note state and recording progress retain their atomic commit boundary.
 
-All three agents start each invocation without previous agent conversations.
+## Factual recording
+
+The recorder uses the configured text provider and defaults to the responder
+model. Each committed event includes the current factual notes, their schemas,
+the pinned recorder guide and any associated response and game receipts.
+A decision request selects up to four supplementary sources from visible lore,
+character and scene references, planner notes and the latest four history
+positions (subject to the configured history limit). Repairs reuse this selection.
+
+One structured response supplies all note patches and canonical references.
+Field patches merge into the frozen snapshot. Single-value and freeform notes
+use complete text. The recorder validates ownership and note constraints before
+publishing. It allows two further attempts, retaining valid topics while asking
+for corrections. Exhaustion leaves the event pending. Validated decisions use
+the existing journal format so restart recovery can publish without regenerating.
+
+## Responder and planner history
+
+The responder and planner start each invocation without prior agent conversations.
 The role view renders the combined history as immutable JSON lines.
 `story_planning.history_event_limit` is the maximum
 combined event count (default 20; zero disables history).
