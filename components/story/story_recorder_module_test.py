@@ -418,3 +418,94 @@ def test_omitting_a_rejected_patch_cannot_publish_a_partial_batch(pad: Notepad, 
         assert journal.recorder_decision("response-1") is None
     finally:
         journal.close()
+
+
+def test_recorder_reference_updates_reconcile_to_existing_references(pad: Notepad, tmp_path: Path) -> None:
+    from components.canvas.story_state import StoryState
+    from components.reference_manager import ReferenceManager
+    from components.story.story_handoffs import CanonicalReferenceUpdate
+    from components.theater_manager import TheaterManager
+    from providers import PredicateAnswer
+
+    theater = TheaterManager(base_theaters_dir=str(tmp_path)).theater("recorder-reconcile")
+    theater.directory().mkdir(parents=True)
+    (theater.directory() / "theater.yaml").write_text("reference_generation_enabled: false\n", encoding="utf-8")
+
+    decisions = Mock(spec=DecisionProvider)
+    reference_manager = ReferenceManager(
+        theater,
+        story_state=StoryState(),
+        decision_provider=decisions,
+    )
+    reference_manager.create_or_update_character(
+        name="Captain Vane",
+        description="Scarred captain",
+        personality="Gruff",
+        gender="male",
+    )
+    reference_manager.create_or_update_scene(name="Old Harbor", description="Stone docks")
+
+    journal = StoryRecordingJournal(tmp_path / "pending.sqlite")
+    text = Mock(spec=TextResponseProvider)
+    text.generate.return_value = TextResponseResult(
+        text=RecorderDecision(
+            updates=[],
+            reference_updates=[
+                CanonicalReferenceUpdate(
+                    kind="character",
+                    name="Capt. Vane",
+                    personality="Gruff but generous",
+                    gender="male",
+                ),
+                CanonicalReferenceUpdate(
+                    kind="scene",
+                    name="The Old Harbor",
+                    description="Stone docks lit by lanterns",
+                ),
+            ],
+        ).model_dump_json(),
+        provider="test",
+        model="test",
+    )
+    decisions.decide.side_effect = [
+        DecisionResult(
+            provider="test",
+            model="test",
+            answers={
+                "recorder_context_0": ChoiceAnswer(name="recorder_context_0", choice="none"),
+                "recorder_context_1": ChoiceAnswer(name="recorder_context_1", choice="none"),
+            },
+        ),
+        DecisionResult(
+            provider="test",
+            model="test",
+            answers={
+                "matched_reference": ChoiceAnswer(name="matched_reference", choice="Captain Vane"),
+                "is_same_reference": PredicateAnswer(name="is_same_reference", probability=0.95),
+            },
+        ),
+        DecisionResult(
+            provider="test",
+            model="test",
+            answers={
+                "matched_reference": ChoiceAnswer(name="matched_reference", choice="Old Harbor"),
+                "is_same_reference": PredicateAnswer(name="is_same_reference", probability=0.91),
+            },
+        ),
+    ]
+    recorder = StoryRecorderModule(
+        pad,
+        journal,
+        providers=RecorderProviders(text, decisions),
+        reference_manager=reference_manager,
+    )
+    try:
+        recorder.record(response())
+        chars = reference_manager.export_characters()
+        assert len(chars) == 1
+        assert chars[0].name == "Captain Vane"
+        assert chars[0].personality == "Gruff but generous"
+        assert reference_manager._scene_descriptions["old_harbor"] == "Stone docks lit by lanterns"
+        assert "the_old_harbor" not in reference_manager._scene_descriptions
+    finally:
+        journal.close()

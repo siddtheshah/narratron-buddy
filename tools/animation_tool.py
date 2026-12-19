@@ -140,8 +140,16 @@ class AnimationTools(BaseTools):
         if not animation_name.strip():
             return "Error: animation_name is required."
 
+        clean_scene_prompt = scene_prompt.strip()
+        tag_mapping: dict[str, str] = {}
+        if self.reference_manager is not None:
+            clean_scene_prompt, tag_mapping = self.reference_manager.reconcile_prompt_references(
+                clean_scene_prompt,
+                visual=self.visual,
+            )
+
         provider_references, reference_error = self._resolve_provider_references(
-            reference_images, scene_prompt=scene_prompt.strip()
+            reference_images, scene_prompt=clean_scene_prompt
         )
         if reference_error:
             return reference_error
@@ -154,7 +162,7 @@ class AnimationTools(BaseTools):
         def _worker() -> None:
             self._set_canvas_activity(True)
             try:
-                self._generate_animation(scene_prompt.strip(), animation_id, provider_references, technique)
+                self._generate_animation(clean_scene_prompt, animation_id, provider_references, technique)
             except Exception:
                 logger.exception("[AnimationTools] Failed to create animation for %s", animation_id)
             finally:
@@ -164,9 +172,16 @@ class AnimationTools(BaseTools):
         thread = threading.Thread(target=_worker, daemon=True)
         self._last_generation_thread = thread
         thread.start()
+        reconciled_note = (
+            " Reconciled references: "
+            + ", ".join(f"<{orig}> -> <{canon}>" for orig, canon in tag_mapping.items())
+            + "."
+            if tag_mapping
+            else ""
+        )
         return (
             f"Animation generation started in background with name '{animation_name.strip()}'. "
-            f"Animation ID: '{animation_id}'. Call play_animation with that ID once it is ready."
+            f"Animation ID: '{animation_id}'. Call play_animation with that ID once it is ready.{reconciled_note}"
         )
 
     # Compatibility aliases for existing planner consumers.

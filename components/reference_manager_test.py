@@ -2149,6 +2149,131 @@ class TestReferenceManager(unittest.TestCase):
             with self.assertRaises(DecisionProviderError):
                 mgr.create_or_update_scene("Harbor", "Destroyed harbor")
 
+    def test_character_update_reconciles_close_name_to_existing_character(self) -> None:
+        decision_provider = MagicMock(spec=DecisionProvider)
+        with tempfile.TemporaryDirectory() as directory:
+            theater = Theater(TheaterManager(directory), "stage")
+            manager = ReferenceManager(
+                theater,
+                story_state=StoryState(),
+                decision_provider=decision_provider,
+            )
+            original = manager.create_or_update_character(
+                name="Captain Vane",
+                description="Scarred pirate captain in a dark coat",
+                personality="Gruff",
+                motivation="Find the sunken chart",
+                quirk="Taps his compass",
+                gender="male",
+            )
+            assert original is not None
+            decision_provider.decide.assert_not_called()
+
+            decision_provider.decide.return_value = DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "matched_reference": ChoiceAnswer(name="matched_reference", choice="Captain Vane"),
+                    "is_same_reference": PredicateAnswer(name="is_same_reference", probability=0.95),
+                },
+            )
+            updated = manager.create_or_update_character(
+                name="Capt. Vane",
+                personality="Gruff yet fiercely loyal",
+                gender="male",
+            )
+            assert updated is not None
+            self.assertEqual(updated.name, "Captain Vane")
+            self.assertEqual(updated.personality, "Gruff yet fiercely loyal")
+            self.assertEqual(manager.count(), 1)
+            decision_provider.decide.assert_called_once()
+
+    def test_scene_update_reconciles_close_name_to_existing_scene(self) -> None:
+        payload = BytesIO()
+        Image.new("RGB", (8, 8), "blue").save(payload, "PNG")
+        image_provider = MagicMock(spec=ImageProvider)
+        image_provider.generate.return_value = ImageGenerationResult(
+            image_bytes=payload.getvalue(), mime_type="image/png", provider="fake", model="scene",
+        )
+        decision_provider = MagicMock(spec=DecisionProvider)
+        with tempfile.TemporaryDirectory() as directory:
+            theater = Theater(TheaterManager(directory), "stage")
+            manager = ReferenceManager(
+                theater,
+                story_state=StoryState(),
+                image_provider=image_provider,
+                decision_provider=decision_provider,
+            )
+            initial = manager.create_or_update_scene("Old Harbor", "Foggy stone docks")
+            assert initial is not None
+            decision_provider.decide.assert_not_called()
+
+            decision_provider.decide.side_effect = [
+                DecisionResult(
+                    provider="test",
+                    model="test",
+                    answers={
+                        "matched_reference": ChoiceAnswer(name="matched_reference", choice="Old Harbor"),
+                        "is_same_reference": PredicateAnswer(name="is_same_reference", probability=0.93),
+                    },
+                ),
+                DecisionResult(
+                    provider="test",
+                    model="test",
+                    answers={
+                        "regenerate_scene_reference": PredicateAnswer(
+                            name="regenerate_scene_reference", probability=0.10
+                        ),
+                    },
+                ),
+            ]
+            reconciled = manager.create_or_update_scene("The Old Harbor", "Foggy stone docks at dusk")
+            assert reconciled is not None
+            self.assertEqual(reconciled["title"], "Reference: Old Harbor")
+            self.assertEqual(list(manager.available_scene_images().keys()), ["Old Harbor"])
+            self.assertEqual(image_provider.generate.call_count, 1)
+
+    def test_prompt_bracket_references_reconcile_without_duplicate_generation(self) -> None:
+        payload = BytesIO()
+        Image.new("RGB", (8, 8), "purple").save(payload, "PNG")
+        image_provider = MagicMock(spec=ImageProvider)
+        image_provider.generate.return_value = ImageGenerationResult(
+            image_bytes=payload.getvalue(), mime_type="image/png", provider="fake", model="portrait",
+        )
+        decision_provider = MagicMock(spec=DecisionProvider)
+        with tempfile.TemporaryDirectory() as directory:
+            theater = Theater(TheaterManager(directory), "stage")
+            manager = ReferenceManager(
+                theater,
+                story_state=StoryState(),
+                image_provider=image_provider,
+                decision_provider=decision_provider,
+            )
+            manager.create_or_update_character(
+                name="Captain Vane",
+                description="Scarred captain",
+                gender="male",
+            )
+            self.assertEqual(image_provider.generate.call_count, 1)
+
+            decision_provider.decide.return_value = DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "matched_reference": ChoiceAnswer(name="matched_reference", choice="Captain Vane"),
+                    "is_same_reference": PredicateAnswer(name="is_same_reference", probability=0.94),
+                },
+            )
+            generated = manager.generate_references_from_context("<Capt. Vane> inspects the compass.")
+            self.assertEqual(generated, {})
+            self.assertEqual(image_provider.generate.call_count, 1)
+
+            refs, err = manager.resolve_provider_references(prompt="<Capt. Vane> inspects the compass.")
+            self.assertIsNone(err)
+            self.assertEqual(len(refs), 1)
+            self.assertEqual(refs[0].label, "Captain Vane")
+            self.assertEqual(refs[0].kind, "character")
+
 
 if __name__ == "__main__":
     unittest.main()

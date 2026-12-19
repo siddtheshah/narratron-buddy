@@ -316,10 +316,22 @@ class ImageTools(BaseTools):
 
         self._set_canvas_activity(True)
         try:
+            tag_mapping: dict[str, str] = {}
             if self.reference_manager is not None:
+                reconciled_image_prompt, tag_mapping = self.reference_manager.reconcile_prompt_references(
+                    image_prompt,
+                    visual=self.visual,
+                )
+                if tag_mapping:
+                    def _replace_effective_tag(match: re.Match[str]) -> str:
+                        inner = match.group(1).strip()
+                        replacement = tag_mapping.get(inner)
+                        return f"<{replacement}>" if replacement is not None else match.group(0)
+
+                    effective_prompt = re.sub(r"<([^<>]+)>", _replace_effective_tag, effective_prompt)
                 try:
                     self.reference_manager.wait_for_reference_updates(
-                        re.findall(r"<([^<>]+)>", image_prompt),
+                        re.findall(r"<([^<>]+)>", reconciled_image_prompt),
                         timeout=self.reference_wait_timeout,
                     )
                 except (TimeoutError, RuntimeError) as exc:
@@ -331,14 +343,14 @@ class ImageTools(BaseTools):
                 if self.reference_manager.image_provider is None:
                     self.reference_manager.image_provider = self._get_image_provider()
                 generated_refs = self.reference_manager.generate_references_from_context(
-                    context=image_prompt,
+                    context=reconciled_image_prompt,
                     visual=self.visual,
                 )
                 if self.visual is not None and generated_refs:
                     for ref_name, ref_path in generated_refs.items():
                         self.visual.register_image(ref_path, ref_name)
                 provider_references, ref_error = self.reference_manager.resolve_provider_references(
-                    prompt=image_prompt,
+                    prompt=reconciled_image_prompt,
                     visual=self.visual,
                     caller_label="ImageTools",
                 )
@@ -479,7 +491,14 @@ class ImageTools(BaseTools):
             self._last_generation_thread = t
             t.start()
 
-            return f"Image generation started in background with alias '{image_name}' for prompt: '{effective_prompt[:80]}'. The image will automatically appear on the canvas when ready."
+            reconciled_note = (
+                " Reconciled references: "
+                + ", ".join(f"<{orig}> -> <{canon}>" for orig, canon in tag_mapping.items())
+                + "."
+                if tag_mapping
+                else ""
+            )
+            return f"Image generation started in background with alias '{image_name}' for prompt: '{effective_prompt[:80]}'. The image will automatically appear on the canvas when ready.{reconciled_note}"
         except Exception:
             self._set_canvas_activity(False)
             self.record_tool_failure("image_cycle")

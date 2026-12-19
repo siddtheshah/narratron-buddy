@@ -263,3 +263,57 @@ def test_reference_tool_creates_scene_and_notifies_canvas(tmp_path: Path) -> Non
     tool = ReferenceTool(theater, manager, canvas_manager=canvas)
     tool.create_or_update_scene("Overlook", description="High mountain pass")
     canvas.notify_scenes_updated.assert_called()
+
+
+def test_reference_tool_returns_reconciled_character_and_scene_names(tmp_path: Path) -> None:
+    from providers import ChoiceAnswer, DecisionProvider, DecisionResult, PredicateAnswer
+    from providers.image_provider import ImageGenerationResult, ImageProvider
+    from testing.reference_images import png_bytes
+
+    theater = TheaterManager(base_theaters_dir=str(tmp_path)).theater("reconcile-tool")
+    theater.directory().mkdir(parents=True)
+    img_provider = MagicMock(spec=ImageProvider)
+    img_provider.generate.return_value = ImageGenerationResult(
+        image_bytes=png_bytes(), mime_type="image/png", provider="test", model="test",
+    )
+    decision_provider = MagicMock(spec=DecisionProvider)
+    manager = ReferenceManager(
+        theater,
+        story_state=StoryState(),
+        image_provider=img_provider,
+        decision_provider=decision_provider,
+    )
+    canvas = MagicMock(spec=CanvasStateManager)
+    tool = ReferenceTool(theater, manager, canvas_manager=canvas)
+
+    tool.create_or_update_character("Captain Vane", description="Scarred captain", gender="male")
+    tool.create_or_update_scene("Old Harbor", description="Stone docks in fog")
+
+    decision_provider.decide.side_effect = [
+        DecisionResult(
+            provider="test",
+            model="test",
+            answers={
+                "matched_reference": ChoiceAnswer(name="matched_reference", choice="Captain Vane"),
+                "is_same_reference": PredicateAnswer(name="is_same_reference", probability=0.95),
+            },
+        ),
+        DecisionResult(
+            provider="test",
+            model="test",
+            answers={
+                "matched_reference": ChoiceAnswer(name="matched_reference", choice="Old Harbor"),
+                "is_same_reference": PredicateAnswer(name="is_same_reference", probability=0.92),
+            },
+        ),
+    ]
+
+    char_msg = tool.create_or_update_character("Capt. Vane", personality="Loyal to his crew", gender="male")
+    assert "Reconciled character 'Capt. Vane' to existing reference 'Captain Vane'" in char_msg
+    assert "<Captain Vane>" in char_msg
+    assert manager.count() == 1
+
+    scene_msg = tool.create_or_update_scene("The Old Harbor")
+    assert "Reconciled scene 'The Old Harbor' to existing reference 'Old Harbor'" in scene_msg
+    assert "<Old Harbor>" in scene_msg
+    assert list(manager.available_scene_images().keys()) == ["Old Harbor"]

@@ -41,6 +41,7 @@ from providers import (
 )
 from providers.image_provider import ImageReferenceKind
 from components.canvas.story_state import CharacterState, PlayerCharacterState, StoryState
+from components.reference_reconciler import ReferenceCandidate, ReferenceReconciler
 from services.quirk_service import get_quirk_generator_service
 from components.notepad import Notepad
 from components.theater_manager import Theater
@@ -656,6 +657,7 @@ class ReferenceManager:
         character_image_style: str = "",
         scene_image_style: str = "",
         decision_provider: Optional[DecisionProvider] = None,
+        reference_reconciler: Optional[ReferenceReconciler] = None,
         *,
         story_state: StoryState,
     ) -> None:
@@ -675,7 +677,17 @@ class ReferenceManager:
         self.character_image_style = str(character_image_style or "").strip()
         self.scene_image_style = scene_image_style.strip()
         self._decision_provider: Optional[DecisionProvider] = decision_provider
+        self._reference_reconciler: Optional[ReferenceReconciler] = (
+            reference_reconciler
+            if reference_reconciler is not None
+            else (
+                ReferenceReconciler(decision_provider=decision_provider)
+                if decision_provider is not None
+                else None
+            )
+        )
         self._scene_descriptions: dict[str, str] = {}
+        self._scene_names: dict[str, str] = {}
         self._scene_images_lock = Lock()
         self._reference_updates_lock = Lock()
         self._reference_updates: dict[tuple[str, str], Future[None]] = {}
@@ -1236,11 +1248,14 @@ class ReferenceManager:
         if not self._slug_key(name):
             raise ValueError("Scene name cannot be empty.")
         with self._reference_activity_scope():
+            if not self._initializing_references:
+                name = self._reconcile_scene_name(name, context=description)
             with self._scene_images_lock:
                 directory = self._scene_reference_dir(name)
                 existing_path = self.get_scene_visual_path(name)
                 previous = Path(existing_path) if existing_path is not None else None
                 key = self._slug_key(name)
+                self._scene_names.setdefault(key, name)
                 clean_description = description.strip()
                 if image_reference:
                     resolved = self.get_latest_reference_path_for_scene(image_reference)
@@ -1405,6 +1420,194 @@ class ReferenceManager:
     @property
     def decision_provider(self) -> Optional[DecisionProvider]:
         return self._decision_provider
+
+    @property
+    def reference_reconciler(self) -> Optional[ReferenceReconciler]:
+        return self._reference_reconciler
+
+    def _existing_character_candidates(self) -> list[ReferenceCandidate]:
+        candidates: list[ReferenceCandidate] = []
+        seen_slugs: set[str] = set()
+        with self._characters_lock:
+            characters = list(self._characters.values())
+        for char in characters:
+            slug = self._slug_key(char.name)
+            if not slug or slug in seen_slugs:
+                continue
+            seen_slugs.add(slug)
+            candidates.append(
+                ReferenceCandidate(
+                    name=char.name,
+                    kind="character",
+                    description=char.description or char.personality,
+                )
+            )
+        for slug, folders in self._reference_folders(
+            self.theater.characters_dir(), self.characters_dir,
+        ).items():
+            if slug in seen_slugs:
+                continue
+            seen_slugs.add(slug)
+            display_name = folders[0].name.replace("_", " ").strip()
+            if not display_name:
+                continue
+            profile = self._library_profile(folders, "character.yaml")
+            traits = self._read_character_traits(profile.parent) if profile is not None else CharacterTraits()
+            candidates.append(
+                ReferenceCandidate(
+                    name=display_name,
+                    kind="character",
+                    description=traits.description or traits.personality,
+                )
+            )
+        return candidates
+
+    def _existing_scene_candidates(self) -> list[ReferenceCandidate]:
+        candidates: list[ReferenceCandidate] = []
+        seen_slugs: set[str] = set()
+        with self._scene_images_lock:
+            scene_descriptions = dict(self._scene_descriptions)
+            scene_names = dict(self._scene_names)
+        for slug, folders in self._reference_folders(
+            self.theater.scenes_dir(), self.scenes_dir,
+        ).items():
+            if slug in seen_slugs:
+                continue
+            seen_slugs.add(slug)
+            display_name = scene_names.get(slug) or folders[0].name.replace("_", " ").strip()
+            if not display_name:
+                continue
+            desc = scene_descriptions.get(slug, "")
+            if not desc:
+                profile = self._library_profile(folders, "scene.yaml")
+                if profile is not None:
+                    desc = self._read_scene_traits(profile).description
+            candidates.append(
+                ReferenceCandidate(
+                    name=display_name,
+                    kind="scene",
+                    description=desc,
+                )
+            )
+        for slug, desc in scene_descriptions.items():
+            if slug in seen_slugs:
+                continue
+            seen_slugs.add(slug)
+            display_name = scene_names.get(slug) or slug.replace("_", " ").strip()
+            if not display_name:
+                continue
+            candidates.append(
+                ReferenceCandidate(
+                    name=display_name,
+                    kind="scene",
+                    description=desc,
+                )
+            )
+        return candidates
+
+    def _reconcile_character_name(self, name: str, context: str = "") -> str:
+        if self._reference_reconciler is None:
+            return name
+        candidates = self._existing_character_candidates()
+        if not candidates:
+            return name
+        result = self._reference_reconciler.reconcile(
+            name,
+            candidates,
+            kind="character",
+            context=context,
+        )
+        if result.reconciled:
+            logger.debug(
+                "[ReferenceManager] Reconciled character '%s' -> '%s'",
+                name,
+                result.resolved_name,
+            )
+            return result.resolved_name
+        return name
+
+    def _reconcile_scene_name(self, name: str, context: str = "") -> str:
+        if self._reference_reconciler is None:
+            return name
+        candidates = self._existing_scene_candidates()
+        if not candidates:
+            return name
+        result = self._reference_reconciler.reconcile(
+            name,
+            candidates,
+            kind="scene",
+            context=context,
+        )
+        if result.reconciled:
+            logger.debug(
+                "[ReferenceManager] Reconciled scene '%s' -> '%s'",
+                name,
+                result.resolved_name,
+            )
+            return result.resolved_name
+        return name
+
+    def reconcile_prompt_references(
+        self,
+        prompt: str,
+        visual: Optional[ImagePathResolver] = None,
+    ) -> tuple[str, dict[str, str]]:
+        """Reconcile bracketed <...> reference tags in a prompt against existing references.
+
+        Returns the prompt with reconciled canonical tags and a mapping of original tag
+        names to their reconciled canonical names.
+        """
+        if not prompt or self._reference_reconciler is None:
+            return prompt, {}
+        raw_tags = re.findall(r"<([^<>]+)>", prompt)
+        tags = list(dict.fromkeys(tag.strip() for tag in raw_tags if tag.strip()))
+        if not tags:
+            return prompt, {}
+
+        unmatched_tags: list[str] = []
+        for tag in tags:
+            tag_cf = tag.casefold()
+            if tag_cf.startswith("canvas_capture") or tag_cf in ("capture", "canvascapture"):
+                continue
+            if self.get_character_visual_path(tag) is not None:
+                continue
+            if self.get_scene_visual_path(tag) is not None:
+                continue
+            if self.get_canvas_capture_path(tag) is not None:
+                continue
+            if visual is not None and visual.resolve_image_path(tag) is not None:
+                continue
+            unmatched_tags.append(tag)
+
+        if not unmatched_tags:
+            return prompt, {}
+
+        candidates = self._existing_character_candidates() + self._existing_scene_candidates()
+        if not candidates:
+            return prompt, {}
+
+        results = self._reference_reconciler.reconcile_many(
+            unmatched_tags,
+            candidates,
+            context=prompt,
+        )
+        mapping: dict[str, str] = {
+            tag: res.resolved_name
+            for tag, res in results.items()
+            if res.reconciled and res.resolved_name != tag
+        }
+        if not mapping:
+            return prompt, {}
+
+        def _replace_tag(match: re.Match[str]) -> str:
+            inner = match.group(1).strip()
+            replacement = mapping.get(inner)
+            if replacement is not None:
+                return f"<{replacement}>"
+            return match.group(0)
+
+        rewritten = re.sub(r"<([^<>]+)>", _replace_tag, prompt)
+        return rewritten, mapping
 
     def _sync_story_state(self) -> None:
         if self._initializing_references:
@@ -2290,6 +2493,11 @@ class ReferenceManager:
             return None
 
         with self._reference_activity_scope():
+            if not self._initializing_references and self._existing_character(clean_name) is None:
+                clean_name = self._reconcile_character_name(
+                    clean_name,
+                    context=str(description or personality or ""),
+                )
 
             supported_tags = self._supported_voice_tags()
 
@@ -2936,10 +3144,12 @@ class ReferenceManager:
         if not context.strip():
             return {}
 
-        raw_tags = re.findall(r"<([^<>]+)>", context)
+        reconciled_context, _ = self.reconcile_prompt_references(context, visual=visual)
+        raw_tags = re.findall(r"<([^<>]+)>", reconciled_context)
         tags = list(dict.fromkeys(name.strip() for name in raw_tags if name.strip()))
         if not tags:
             return {}
+        context = reconciled_context
 
         new_tags: list[str] = []
         for tag in tags:
@@ -3170,7 +3380,8 @@ class ReferenceManager:
         seen_keys: set[str] = set()
         seen_paths: set[str] = set()
         lookup_result: Optional[CharacterLookupResult] = None
-        tagged_names = list(dict.fromkeys(name.strip() for name in re.findall(r"<([^<>]+)>", prompt) if name.strip()))
+        reconciled_prompt, _ = self.reconcile_prompt_references(prompt, visual=visual)
+        tagged_names = list(dict.fromkeys(name.strip() for name in re.findall(r"<([^<>]+)>", reconciled_prompt) if name.strip()))
 
         if tagged_names:
             for name in tagged_names:

@@ -1553,6 +1553,7 @@ class TestImageTools(BaseTestCase):
             activity_during_ref_gen.append(tools.is_generating)
             return {}
 
+        ref_manager.reconcile_prompt_references.side_effect = lambda prompt, visual=None: (prompt, {})
         ref_manager.generate_references_from_context = mock_generate_refs
         ref_manager.resolve_provider_references.return_value = ([], None)
 
@@ -1570,6 +1571,7 @@ class TestImageTools(BaseTestCase):
         self, mock_get_provider: MagicMock
     ) -> None:
         ref_manager = MagicMock()
+        ref_manager.reconcile_prompt_references.side_effect = lambda prompt, visual=None: (prompt, {})
         ref_manager.generate_references_from_context.return_value = {}
         ref_manager.resolve_provider_references.return_value = ([], "Error: Invalid character reference")
 
@@ -1611,6 +1613,64 @@ class TestImageTools(BaseTestCase):
         self.assertFalse(tools.canvas_manager.tool_response.image_generation_active)
 
         spy_set_activity.assert_not_called()
+
+    @patch("tools.image.image_tool.get_image_provider")
+    def test_create_image_reconciles_bracketed_references_and_reports_canonical_names(
+        self, mock_get_provider: MagicMock
+    ) -> None:
+        from providers import ChoiceAnswer, DecisionProvider, DecisionResult, PredicateAnswer
+
+        mock_get_provider.return_value.generate.return_value = self._provider_result()
+        theater_id = "image_reconcile_tags"
+        theater = self.manager.theater(theater_id)
+        canvas = CanvasStateService(self.manager).get(theater_id)
+        decision_provider = MagicMock(spec=DecisionProvider)
+        ref_manager = ReferenceManager(
+            theater,
+            story_state=canvas.story,
+            image_provider=mock_get_provider.return_value,
+            decision_provider=decision_provider,
+        )
+        ref_manager.create_or_update_character(
+            name="Captain Vane",
+            description="Scarred captain",
+            gender="male",
+        )
+        ref_manager.create_or_update_scene(
+            name="Old Harbor",
+            description="Stone docks",
+        )
+        mock_get_provider.return_value.generate.reset_mock()
+
+        decision_provider.decide.return_value = DecisionResult(
+            provider="test",
+            model="test",
+            answers={
+                "matched_reference_0": ChoiceAnswer(name="matched_reference_0", choice="Captain Vane"),
+                "is_same_reference_0": PredicateAnswer(name="is_same_reference_0", probability=0.95),
+                "matched_reference_1": ChoiceAnswer(name="matched_reference_1", choice="Old Harbor"),
+                "is_same_reference_1": PredicateAnswer(name="is_same_reference_1", probability=0.91),
+            },
+        )
+        tools = self.make_image_tools(
+            self.config,
+            theater_id=theater_id,
+            theater_manager=self.manager,
+            reference_manager=ref_manager,
+        )
+
+        result = tools.create_image("<Capt. Vane> stands on <The Old Harbor>", image_name="harbor_shot")
+        tools.join_generation()
+
+        self.assertIn("Reconciled references:", result)
+        self.assertIn("<Capt. Vane> -> <Captain Vane>", result)
+        self.assertIn("<The Old Harbor> -> <Old Harbor>", result)
+        decision_provider.decide.assert_called_once()
+        mock_get_provider.return_value.generate.assert_called_once()
+        gen_req = mock_get_provider.return_value.generate.call_args.args[0]
+        self.assertIn("<Captain Vane>", gen_req.prompt)
+        self.assertIn("<Old Harbor>", gen_req.prompt)
+        self.assertEqual([r.label for r in gen_req.references], ["Captain Vane", "Old Harbor"])
 
 
 class TestCrossfade(CanvasTestCase):

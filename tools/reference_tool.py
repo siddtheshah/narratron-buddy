@@ -23,6 +23,18 @@ def reference_metadata(entry: dict[str, str]) -> dict[str, str]:
     return {key: entry[key] for key in ("name", "alias", "title", "description")}
 
 
+def _resolved_scene_name(entry: dict[str, str], fallback: str) -> str:
+    """Extract the canonical scene name from a ReferenceManager scene entry."""
+    title = entry.get("title", "").strip()
+    if title.startswith("Reference:"):
+        candidate = title.removeprefix("Reference:").strip()
+        if candidate:
+            return candidate
+    if "alias" not in entry and entry.get("name", "").strip():
+        return entry["name"].strip()
+    return fallback
+
+
 class ReferenceTool(BaseTools):
     """Expose character and scene reference management capabilities for narration sessions."""
 
@@ -107,8 +119,12 @@ class ReferenceTool(BaseTools):
         )
         if character is None:
             return f"Error: Failed to create or update character '{clean_name}'."
+        if character.name.casefold() != clean_name.casefold():
+            return (
+                f"Reconciled character '{clean_name}' to existing reference "
+                f"'{character.name}' (use tag <{character.name}>). {character.describe()}"
+            )
         return character.describe()
-
 
     @terminal
     @logged_tool_call
@@ -136,7 +152,13 @@ class ReferenceTool(BaseTools):
         )
         if entry is None:
             return f"Error: Failed to create or update scene '{clean_name}'."
-        return f"Created scene reference for '{clean_name}'."
+        resolved_name = _resolved_scene_name(entry, clean_name)
+        if resolved_name.casefold() != clean_name.casefold():
+            return (
+                f"Reconciled scene '{clean_name}' to existing reference "
+                f"'{resolved_name}' (use tag <{resolved_name}>)."
+            )
+        return f"Created scene reference for '{resolved_name}'."
 
     @logged_tool_call
     def lookup_character(self, query: str = "") -> str:

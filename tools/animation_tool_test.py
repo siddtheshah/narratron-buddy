@@ -1780,6 +1780,7 @@ class TestAnimationTools(BaseTestCase):
             label="Castle",
             description="Ancient stone castle under a starry night sky",
         )
+        reference_manager.reconcile_prompt_references.side_effect = lambda prompt, visual=None: (prompt, {})
         reference_manager.resolve_provider_references.return_value = ([ref], None)
         reference_manager.decision_provider = mock_decision_provider
 
@@ -1878,6 +1879,7 @@ class TestAnimationTools(BaseTestCase):
             label="Pond",
             description="A serene koi pond with gentle water ripples",
         )
+        reference_manager.reconcile_prompt_references.side_effect = lambda prompt, visual=None: (prompt, {})
         reference_manager.resolve_provider_references.return_value = ([ref], None)
         reference_manager.decision_provider = mock_decision_provider
 
@@ -1965,6 +1967,7 @@ class TestAnimationTools(BaseTestCase):
             label="Gate",
             description="A grand castle gate about to be breached",
         )
+        reference_manager.reconcile_prompt_references.side_effect = lambda prompt, visual=None: (prompt, {})
         reference_manager.resolve_provider_references.return_value = ([ref], None)
         reference_manager.decision_provider = mock_decision_provider
 
@@ -2041,5 +2044,96 @@ class TestAnimationTools(BaseTestCase):
         animation_tools.create_animation("test prompt", "test_notify", technique="video")
         animation_tools.join_generation()
         canvas_mock.notify_animations_updated.assert_called_once()
+
+    def test_create_animation_reconciles_bracketed_references_and_reports_canonical_name(self) -> None:
+        from providers import ChoiceAnswer
+
+        video_provider = MagicMock()
+        video_provider.generate.return_value = VideoGenerationResult(
+            video_bytes=fake_video_bytes(),
+            mime_type="video/mp4",
+            provider="test",
+            model="test",
+        )
+        image_provider = MagicMock()
+        image_provider.generate.return_value = ImageGenerationResult(
+            image_bytes=fake_image_bytes(),
+            mime_type="image/png",
+            provider="test",
+            model="test",
+        )
+        canvas_state_service = CanvasStateService(self.manager)
+        theater_id = "anim_reconcile_tags"
+        theater = self.manager.theater(theater_id)
+        canvas = canvas_state_service.get(theater_id)
+        decision_provider = MagicMock(spec=DecisionProvider)
+        ref_manager = ReferenceManager(
+            theater,
+            story_state=canvas.story,
+            image_provider=image_provider,
+            decision_provider=decision_provider,
+        )
+        ref_manager.create_or_update_character(
+            name="Captain Vane",
+            description="Scarred captain",
+            gender="male",
+        )
+        image_provider.generate.reset_mock()
+
+        decision_provider.decide.side_effect = [
+            DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "matched_reference": ChoiceAnswer(name="matched_reference", choice="Captain Vane"),
+                    "is_same_reference": PredicateAnswer(name="is_same_reference", probability=0.94),
+                },
+            ),
+            DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "loop_animation": PredicateAnswer(name="loop_animation", probability=0.05),
+                },
+            ),
+            DecisionResult(
+                provider="test",
+                model="test",
+                answers={
+                    "new_base_image_necessary": PredicateAnswer(
+                        name="new_base_image_necessary", probability=0.10
+                    ),
+                },
+            ),
+        ]
+        image_tools = self.make_image_tools(
+            self.config,
+            theater_id,
+            self.manager,
+            canvas_state_service=canvas_state_service,
+            reference_manager=ref_manager,
+        )
+        animation_tools = self.make_animation_tools(
+            image_tools,
+            image_provider,
+            MagicMock(),
+            MagicMock(),
+            {"forced_technique": "video", "cooldown_duration": 0},
+            video_provider=video_provider,
+            reference_manager=ref_manager,
+            decision_provider=decision_provider,
+        )
+
+        result = animation_tools.create_animation(
+            "<Capt. Vane> raises his lantern in the fog.",
+            "vane_lantern",
+            technique="video",
+        )
+        animation_tools.join_generation()
+
+        self.assertIn("Reconciled references: <Capt. Vane> -> <Captain Vane>.", result)
+        video_provider.generate.assert_called_once()
+        vid_req = video_provider.generate.call_args.args[0]
+        self.assertIn("<Captain Vane>", vid_req.prompt)
 
 
