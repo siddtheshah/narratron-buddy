@@ -39,13 +39,20 @@ public final class LiveVoiceController {
     private var aiConsentStore: AIDataSharingConsentStore?
     private var consentRevocationObserverID: UUID?
     private var audioEngine: AVAudioEngine?
+    private var sinkNode: AVAudioSinkNode?
     private var opusEncoder: OpusStreamEncoder?
     private var activeTheaterID: String?
     private var activeEnvironment: ServerEnvironment = .production
     private var activeToken: String?
     private struct CaptureState: Sendable {
         var captureID: UUID?
+        var isInputMuted = false
+        var lastLevelUpdateTime: TimeInterval = 0
         var vad = VoiceActivityDetector()
+    }
+
+    private struct SendablePCMBuffer: @unchecked Sendable {
+        let buffer: AVAudioPCMBuffer
     }
 
     private var pendingStart: UUID?
@@ -53,6 +60,7 @@ public final class LiveVoiceController {
     private var ownsAudioSession = false
     private var shouldKeepSocketWarm = false
     private var reconnectTask: Task<Void, Never>?
+    private let captureQueue = DispatchQueue(label: "app.narratron.voice.capture", qos: .userInteractive)
     private let captureState = OSAllocatedUnfairLock(initialState: CaptureState())
     private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
     private let impactLight = UIImpactFeedbackGenerator(style: .light)
@@ -214,6 +222,7 @@ public final class LiveVoiceController {
                     try audioEngine?.start()
                 }
                 try AVAudioApplication.shared.setInputMuted(false)
+                captureState.withLock { $0.isInputMuted = false }
             } catch {
                 failVoiceSession(error)
                 return
@@ -222,6 +231,8 @@ public final class LiveVoiceController {
         mode = .transmitting
         captureState.withLock {
             $0.vad.reset()
+            $0.isInputMuted = false
+            $0.lastLevelUpdateTime = 0
             $0.captureID = UUID()
         }
         impactMedium.impactOccurred()
@@ -244,6 +255,7 @@ public final class LiveVoiceController {
             _ = finishTransmission(reason: reason)
             do {
                 try AVAudioApplication.shared.setInputMuted(true)
+                captureState.withLock { $0.isInputMuted = true }
                 mode = .armedMuted
                 onStateChanged?(mode)
             } catch {
@@ -318,13 +330,24 @@ public final class LiveVoiceController {
             isBackgroundVoiceArmed = false
             return false
         }
-        let start = UUID()
-        pendingStart = start
-        preparingToTransmit = !startMuted
-        let granted = await requestRecordPermission()
-        guard pendingStart == start else { return false }
-        pendingStart = nil
-        preparingToTransmit = false
+        let granted: Bool
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted:
+            granted = true
+        case .denied:
+            granted = false
+        case .undetermined:
+            let start = UUID()
+            pendingStart = start
+            preparingToTransmit = !startMuted
+            let result = await requestRecordPermission()
+            guard pendingStart == start else { return false }
+            pendingStart = nil
+            preparingToTransmit = false
+            granted = result
+        @unknown default:
+            granted = await requestRecordPermission()
+        }
         guard !Task.isCancelled, hasAIDataSharingConsent, canStartVoice?() == true, let theaterID = activeTheaterID else {
             isBackgroundVoiceArmed = false
             return false
@@ -358,6 +381,7 @@ public final class LiveVoiceController {
         try audioSession.setActive(true, options: [])
         ownsAudioSession = true
         try AVAudioApplication.shared.setInputMuted(startMuted)
+        captureState.withLock { $0.isInputMuted = startMuted }
         updateActiveRouteDescription()
 
         let encoder = try OpusStreamEncoder()
@@ -374,10 +398,33 @@ public final class LiveVoiceController {
             )
         }
 
-        let tap: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { [weak self] buffer, _ in
-            self?.processCapturedBuffer(buffer, encoder: encoder)
+        // Use AVAudioSinkNode instead of installTap so buffers arrive at the hardware
+        // IO cadence (~20ms) rather than installTap's ~100-400ms internal buffering.
+        let sink = AVAudioSinkNode { [weak self] _, frameCount, audioBufferList in
+            guard let self, frameCount > 0 else { return noErr }
+            guard let copy = AVAudioPCMBuffer(pcmFormat: hwFormat, frameCapacity: frameCount) else {
+                return noErr
+            }
+            copy.frameLength = frameCount
+            let srcList = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: audioBufferList))
+            let dstList = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+            let count = min(srcList.count, dstList.count)
+            for i in 0..<count {
+                if let src = srcList[i].mData, let dst = dstList[i].mData {
+                    let bytes = min(Int(srcList[i].mDataByteSize), Int(dstList[i].mDataByteSize))
+                    memcpy(dst, src, bytes)
+                    dstList[i].mDataByteSize = UInt32(bytes)
+                }
+            }
+            let sendable = SendablePCMBuffer(buffer: copy)
+            self.captureQueue.async { [weak self] in
+                self?.processCapturedBuffer(sendable.buffer, encoder: encoder)
+            }
+            return noErr
         }
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: hwFormat, block: tap)
+        engine.attach(sink)
+        engine.connect(inputNode, to: sink, format: hwFormat)
+        self.sinkNode = sink
 
         self.audioEngine = engine
         engine.prepare()
@@ -388,19 +435,25 @@ public final class LiveVoiceController {
     private nonisolated func processCapturedBuffer(_ buffer: AVAudioPCMBuffer, encoder: OpusStreamEncoder) {
         let rawRMS = OpusStreamEncoder.rmsLevel(of: buffer)
         let now = ProcessInfo.processInfo.systemUptime
-        let transition = captureState.withLock { state -> (UUID, VoiceActivityDecision)? in
-            guard let captureID = state.captureID, !AVAudioApplication.shared.isInputMuted else {
+        let transition = captureState.withLock { state -> (UUID, VoiceActivityDecision, Bool)? in
+            guard let captureID = state.captureID, !state.isInputMuted else {
                 return nil
             }
             let decision = state.vad.process(rms: rawRMS, now: now)
-            return (captureID, decision)
+            let shouldUpdateLevel = (now - state.lastLevelUpdateTime) >= 0.05
+            if shouldUpdateLevel {
+                state.lastLevelUpdateTime = now
+            }
+            return (captureID, decision, shouldUpdateLevel)
         }
-        guard let (captureID, decision) = transition else { return }
+        guard let (captureID, decision, shouldUpdateLevel) = transition else { return }
 
-        let displayRMS = min(1.0, rawRMS * 6.0)
-        Task { @MainActor [weak self] in
-            guard let self, self.captureState.withLock({ $0.captureID == captureID }) else { return }
-            self.inputLevel = displayRMS
+        if shouldUpdateLevel {
+            let displayRMS = min(1.0, rawRMS * 6.0)
+            Task { @MainActor [weak self] in
+                guard let self, self.captureState.withLock({ $0.captureID == captureID }) else { return }
+                self.inputLevel = displayRMS
+            }
         }
 
         guard decision != .idle else { return }
@@ -429,8 +482,11 @@ public final class LiveVoiceController {
 
     private func teardownAudioEngine() {
         if let engine = audioEngine {
-            engine.inputNode.removeTap(onBus: 0)
             engine.stop()
+            if let sink = sinkNode {
+                engine.detach(sink)
+                sinkNode = nil
+            }
             audioEngine = nil
         }
         opusEncoder?.reset()
@@ -438,6 +494,7 @@ public final class LiveVoiceController {
         if ownsAudioSession {
             ownsAudioSession = false
             try? AVAudioApplication.shared.setInputMuted(false)
+            captureState.withLock { $0.isInputMuted = false }
             let session = AVAudioSession.sharedInstance()
             do {
                 if externalDisplay.isPresentingStage {
@@ -486,6 +543,7 @@ public final class LiveVoiceController {
             }
             Task { @MainActor in
                 guard let self, muted == AVAudioApplication.shared.isInputMuted else { return }
+                self.captureState.withLock { $0.isInputMuted = muted }
                 if muted && self.mode == .transmitting {
                     await self.stopTransmitting(reason: "headset_mute_button")
                 } else if !muted && self.mode == .armedMuted {
@@ -538,6 +596,7 @@ public final class LiveVoiceController {
             do {
                 try AVAudioSession.sharedInstance().setActive(true)
                 try AVAudioApplication.shared.setInputMuted(true)
+                captureState.withLock { $0.isInputMuted = true }
                 try audioEngine?.start()
             } catch {
                 failVoiceSession(error)
