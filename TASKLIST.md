@@ -83,7 +83,7 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
   - In production, verify filtering for chat, suggestions, canvas text, and profile bios. Test reporting under **Party → Safety & Feedback** and blocking from **Party** or **Chat**.
 - [ ] Verify duplicate delivery and refunds in the Apple sandbox.
   - Confirm one purchase ledger entry and that a delivery retry leaves the balance unchanged. Route Apple's sandbox notification URL to a backend with StoreKit enabled, then verify a sandbox refund deducts 100 credits. Follow [the iOS purchase guide](ios/README.md#app-store-credit-purchases).
-- [ ] Remove legacy browser checkout from the iOS release and retest StoreKit.
+- [ ] [Claimed: Codex | Deadline: 2026-12-22T19:04:32Z] Remove legacy browser checkout from the iOS release and retest StoreKit.
   - App Review cited card payment collection outside in-app purchase under Guideline 2.5.19. Build 6 uses StoreKit in the credit picker and still ships the legacy browser checkout code, messages, and checkout deep-link handling. Remove those paths from the iOS release and retain Stripe checkout on the website.
   - Inspect the new Release archive for leftover browser checkout paths and upload it to TestFlight. Confirm the live Narratron backend serves the StoreKit catalog, then repeat the Starter purchase on the exact build intended for review.
 - [ ] Complete the credit pack metadata and resubmit iOS 1.0 with all three consumables.
