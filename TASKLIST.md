@@ -1,13 +1,7 @@
 # Narratron Task List
 
-## Music
-- [x] [Completed: Codex] Restore music catalog indexing and reuse on mounted storage
-
 ## Adventures
-- [x] [Completed: Antigravity] Recover story recording from slow model calls without duplicate work and stress test the adventure CLI.
-- [x] [Completed: Codex] Replace adventure resource counts with one vote per registered user and a public score on web and iOS.
-- [x] [Completed: Codex] Fix `pantheon-of-hearts` recorder validation failures on `Player Activity Log`.
-  - Live 6-turn benchmark hit `Sticky note divider count mismatch` on Turn 1 and `Invalid sticky value length` on Turn 4/5, blocking subsequent turns and driving 19 recorder calls.
+
 - [ ] Fix responder `SceneReaction` `proposed_factual_changes[].info` 500-char validation failures.
   - Observed on `umbral-dungeon` Turns 6–7 in baseline runs (`String should have at most 500 characters`), causing full responder + decision selection retries.
 - [ ] Investigate low/zero cross-turn prefix caching across `planner`, `responder`, and `recorder`.
@@ -19,17 +13,13 @@
 - [ ] Investigate missing-lore warning for `lore/nemesis_and_rooms_palette.md` in `umbral-dungeon`.
   - Baseline run logged `Lore document was not found` twice during Turn 1 reads despite the file existing in `adventures/umbral-dungeon/lore/`.
 
-
 ## Auth, Security & Monetization
+
 - [ ] Add rate limits for registration/login, password reset, join-key resolution, uploads, payment attempts, and Live WebSocket connections.
 - [ ] Use secure production auth cookies and CSRF protection for authenticated state-changing endpoints.
 - [ ] Require authenticated theater ownership (or the active baton holder where appropriate) for agent start, stop, and status endpoints.
   - The current lifecycle endpoints accept a theater ID without checking the caller's identity or authorization.
 - [ ] Cloudflare
-- [x] [Completed: Antigravity] Allow users to set a display name separate from their account username, preferring display name over username across the app.
-  - Added optional `display_name` column (`storage/schema/postgres.sql`, `scripts/migrate_cloud_sql_schema.py`) with validation/content filtering and fallback to `username` (`storage/database.py`).
-  - Exposed `display_name` alongside `username` in auth/profile, friends/friend-theaters, presence/active viewers, baton, chat/suggestions (keeping `profile_username` for blocking and profile links), and blocked-user payloads.
-  - Updated web frontend (auth modal with immutable-username registration notice + optional display name, topbar, profile identity & settings editor, friends, canvas baton, chat/popout, mobile remote) and iOS models/views (`AuthModels`, `TheaterModels`, `RemoteModels`, `ModerationModels`, `AuthView`, `TheaterLobbyView`, `PartyTab`, `WatchTab`, `TheaterRemoteStore`), verified with backend pytest, Playwright UI tests, TypeScript check, and Ruff.
 
 ## Walkable 3D Adventure Prototype
 
@@ -38,13 +28,6 @@ objects through the game-to-canvas API. Package reusable assets ahead of play;
 use browser rendering with Three.js and keep authoritative game state on the
 server. Live asset generation and server-rendered video are later options.
 
-- [x] Create a reproducible Blender scene and export workflow.
-  - Locate or install Blender; keep the editable `.blend` source and an optional build script alongside the prototype assets. Run project Python tooling through `uv`.
-  - Build two connected rooms using simple geometry and plain materials: a table, collectible key, chest, and separate animated door.
-  - Export GLB assets with stable entity IDs, named spawn points, interaction targets, collision shapes, and trigger volumes. Keep objects that move or disappear separate from the environment.
-  - Define units, origin, axis directions, and export transforms; verify consistent scale and orientation in the browser.
-  - Target an initial scene download under 5 MB; measure the actual export size. No paid generation is required for this prototype.
-  - Completed in `adventures/example_adventure/worlds/library_of_origins/`: editable source, `uv` build launcher, complete and reusable GLBs, spatial manifest, Blender renders, and Three.js preview. Scene approximately 2.05 MB; Chromium verification covers scale/orientation, door animation, and key visibility. See the world README for commands and prototype limitations.
 - [ ] Extend the theater asset catalog and adventure packaging for worlds and reusable entity definitions.
   - Pin world/model revisions and their spatial metadata together; validate references before play and preserve assets through import, export, and save/load.
   - Define model, collider, animation, and interaction metadata separately; importing a model does not automatically give it game behavior.
@@ -68,8 +51,6 @@ server. Live asset generation and server-rendered video are later options.
   - Stage world/entity changes with game state, roll back rejected actions, and restore the world instance, accepted player pose, entity states, and consumed event identities on save/load and reconnect.
   - Define pose checkpoint frequency separately from per-frame rendering and game commits; preserve atomicity for important game changes.
   - Maintain Python/Go CEL evaluation parity, capability checks, and observation/effect resource bounds.
-- [x] Update the game-to-canvas design document to distinguish implemented behavior from planned behavior.
-  - Updated `site_docs/game_canvas_interface.md` with an implementation status table and section callouts separating live-host behavior (still-image and game-page observations, atomic `show_scene`/`put_stamp`/`remove_stamp` commits, and live `key_pressed` keyboard shortcut wiring) from planned/contract-only pointer and canvas-edit events (`event: null`), unimplemented output commands (`show_animation`, `set_stamp_tray`, `set_overlay`), animation catalog adapter, and receipt/replay recovery.
 - [ ] Validate the complete prototype flow: walk into a trigger area, discover the key, collect it, spawn or reveal another object, unlock and animate the door, and enter the second room.
   - Verify proximity/permission checks, blocked movement, duplicate and stale inputs, region crossings, persistence failure rollback, save/load, reconnects, and private spectator cameras.
   - Measure initial load, asset bytes, memory use, and frame rate on a representative laptop and phone with dynamic objects present; use these results to evaluate future streaming or server rendering.
@@ -82,72 +63,36 @@ mobile Safari cannot support reliably: hardware/system button microphone
 control, continuous voice while minimized or screen-locked, and second-screen
 TV/projector mirroring and Picture-in-Picture.
 
-- [x] Finish macOS/Xcode setup and scaffold the iOS workspace (`ios/`).
-  - Xcode license agreed; created `ios/Narratron.xcodeproj` (SwiftUI, iOS 17+ target + iOS 18+ Control Center widget extension `NarratronWidgetExtension`) backed by local Swift Package `ios/NarratronKit` and documented setup in `ios/README.md`.
-  - Supports selectable server origins (`https://narratron.app` default plus custom LAN / `--testing_use_local` dev servers with local-network permissions) and Universal Links / `narratron://` deep links.
-  - Note: run `sudo xcodebuild -runFirstLaunch` (and `xcodebuild -downloadPlatform iOS` if using Simulator) plus select your Apple Developer Team in Xcode before deploying to a physical iPhone.
-- [x] Add native-client backend compatibility hooks.
-  - Extended `_auth_token_from_request` in `api_server/shared.py` with `bearer_token_from_request` (`Authorization: Bearer <token>`) and updated `api_server/auth.py` (`X-Narratron-Client: native` token response & Bearer logout) and `api_server/clip_recording.py` (native Bearer WS access without browser `Origin` while preserving CSWSH protection for cookies).
-  - Verified Apple's native CoreAudio Opus encoder (`AVAudioConverter` + `kAudioFormatOpus`, 16 kHz mono, 20ms @ 24 kbps — zero third-party C libraries required) round-trips cleanly through `services/audio_codecs.py` (`LiveAudioDecoder`), with unit coverage in `services/audio_codecs_test.py`.
-- [x] Implement native authentication, Keychain storage, and theater lobby.
-  - Implemented `KeychainTokenStore`, `NarratronAPIClient`, `NarratronSessionStore`, `AuthView`, and `TheaterLobbyView` (login, registration with age attestation, password reset, local dev auto-login, My Theaters, Friend Theaters, Join by Key/URL, Quick Deploy premade adventures).
-- [x] Build the real-time state sync layer and role-gated navigation shell.
-  - Implemented `TheaterRemoteStore`, `/ws/canvas-state` + `/ws/doodle` WebSocket streams, `NWPathMonitor`-aware reconnection, 4 role-gated tabs (**Assets**, **Remote**, **Watch**, **Party**), incoming 30s baton-pass modal, connection badge, and toast banners.
-- [x] Implement the Remote tab (controls, typed commands, and native clip sharing).
-  - Implemented `RemoteControlsTabView` (Agent power toggle with 402 credit errors, Collab toggle, Scene & Music control bars, Adventure Mode Direction, Command composer sheet, and 30s `/ws/clip-recording` with `AVPlayer` preview, Save to Photos, and native Share Sheet).
-- [x] Implement the Assets and Party tabs.
-  - Implemented `AssetsTabView` + `MusicBrowserSheet` (Browse Music + Scenes/Characters/Animations double-tap carousels with haptics) and `PartyTabView` (Join Key copy/share, Orator badge + Take Back Baton, Connected Viewers, Contributors).
-- [x] Implement the Watch tab (preview, independent audio, Chat, Agent/Avatar, Story, and Game).
-  - Implemented `WatchTabView`, `WatchAudioPlayer` + `SpeechQueueCoordinator` (shuffled playlists & generation-synced speech queue), Chat (suggestions, upvote/withdraw), Agent thought + avatar poster stage, Adventure Mode `story_log.jsonl` turn view, and authenticated `WKWebView` Game bridge.
-- [x] Build the native live voice pipeline and background ("minimized") voice session.
-  - Implemented `OpusStreamEncoder` (48 kHz->16 kHz CoreAudio native Opus), `AgentLiveSocketClient` (`activity_start`/`activity_end`/5s pings), and `LiveVoiceController` (`AVAudioEngine`, `.playAndRecord` + `.voiceChat`, `UIBackgroundModes: audio`, armed muted background session via `AVAudioApplication.shared.setInputMuted(true)`, interruption & route-change recovery).
-- [x] Add button-based mic & remote controls (hardware, system UI, and Live Activities).
-  - Implemented tactile PTT/Toggle mic button with Core Haptics + VU ring, AirPods/headset mute gesture (`AVAudioApplication.inputMuteStateChangeNotification`), `AppIntents` (`ToggleNarratronMicIntent`, `StartSpeakingIntent`, `StopSpeakingIntent`, `NextSceneIntent`, `GenerateSceneIntent` for iPhone Action Button & Shortcuts), `NarratronWidgetExtension` (`ActivityKit` Dynamic Island + Lock Screen Live Activity & iOS 18 `ControlWidget`), hardware keyboard Spacebar toggle, and `GCController` Bluetooth clicker/controller bindings.
-- [x] Implement Screen Mirroring, Second-Screen Clean Stage, AirPlay, and Picture-in-Picture.
-  - Implemented `ExternalDisplayManager` + `ExternalDisplaySceneDelegate` + `ExternalStageView` (automatic secondary `UIWindowScene` clean 16:9 TV/projector stage with Native Clean Stage and Full `/obs` Stage modes), `AirPlayRoutePicker`, and `CanvasPictureInPictureController` (`AVSampleBufferDisplayLayer` floating canvas preview).
-  - *(Optional follow-up)* ReplayKit Screen Share to Agent (`RPBroadcastUploadExtension`) streaming throttled JPEG frames via `LiveVoiceController.sendScreenFrame`.
-- [x] [Completed: Codex] Match the iOS cast stage to the fullscreen web canvas and forward stage audio.
-- [x] [Completed: Codex] Register the dedicated cast stage on iOS 27 and verify the Device Hub path.
+- [ ] Add optional ReplayKit screen sharing to the agent with `RPBroadcastUploadExtension` and throttled JPEG frames sent through `LiveVoiceController.sendScreenFrame`.
 
 ### App Store review
 
 See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing draft, upload steps, and reviewer walkthrough.
 
-- [x] Build and verify an unsigned iOS Release archive for version `1.0`, build `1`, with the app icon, widget extension, and UserDefaults privacy manifest.
-- [x] Add native account deletion, lobby Privacy Policy & Terms of Use links, and in-theater Party-tab content reporting (iOS + web mobile). Swift API tests and Playwright tests pass for deletion, reporting, and failure handling.
-- [x] Sign and upload a build to App Store Connect for internal TestFlight.
-  - Narratron 1.0 (build 6) was uploaded and assigned to Internal Testing. Upload and validate a follow-up build after the iOS browser checkout cleanup below.
-- [ ] Provision and verify the production App Review demo account.
-  - Choose a project-controlled email for registration. Give the account ownership of a seeded demo theater and credits for repeated live voice and scene generation tests. Verify username and password sign-in from a fresh install, then enter the credentials and reviewer contact details in App Store Connect.
+- [x] [Completed: Codex] Prepare the production demo account for App Review.
+  - Verified native sign-in and saved the demo credentials in App Store Connect. The account owns the seeded **App Review Demo** theater and had 400 credits after sandbox testing.
 - [ ] Finish the product page and App Store Connect declarations.
   - Capture final-build screenshots for a large iPhone and a 13-inch iPad. Finalize the listing copy, copyright, content rights, age rating, export compliance, availability, pricing, and release settings. Complete the Digital Goods and Services questionnaire and DSA trader status when applicable.
-- [ ] Publish a final privacy policy and a support page with a monitored contact.
-  - Verify how Narratron and its providers collect, share, and retain account data, payments, diagnostics, live voice, and user content. Use those findings to complete App Privacy and update the public policy.
-  - Completed in code: finalized `site_docs/privacy_policy.md`, `site_docs/terms_of_service.md`, `site_docs/support.md` (`/support` and `/docs/support` routes, web topbar/footer/docs links, and iOS Auth/Lobby Support links) for Narratron LLC (`narratron.app@gmail.com`). Pending: production deploy and App Privacy questionnaire in App Store Connect.
-- [ ] Disclose third-party AI sharing and obtain explicit permission before sending personal data. Verify the consent flow for live voice and text inputs.
-  - Completed in code: added versioned, per-account `AIDataSharingConsentStore`, `AIDataConsentSheet`, and strict opt-in gating across live voice, agent start, typed commands, AI suggestions, AI orator actions, and `NarratronAppIntents` (with Lobby & active theater revocation controls and updated `privacy_policy.md`). Pending: physical-device verification on TestFlight.
+- [ ] Publish the [privacy policy](site_docs/privacy_policy.md), [terms](site_docs/terms_of_service.md), and [support page](site_docs/support.md) to production if needed, then complete the App Privacy questionnaire.
+  - Check that the support contact is monitored. Verify how Narratron and its providers collect, share, and retain account data, payments, diagnostics, live voice, and user content. Use those findings to complete App Privacy and update the public policy as needed.
+- [ ] Verify AI data sharing consent on a physical device using TestFlight.
+  - Check that the app discloses third-party AI sharing and requires permission before sending live voice or text. Verify that revoking consent from the lobby or active theater stops further sharing.
 - [ ] Verify that account deletion cleans up or quarantines the user's data per the policy.
-  - Completed in code: resolved audit item S16 via `AccountLifecycleService` (`services/account_lifecycle.py`) and durable `theater_ownership_records` tombstones — stopping active live sessions, deleting local/GCS theater files, editor drafts, and personal stamp blobs, invalidating cookie + Bearer tokens, rejecting unowned/tombstoned redeployments in `deploy_existing_theater`, and aligning `privacy_policy.md`, `terms_of_service.md`, and `support.md`. Pending: disposable-account verification against production.
+  - Use a disposable production account to verify that deletion ends active sessions, invalidates sign-in tokens, handles stored data according to the policy, and prevents redeployment of deleted theaters.
 - [ ] Verify filtering, reporting, and blocking for shared and AI-generated content. Provide a reviewer-accessible path to those controls. If **Watch → Game** ships, address the hosted-game index, universal links, and age restrictions under App Review Guideline 4.7.
-  - Completed in code: added server-side `ContentFilter` (`services/content_filter.py`) across chat, `/suggest`, WebSocket canvas text annotations, and profile bios; added `user_blocks` API + iOS/web mobile blocking UI (`BlockedUsersSheet` in Lobby and Party tab, Party/Chat block controls, immediate chat hiding, and owner-block enforcement); gated **Watch → Game** off for iOS 1.0 (`NarratronFeatureFlags.hostedGamePanelsEnabled = false`); added widget + app `PrivacyInfo.xcprivacy` manifests (`NSPrivacyTracking = false`, `CA92.1`), `ITSAppUsesNonExemptEncryption = false`, updated `NSLocalNetworkUsageDescription`, and `#if DEBUG`-gated Localhost server shortcuts. Pending: production verification and App Store Connect age-rating questionnaire.
-- [x] [Completed: Codex] Implement configurable StoreKit credit purchases and server fulfillment for iOS.
-- [x] [Completed: Codex] Record the StoreKit verification and App Review follow-up tasks.
-- [ ] Verify StoreKit purchase fulfillment and refunds against Narratron from TestFlight.
-  - The Paid Apps Agreement is active, and App Store Connect has three U.S. consumable drafts: Starter (100 credits, $4.99), Pro (400 credits, $17.99), and Ultra (1,000 credits, $39.99). The sandbox notification URL is configured. The Cloud Run revision with the demo account allowlisted for sandbox redemption is staged. Confirm the operator has routed live traffic to it before testing.
-  - On a physical iPhone with TestFlight build 6, record the demo account balance, buy Starter, and confirm the balance rises by exactly 100 credits in iOS and on the web. Verify that the purchase creates one sandbox ledger entry and that a delivery retry does not grant credits again. Verify a sandbox refund removes the credited amount. Follow [the iOS purchase guide](ios/README.md#app-store-credit-purchases).
-- [ ] Remove legacy browser checkout from the iOS release and retest StoreKit.
-  - App Review cited card payment collection outside in-app purchase under Guideline 2.5.19. Build 6 uses StoreKit in the credit picker and still ships the legacy browser checkout code, messages, and checkout deep-link handling. Remove those paths from the iOS release and retain Stripe checkout on the website.
-  - Inspect the new Release archive for leftover browser checkout paths, upload it to TestFlight, and repeat the Starter purchase on the exact build intended for review.
-- [ ] Complete the credit pack metadata and resubmit iOS 1.0 with all three consumables.
-  - Confirm pack prices, tax category, and launch storefronts. Upload an App Review screenshot for each pack and complete the Digital Goods and Services questionnaire if shown. Configure the production App Store Server Notifications V2 endpoint before release.
-  - Address Apple's open review issue. Provide the allowlisted demo login and the **Lobby → Buy Credits** walkthrough in App Review Information. Add the verified build and all three packs to the same review submission.
-- [x] Investigate the macOS Opus encoder test failure (`.converterCreationFailed`), reproduced on the unchanged branch.
-  - Hardened `OpusStreamEncoder` with explicit mono `AVAudioChannelLayout` and multi-candidate CoreAudio fallback, verified 16 kHz mono Opus round-trip through `services/audio_codecs.py`, fixed the stale pure-viewer tab assertion in `SpeechQueueAndStoryLogTests`, and confirmed all 36 `NarratronKit` tests pass.
+  - In production, verify filtering for chat, suggestions, canvas text, and profile bios. Test reporting under **Party → Safety & Feedback** and blocking from **Party** or **Chat**.
+- [x] [Completed: Codex] Remove legacy browser checkout from iOS and upload a new review build.
+  - Checked the Release archive for legacy payment paths, uploaded Narratron 1.0 (build 7), and made it available to Internal Testing in TestFlight.
+- [x] [Completed: Codex] Verify Starter fulfillment, duplicate delivery, and a sandbox refund on TestFlight build 7.
+  - On the iPhone 15 Pro, the Starter purchase raised the production demo balance from 400 to 500 across Apple's sandbox notification and the app's redemption request. The approved sandbox refund returned the balance to 400. Verified the balance in production and correlated the requests in Cloud Run.
+- [x] [Completed: Codex] Complete the credit pack metadata and resubmit iOS 1.0 with all three consumables.
+  - Uploaded the on-device purchase screen for Starter (100 credits, $4.99), Pro (400 credits, $17.99), and Ultra (1,000 credits, $39.99). Saved the reviewer walkthrough and configured the production and sandbox App Store Server Notifications URLs.
+  - Submitted build 7 and all three credit packs together on December 22, 2026. All four items entered **Waiting for Review**. [App Store Connect submission](https://appstoreconnect.apple.com/apps/6840780483/distribution/reviewsubmissions/details/479dde1c-04d1-4ee8-b307-945d62b81a81)
 - [ ] Run the reviewer walkthrough against production on a physical iPhone and iPad using the signed TestFlight build.
-  - Verify live voice and microphone permission recovery, a 15-minute background and lock-screen session, call interruption, Wi-Fi-to-cellular handoff, AirPods mute, Action Button, widget controls, AirPlay/HDMI mirroring, and Picture-in-Picture. Select the verified build and submit after the open review requirements are addressed.
-
+  - Verify live voice and microphone permission recovery, a 15-minute background and lock-screen session, call interruption, Wi-Fi-to-cellular handoff, AirPods mute, Action Button, widget controls, AirPlay/HDMI mirroring, and Picture-in-Picture.
 
 ## Quality Testing
+
 - [ ] Test Deepseek V4.1-flash as an alternative to gemini.
    - Can use LiteLLM as a wrapper to get compatibility with ADK agents in story modules.
 
@@ -155,9 +100,3 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
 
 - [ ] Eliminate traces of 'named element' terminology.
 - [ ] Reduce direct image file os path checking. Make better interfaces to access image content within a theater.
-
-
-## Canvas UI
-
-- [x] [Completed: Codex] Keep the canvas top bar visible when revealing hidden sticky notes and prevent page scrolling.
-

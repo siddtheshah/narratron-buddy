@@ -14,7 +14,6 @@ public final class NarratronSessionStore {
     public var currentUser: AuthUser? {
         didSet {
             if currentUser?.id != oldValue?.id {
-                creditCheckoutMessage = nil
                 aiConsentStore.setActiveAccount(userID: currentUser?.id, environment: environment)
             }
         }
@@ -25,8 +24,6 @@ public final class NarratronSessionStore {
     public var isCheckingSession: Bool = false
     public var isLoadingLobby: Bool = false
     public var errorMessage: String?
-    public private(set) var isCheckingCreditCheckout = false
-    public private(set) var creditCheckoutMessage: String?
 
     public var myTheaters: [TheaterSummary] = []
     public var friendTheaters: [FriendTheater] = []
@@ -61,11 +58,6 @@ public final class NarratronSessionStore {
 
     public var isAuthenticated: Bool {
         currentUser != nil
-    }
-
-    public var hasPendingCreditCheckout: Bool {
-        guard let userID = currentUser?.id else { return false }
-        return userDefaults.string(forKey: pendingCreditCheckoutKey(userID: userID)) != nil
     }
 
     #if DEBUG
@@ -179,7 +171,6 @@ public final class NarratronSessionStore {
         }
         let server = environment
         try await apiClient.deleteAccount()
-        userDefaults.removeObject(forKey: pendingCreditCheckoutKey(userID: userID, server: server))
         aiConsentStore.clearConsent(userID: userID, environment: server)
         guard environment == server, currentUser?.id == userID else { return }
         currentUser = nil
@@ -214,80 +205,6 @@ public final class NarratronSessionStore {
         try await apiClient.unblockUser(username: username)
         let lowered = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         blockedUsers.removeAll { $0.username.lowercased() == lowered }
-    }
-
-    public func startCreditCheckout(
-        packageID: String,
-        storefrontProvider: any StorefrontCountryCodeProviding,
-        canMakePayments: Bool,
-        allowSimulatedLocalCheckout: Bool = false
-    ) async throws -> URL? {
-        let availability = await StorefrontCreditPolicy.resolveAvailability(
-            using: storefrontProvider,
-            environment: environment,
-            canMakePayments: canMakePayments,
-            allowSimulatedLocalCheckout: allowSimulatedLocalCheckout
-        )
-        guard availability.allowsPurchaseUI else {
-            throw NarratronAPIError.httpError(
-                statusCode: 403,
-                message: "Purchases aren’t available on this device."
-            )
-        }
-        return try await startCreditCheckout(packageID: packageID)
-    }
-
-    public func startCreditCheckout(packageID: String) async throws -> URL? {
-        guard let userID = currentUser?.id else {
-            throw NarratronAPIError.unauthorized("Sign in to buy credits.")
-        }
-        let server = environment
-        let checkout = try await apiClient.createCreditCheckout(packageID: packageID)
-        guard currentUser?.id == userID, environment == server else { throw CancellationError() }
-        switch checkout {
-        case .hosted(let sessionID, let url):
-            userDefaults.set(sessionID, forKey: pendingCreditCheckoutKey(userID: userID))
-            creditCheckoutMessage = "Complete payment in your browser, then return here."
-            return url
-        case .credited(let user):
-            try updateCreditBalance(from: user)
-            creditCheckoutMessage = "Credits added to your account."
-            return nil
-        }
-    }
-
-    public func checkPendingCreditCheckout() async {
-        guard !isCheckingCreditCheckout, let userID = currentUser?.id else { return }
-        let server = environment
-        let key = pendingCreditCheckoutKey(userID: userID)
-        guard let sessionID = userDefaults.string(forKey: key) else { return }
-
-        isCheckingCreditCheckout = true
-        defer { isCheckingCreditCheckout = false }
-        do {
-            let status = try await apiClient.verifyCreditCheckout(sessionID: sessionID)
-            guard currentUser?.id == userID, environment == server,
-                  userDefaults.string(forKey: key) == sessionID else { return }
-            switch status {
-            case .credited(let user):
-                try updateCreditBalance(from: user)
-                userDefaults.removeObject(forKey: key)
-                creditCheckoutMessage = "Credits added to your account."
-            case .pending:
-                creditCheckoutMessage = "Payment hasn’t completed. You can check again after paying."
-            case .expired:
-                userDefaults.removeObject(forKey: key)
-                creditCheckoutMessage = "Checkout expired. Choose a pack to start again."
-            }
-        } catch {
-            guard !Task.isCancelled, currentUser?.id == userID, environment == server,
-                  userDefaults.string(forKey: key) == sessionID else { return }
-            creditCheckoutMessage = "Couldn’t check your payment. Please try again."
-        }
-    }
-
-    private func pendingCreditCheckoutKey(userID: Int, server: ServerEnvironment? = nil) -> String {
-        "narratron.ios.checkout.\((server ?? environment).baseURL.absoluteString).\(userID)"
     }
 
     public func refreshCreditBalance() async {

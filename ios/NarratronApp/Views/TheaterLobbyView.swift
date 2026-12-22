@@ -1,4 +1,5 @@
 import NarratronKit
+import StoreKit
 import SwiftUI
 
 struct TheaterLobbyView: View {
@@ -200,7 +201,7 @@ struct TheaterLobbyView: View {
                     .buttonStyle(.borderless)
                 }
             }
-            if let message = storeKitCredits.message ?? sessionStore.creditCheckoutMessage {
+            if let message = storeKitCredits.message {
                 Text(message).foregroundStyle(NarratronTheme.textMuted)
             }
             if storeKitCredits.needsDeliveryRetry {
@@ -208,12 +209,6 @@ struct TheaterLobbyView: View {
                     Task { await storeKitCredits.recoverPurchases() }
                 }
                 .disabled(storeKitCredits.isRecovering)
-            }
-            if sessionStore.hasPendingCreditCheckout {
-                Button("Check Browser Payment") {
-                    Task { await sessionStore.checkPendingCreditCheckout() }
-                }
-                .disabled(sessionStore.isCheckingCreditCheckout)
             }
         } header: {
             Text("Credits")
@@ -894,6 +889,7 @@ private struct CreditPackagesSheet: View {
     @State private var isLoading = true
     @State private var buyingPackageID: String?
     @State private var errorMessage: String?
+    @State private var showSandboxRefund = false
 
     var body: some View {
         NavigationStack {
@@ -908,6 +904,18 @@ private struct CreditPackagesSheet: View {
                             Task { await storeKitCredits.recoverPurchases() }
                         }
                         .disabled(storeKitCredits.isRecovering || buyingPackageID != nil)
+                    }
+                    if let transactionID = storeKitCredits.sandboxRefundTransactionID {
+                        Button("Request Sandbox Refund") {
+                            errorMessage = nil
+                            showSandboxRefund = true
+                        }
+                        .disabled(buyingPackageID != nil)
+                        .refundRequestSheet(for: transactionID, isPresented: $showSandboxRefund) { result in
+                            if case .failure(let error) = result {
+                                errorMessage = error.localizedDescription
+                            }
+                        }
                     }
                 }
                 if isLoading {

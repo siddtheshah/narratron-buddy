@@ -121,11 +121,18 @@ credits.
 
 ### Verify and submit
 
-Use a device signed into an Apple Sandbox account with the configured app and
-a Narratron test account. Test a completed purchase, cancellation, pending
-approval, reconnect after delivery fails, sign-in on another device, and a
-sandbox refund. Keep Xcode's local StoreKit configuration off for this test so
-transactions are signed by the App Store. Use the same configuration for
-TestFlight. Submit the first credit packs together with the new app version and
-give App Review the allowlisted Narratron demo login and the **Lobby → Buy
-Credits** walkthrough.
+Install the exact build intended for review from TestFlight. Sign in with an
+Apple Sandbox Account for sandbox controls, then sign in to Narratron with
+the allowlisted demo account. Record the balance, then buy Starter
+from **Lobby → Buy Credits**. Confirm the balance increases by 100 credits
+and a repeat delivery of the same Apple transaction leaves it unchanged.
+
+In the same app session, use **Request Sandbox Refund** in the credit picker
+and submit Apple's refund sheet. Confirm the server processes the sandbox
+refund and the balance returns to its starting value.
+
+Also test cancellation, pending approval, reconnect after delivery fails, and
+sign-in on another device. Keep Xcode's local StoreKit configuration off when
+testing against the server so Apple signs the transactions. Submit the three
+credit packs with the verified build, and give App Review the allowlisted
+Narratron demo login and the **Lobby → Buy Credits** walkthrough.

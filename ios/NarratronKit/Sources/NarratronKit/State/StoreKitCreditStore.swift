@@ -21,6 +21,7 @@ public final class StoreKitCreditStore {
     private var catalogAccount: Account?
     @ObservationIgnored private var syncingAccount: Account?
     private var recoveringAccount: Account?
+    private var lastSandboxPurchase: Transaction?
     @ObservationIgnored private var delivering: Set<UInt64> = []
 
     public init(sessionStore: NarratronSessionStore) {
@@ -29,6 +30,12 @@ public final class StoreKitCreditStore {
 
     public var allowsPurchases: Bool {
         AppStore.canMakePayments && activeCatalog?.products.isEmpty == false
+    }
+
+    public var sandboxRefundTransactionID: UInt64? {
+        guard let purchase = lastSandboxPurchase, let token = activeCatalog?.appAccountToken,
+              purchase.appAccountToken == token else { return nil }
+        return purchase.id
     }
 
     public func synchronize() async {
@@ -126,6 +133,13 @@ public final class StoreKitCreditStore {
             await transaction.finish()
             guard currentAccount == account else { return }
             sessionStore.updateCreditBalance(delivery.balance)
+            if environment == .sandbox {
+                if delivery.status == .credited {
+                    lastSandboxPurchase = transaction
+                } else if lastSandboxPurchase?.id == transaction.id {
+                    lastSandboxPurchase = nil
+                }
+            }
             message = delivery.status == .refunded
                 ? "The App Store refunded this purchase."
                 : "Credits are available in your account."
@@ -156,6 +170,7 @@ public final class StoreKitCreditStore {
         catalogAccount = nil
         message = nil
         needsDeliveryRetry = false
+        lastSandboxPurchase = nil
     }
 }
 
