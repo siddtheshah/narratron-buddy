@@ -342,7 +342,6 @@ class MockToolBundle:
         scene_prompt: str,
         animation_name: str,
         reference_images: Optional[List[str] | str] = None,
-        technique: Optional[str] = None,
     ) -> str:
         """Creates an animation."""
         anim_id = f"anim_{uuid.uuid4().hex[:6]}"
@@ -354,7 +353,6 @@ class MockToolBundle:
                 "scene_prompt": scene_prompt,
                 "animation_name": animation_name,
                 "reference_images": reference_images,
-                "technique": technique,
             },
             result,
         )

@@ -10,8 +10,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional, Union
 
-from pydantic import TypeAdapter
-from providers.animation_provider import AnimationProvider, AnimationTechnique, AnimationLayer as AnimationLayer
+from providers.animation_provider import AnimationProvider, AnimationLayer as AnimationLayer
 
 from providers import (
     DecisionProvider,
@@ -115,12 +114,11 @@ class AnimationTools(BaseTools):
         scene_prompt: str,
         animation_name: str,
         reference_images: Union[list[str], str, None] = None,
-        technique: Optional[str] = None,
     ) -> str:
         """Generate an animation sequence by automatically deciding between triframe, layered, and video techniques.
 
         The caller supplies a scene prompt and animation name. If forced_technique is set in config,
-        it bypasses the classification decision and uses that technique directly. Otherwise, an internal LLM decision prompt determines whether to use:
+        it bypasses the classification decision and uses that technique directly. Otherwise, an internal decision determines whether to use:
         - 'triframe' for complex motions and transitions
         - 'layered' for scenic backdrops or high-energy single-moment climaxes
         - 'video' for cinematic, continuous motion or fluid natural action scenes
@@ -130,7 +128,6 @@ class AnimationTools(BaseTools):
                 Character Visuals to attach their latest portraits automatically.
             animation_name: Friendly name used for saved animation files.
             reference_images: Optional scene names, image aliases, or canvas capture handles to use.
-            technique: Optional manual override ('triframe', 'layered', or 'video').
 
         Returns:
             A status message immediately; animation generation continues in background.
@@ -162,7 +159,7 @@ class AnimationTools(BaseTools):
         def _worker() -> None:
             self._set_canvas_activity(True)
             try:
-                self._generate_animation(clean_scene_prompt, animation_id, provider_references, technique)
+                self._generate_animation(clean_scene_prompt, animation_id, provider_references)
             except Exception:
                 logger.exception("[AnimationTools] Failed to create animation for %s", animation_id)
             finally:
@@ -200,11 +197,10 @@ class AnimationTools(BaseTools):
 
     def _generate_animation(
         self, scene_prompt: str, animation_id: str,
-        references: list[ImageReference], technique: str | None,
+        references: list[ImageReference],
     ) -> None:
         selected = self.animation_provider.create_animation(
             scene_prompt, animation_id, output_dir=self.theater.directory(),
-            technique=TypeAdapter(AnimationTechnique | None).validate_python(technique),
             references=references,
         )
         if selected == "triframe":

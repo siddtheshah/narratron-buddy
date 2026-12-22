@@ -1693,7 +1693,7 @@ class TestAnimationTools(BaseTestCase):
             image_provider,
             MagicMock(),
             MagicMock(),
-            {"cooldown_duration": 0},
+            {"forced_technique": "video", "cooldown_duration": 0},
             video_provider=video_provider,
         )
         animation_tools.on_image_created = lambda path: created_images.append(path)
@@ -1703,7 +1703,6 @@ class TestAnimationTools(BaseTestCase):
             "A brave knight standing on a cliff at sunset.",
             "knight_cliff",
             reference_images="knight",
-            technique="video",
         )
         animation_tools.join_generation()
 
@@ -1799,7 +1798,6 @@ class TestAnimationTools(BaseTestCase):
             "Ancient stone castle under star-filled sky.",
             "castle_stars",
             reference_images="castle",
-            technique="video",
         )
         animation_tools.join_generation()
 
@@ -1898,7 +1896,6 @@ class TestAnimationTools(BaseTestCase):
             "Koi fish swimming calmly in a circular ripple pattern.",
             "koi_loop",
             reference_images="pond",
-            technique="video",
         )
         animation_tools.join_generation()
 
@@ -1986,7 +1983,6 @@ class TestAnimationTools(BaseTestCase):
             "The iron gate shatters as a battering ram crashes through.",
             "gate_breach",
             reference_images="gate",
-            technique="video",
         )
         animation_tools.join_generation()
 
@@ -2041,7 +2037,7 @@ class TestAnimationTools(BaseTestCase):
             video_provider=video_provider,
             reference_manager=ReferenceManager(theater, story_state=canvas_mock.story),
         )
-        animation_tools.create_animation("test prompt", "test_notify", technique="video")
+        animation_tools.create_animation("test prompt", "test_notify")
         animation_tools.join_generation()
         canvas_mock.notify_animations_updated.assert_called_once()
 
@@ -2127,7 +2123,6 @@ class TestAnimationTools(BaseTestCase):
         result = animation_tools.create_animation(
             "<Capt. Vane> raises his lantern in the fog.",
             "vane_lantern",
-            technique="video",
         )
         animation_tools.join_generation()
 
@@ -2135,5 +2130,15 @@ class TestAnimationTools(BaseTestCase):
         video_provider.generate.assert_called_once()
         vid_req = video_provider.generate.call_args.args[0]
         self.assertIn("<Captain Vane>", vid_req.prompt)
+
+    def test_create_animation_does_not_expose_technique_parameter(self) -> None:
+        import inspect
+
+        params = inspect.signature(AnimationTools.create_animation).parameters
+        self.assertNotIn("technique", params)
+        self.assertEqual(
+            list(params),
+            ["self", "scene_prompt", "animation_name", "reference_images"],
+        )
 
 
