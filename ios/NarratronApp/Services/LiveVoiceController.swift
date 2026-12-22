@@ -317,12 +317,8 @@ public final class LiveVoiceController {
 
     // MARK: - Audio Engine & Session Setup
 
-    private func requestRecordPermission() async -> Bool {
-        await withCheckedContinuation { continuation in
-            AVAudioApplication.requestRecordPermission { granted in
-                continuation.resume(returning: granted)
-            }
-        }
+    private nonisolated func requestRecordPermission() async -> Bool {
+        await AVAudioApplication.requestRecordPermission()
     }
 
     private func openVoiceSession(startMuted: Bool) async -> Bool {
@@ -400,9 +396,32 @@ public final class LiveVoiceController {
 
         // Use AVAudioSinkNode instead of installTap so buffers arrive at the hardware
         // IO cadence (~20ms) rather than installTap's ~100-400ms internal buffering.
-        let sink = AVAudioSinkNode { [weak self] _, frameCount, audioBufferList in
-            guard let self, frameCount > 0 else { return noErr }
-            guard let copy = AVAudioPCMBuffer(pcmFormat: hwFormat, frameCapacity: frameCount) else {
+        // Build the sink in a nonisolated helper so Swift 6 does not bind the real-time
+        // CoreAudio receiver block to @MainActor (which traps on the audio IO thread).
+        let sink = Self.makeSinkNode(
+            format: hwFormat,
+            captureQueue: captureQueue
+        ) { [weak self] buffer in
+            self?.processCapturedBuffer(buffer, encoder: encoder)
+        }
+        engine.attach(sink)
+        engine.connect(inputNode, to: sink, format: hwFormat)
+        self.sinkNode = sink
+
+        self.audioEngine = engine
+        engine.prepare()
+        try engine.start()
+        ensureAgentSocketConnected()
+    }
+
+    private nonisolated static func makeSinkNode(
+        format: AVAudioFormat,
+        captureQueue: DispatchQueue,
+        onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void
+    ) -> AVAudioSinkNode {
+        AVAudioSinkNode { _, frameCount, audioBufferList in
+            guard frameCount > 0 else { return noErr }
+            guard let copy = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
                 return noErr
             }
             copy.frameLength = frameCount
@@ -417,19 +436,11 @@ public final class LiveVoiceController {
                 }
             }
             let sendable = SendablePCMBuffer(buffer: copy)
-            self.captureQueue.async { [weak self] in
-                self?.processCapturedBuffer(sendable.buffer, encoder: encoder)
+            captureQueue.async {
+                onBuffer(sendable.buffer)
             }
             return noErr
         }
-        engine.attach(sink)
-        engine.connect(inputNode, to: sink, format: hwFormat)
-        self.sinkNode = sink
-
-        self.audioEngine = engine
-        engine.prepare()
-        try engine.start()
-        ensureAgentSocketConnected()
     }
 
     private nonisolated func processCapturedBuffer(_ buffer: AVAudioPCMBuffer, encoder: OpusStreamEncoder) {
