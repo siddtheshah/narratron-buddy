@@ -42,7 +42,7 @@ visuals:
 # @group Images
 # @title Reference image generation
 # @description Generate portraits and reference images for characters and scenes.
-reference_generation_enabled: true
+reference_generation_enabled: false
 
 # @group Images
 image_generation:
@@ -95,7 +95,7 @@ game_tool:
 # @group Audio
 music:
     # @title Generated music
-    # Allow the agent to create original music.
+    # Allow the agent to create or use AI generated music.
     use_generated_music: false
     # @title Music generation cooldown
     # Wait time between music generations, in seconds.
