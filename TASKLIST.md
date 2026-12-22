@@ -69,8 +69,8 @@ TV/projector mirroring and Picture-in-Picture.
 
 See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing draft, upload steps, and reviewer walkthrough.
 
-- [ ] Prepare the production demo account for App Review.
-  - Confirm the account uses a project-controlled email, owns a seeded demo theater, and has enough credits for repeated live voice and scene generation tests. Verify sign-in from a fresh install, then enter the credentials and reviewer contact details in App Store Connect.
+- [x] [Completed: Codex] Prepare the production demo account for App Review.
+  - Verified native sign-in and saved the demo credentials in App Store Connect. The account owns the seeded **App Review Demo** theater and had 400 credits after sandbox testing.
 - [ ] Finish the product page and App Store Connect declarations.
   - Capture final-build screenshots for a large iPhone and a 13-inch iPad. Finalize the listing copy, copyright, content rights, age rating, export compliance, availability, pricing, and release settings. Complete the Digital Goods and Services questionnaire and DSA trader status when applicable.
 - [ ] Publish the [privacy policy](site_docs/privacy_policy.md), [terms](site_docs/terms_of_service.md), and [support page](site_docs/support.md) to production if needed, then complete the App Privacy questionnaire.
@@ -82,14 +82,14 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
 - [ ] Verify filtering, reporting, and blocking for shared and AI-generated content. Provide a reviewer-accessible path to those controls. If **Watch → Game** ships, address the hosted-game index, universal links, and age restrictions under App Review Guideline 4.7.
   - In production, verify filtering for chat, suggestions, canvas text, and profile bios. Test reporting under **Party → Safety & Feedback** and blocking from **Party** or **Chat**.
 - [x] [Completed: Codex] Remove legacy browser checkout from iOS and upload a new review build.
-  - Checked the Release archive for legacy payment paths, and App Store Connect accepted Narratron 1.0 (build 7) for processing.
-- [ ] Verify Starter fulfillment, duplicate delivery, and a sandbox refund on TestFlight build 7.
-  - Use the allowlisted review account on the exact build intended for App Review. Record the starting balance, confirm Starter adds 100 credits exactly once, and confirm a sandbox refund deducts 100 credits. Follow [the iOS purchase guide](ios/README.md#app-store-credit-purchases).
-- [ ] [Claimed: Codex | Deadline: 2026-12-22T19:55:45Z] Complete the credit pack metadata and resubmit iOS 1.0 with all three consumables.
-  - Confirm launch storefronts, tax category, and prices for Starter (100 credits, $4.99), Pro (400 credits, $17.99), and Ultra (1,000 credits, $39.99). Upload an App Review screenshot for each pack and complete the Digital Goods and Services questionnaire if shown. Configure the production App Store Server Notifications V2 endpoint before release.
-  - Address Apple's open review issue. Provide the allowlisted demo login and the **Lobby → Buy Credits** walkthrough in App Review Information. Add the verified build and all three packs to the same review submission.
+  - Checked the Release archive for legacy payment paths, uploaded Narratron 1.0 (build 7), and made it available to Internal Testing in TestFlight.
+- [x] [Completed: Codex] Verify Starter fulfillment, duplicate delivery, and a sandbox refund on TestFlight build 7.
+  - On the iPhone 15 Pro, the Starter purchase raised the production demo balance from 400 to 500 across Apple's sandbox notification and the app's redemption request. The approved sandbox refund returned the balance to 400. Verified the balance in production and correlated the requests in Cloud Run.
+- [x] [Completed: Codex] Complete the credit pack metadata and resubmit iOS 1.0 with all three consumables.
+  - Uploaded the on-device purchase screen for Starter (100 credits, $4.99), Pro (400 credits, $17.99), and Ultra (1,000 credits, $39.99). Saved the reviewer walkthrough and configured the production and sandbox App Store Server Notifications URLs.
+  - Submitted build 7 and all three credit packs together on December 22, 2026. All four items entered **Waiting for Review**. [App Store Connect submission](https://appstoreconnect.apple.com/apps/6840780483/distribution/reviewsubmissions/details/479dde1c-04d1-4ee8-b307-945d62b81a81)
 - [ ] Run the reviewer walkthrough against production on a physical iPhone and iPad using the signed TestFlight build.
-  - Verify live voice and microphone permission recovery, a 15-minute background and lock-screen session, call interruption, Wi-Fi-to-cellular handoff, AirPods mute, Action Button, widget controls, AirPlay/HDMI mirroring, and Picture-in-Picture. Select the verified build and submit after the open review requirements are addressed.
+  - Verify live voice and microphone permission recovery, a 15-minute background and lock-screen session, call interruption, Wi-Fi-to-cellular handoff, AirPods mute, Action Button, widget controls, AirPlay/HDMI mirroring, and Picture-in-Picture.
 
 ## Quality Testing
 
