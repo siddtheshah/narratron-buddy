@@ -233,6 +233,15 @@ public final class NarratronSessionStore {
         )
     }
 
+    public func updateLocalMicSensitivity(_ sensitivity: Double) {
+        guard let user = currentUser else { return }
+        let clamped = max(0.0, min(1.0, sensitivity))
+        currentUser = AuthUser(
+            id: user.id, username: user.username, displayName: user.displayName, email: user.email, credits: user.credits,
+            profileColor: user.profileColor, micSensitivity: clamped
+        )
+    }
+
     public func loadLobby() async {
         let server = environment
         guard let user = currentUser else { return }

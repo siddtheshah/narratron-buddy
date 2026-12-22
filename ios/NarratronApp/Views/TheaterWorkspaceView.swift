@@ -10,6 +10,7 @@ struct TheaterWorkspaceView: View {
 
     @State private var store: TheaterRemoteStore
     @State private var voiceController: LiveVoiceController
+    @State private var micSettings = MicrophoneSettingsStore()
     @State private var watchAudio = WatchAudioPlayer()
     @State private var pipController = CanvasPictureInPictureController()
     @State private var liveActivity = LiveActivityManager()
@@ -18,6 +19,7 @@ struct TheaterWorkspaceView: View {
 
     @State private var showMusicSheet = false
     @State private var showCommandSheet = false
+    @State private var showInputSettingsSheet = false
     @State private var showConfigSheet = false
     @State private var showMirroringSheet = false
     @State private var showClipPreview = false
@@ -104,6 +106,13 @@ struct TheaterWorkspaceView: View {
         .sheet(isPresented: $showCommandSheet) {
             CommandComposerSheet(store: store)
         }
+        .sheet(isPresented: $showInputSettingsSheet) {
+            InputSettingsSheet(
+                micSettings: micSettings,
+                voiceController: voiceController,
+                sessionStore: sessionStore
+            )
+        }
         .sheet(isPresented: $showConfigSheet) {
             TheaterSettingsSheet(apiClient: store.apiClient, theaterID: store.theaterID)
         }
@@ -143,9 +152,21 @@ struct TheaterWorkspaceView: View {
             }
         }
         .onKeyPress(.space) {
-            guard !isChatDraftFocused, !showCommandSheet, !showConfigSheet, store.canControlLiveAgent else { return .ignored }
+            guard !isChatDraftFocused, !showCommandSheet, !showInputSettingsSheet, !showConfigSheet, store.canControlLiveAgent else { return .ignored }
             Task { await voiceController.toggleMicrophone(reason: "keyboard_space") }
             return .handled
+        }
+        .onChange(of: micSettings.vadThreshold) { _, newThreshold in
+            voiceController.applyMicrophoneSettings(
+                vadThreshold: newThreshold,
+                preferredInputUID: micSettings.preferredInputUID
+            )
+        }
+        .onChange(of: micSettings.preferredInputUID) { _, newUID in
+            voiceController.applyMicrophoneSettings(
+                vadThreshold: micSettings.vadThreshold,
+                preferredInputUID: newUID
+            )
         }
         .task {
             await configureServices()
@@ -323,11 +344,13 @@ struct TheaterWorkspaceView: View {
             RemoteControlsTabView(
                 store: store,
                 voiceController: voiceController,
+                micSettings: micSettings,
                 onOpenMusic: {
                     showMusicSheet = true
                     Task { await store.loadPlaylists() }
                 },
                 onOpenCommand: { openCommandComposerIfConsented() },
+                onOpenInputSettings: { showInputSettingsSheet = true },
                 onOpenConfig: { showConfigSheet = true },
                 onPreviewClip: { showClipPreview = true }
             )
@@ -456,6 +479,11 @@ struct TheaterWorkspaceView: View {
             environment: env,
             bearerToken: token,
             aiConsentStore: sessionStore.aiConsentStore
+        )
+        micSettings.syncFromUser(sessionStore.currentUser)
+        voiceController.applyMicrophoneSettings(
+            vadThreshold: micSettings.vadThreshold,
+            preferredInputUID: micSettings.preferredInputUID
         )
         voiceController.canStartVoice = { [weak store] in
             store?.canControlLiveAgent == true

@@ -111,3 +111,15 @@ public struct ForgotPasswordResponse: Codable, Equatable, Sendable {
     public let status: String
     public let message: String
 }
+
+public struct MicSensitivityResponse: Codable, Equatable, Sendable {
+    public let status: String
+    public let authenticated: Bool
+    public let micSensitivity: Double
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case authenticated
+        case micSensitivity = "mic_sensitivity"
+    }
+}

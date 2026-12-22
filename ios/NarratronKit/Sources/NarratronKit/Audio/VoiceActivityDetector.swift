@@ -19,9 +19,23 @@ public struct VoiceActivityDetector: Sendable {
     public static let defaultSilenceDuration: TimeInterval = 1.2
     public static let defaultMinSpeechDuration: TimeInterval = 0.25
 
-    public let threshold: Float
+    public var threshold: Float
     public let silenceDuration: TimeInterval
     public let minSpeechDuration: TimeInterval
+
+    /// Matches the web client's sensitivity-to-threshold curve:
+    /// `0.01 * pow(10, (0.5 - s) * 2)` where `s = percent / 100`.
+    /// 50% -> 0.01, 0% -> 0.1 (strict noise), 100% -> 0.001 (whisper).
+    public static func threshold(forSensitivityPercent percent: Int) -> Float {
+        let clamped = max(0, min(100, percent))
+        let normalized = Double(clamped) / 100.0
+        return Float(Double(defaultThreshold) * pow(10.0, (0.5 - normalized) * 2.0))
+    }
+
+    public static func sensitivityPercent(forNormalized value: Double) -> Int {
+        let clamped = max(0.0, min(1.0, value))
+        return Int((clamped * 100.0).rounded())
+    }
 
     public private(set) var isSpeaking: Bool = false
     private var speechStartTime: TimeInterval?

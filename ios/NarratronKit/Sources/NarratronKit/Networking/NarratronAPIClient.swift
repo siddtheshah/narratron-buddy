@@ -159,6 +159,17 @@ public actor NarratronAPIClient {
         )
     }
 
+    @discardableResult
+    public func updateMicSensitivity(_ sensitivity: Double) async throws -> MicSensitivityResponse {
+        struct Body: Encodable { let mic_sensitivity: Double }
+        let clamped = max(0.0, min(1.0, sensitivity))
+        return try await send(
+            method: "POST",
+            path: "/api/auth/mic-sensitivity",
+            body: Body(mic_sensitivity: clamped)
+        )
+    }
+
     // MARK: - Credits
 
     func fetchAppStoreCreditCatalog() async throws -> AppStoreCreditCatalog {

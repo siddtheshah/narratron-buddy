@@ -4,8 +4,10 @@ import SwiftUI
 struct RemoteControlsTabView: View {
     @Bindable var store: TheaterRemoteStore
     @Bindable var voiceController: LiveVoiceController
+    @Bindable var micSettings: MicrophoneSettingsStore
     let onOpenMusic: () -> Void
     let onOpenCommand: () -> Void
+    let onOpenInputSettings: () -> Void
     let onOpenConfig: () -> Void
     let onPreviewClip: () -> Void
 
@@ -22,10 +24,8 @@ struct RemoteControlsTabView: View {
                     storyDirectionBar
                 }
                 voiceControlCard
-                if store.status?.isOwner == true {
-                    theaterConfigCard
-                }
                 clipRecordingCard
+                settingsCard
             }
             .padding(12)
         }
@@ -208,7 +208,7 @@ struct RemoteControlsTabView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(voiceController.isTransmitting ? "Listening…" : "Microphone")
                                 .font(.subheadline.weight(.bold))
-                            Text(voiceController.isTransmitting ? "Tap or release to mute" : "Tap to toggle · Hold to talk")
+                            Text(micControlSubtitle)
                                 .font(.caption2)
                                 .foregroundStyle(NarratronTheme.textMuted)
                         }
@@ -230,7 +230,11 @@ struct RemoteControlsTabView: View {
                                 return
                             }
                             micHoldStart = Date()
-                            if !voiceController.isTransmitting {
+                            if micSettings.pushToTalkEnabled {
+                                if !voiceController.isTransmitting {
+                                    Task { await voiceController.startTransmitting(reason: "ios_ptt_press") }
+                                }
+                            } else if !voiceController.isTransmitting {
                                 Task { await voiceController.startTransmitting(reason: "ios_button_press") }
                             } else {
                                 Task { await voiceController.stopTransmitting(reason: "ios_button_toggle") }
@@ -241,7 +245,8 @@ struct RemoteControlsTabView: View {
                         .onEnded { _ in
                             guard let started = micHoldStart else { return }
                             micHoldStart = nil
-                            if started != Date.distantPast, Date().timeIntervalSince(started) > 0.35 {
+                            if started == Date.distantPast { return }
+                            if micSettings.pushToTalkEnabled || Date().timeIntervalSince(started) > 0.35 {
                                 Task { await voiceController.stopTransmitting(reason: "ios_ptt_release") }
                             }
                         }
@@ -296,28 +301,58 @@ struct RemoteControlsTabView: View {
         .narratronCard(borderColor: voiceController.isTransmitting ? NarratronTheme.dangerAccent.opacity(0.55) : NarratronTheme.border)
     }
 
-    private var theaterConfigCard: some View {
-        HStack {
+    private var micControlSubtitle: String {
+        if micSettings.pushToTalkEnabled {
+            return voiceController.isTransmitting ? "Release to mute" : "Hold to talk"
+        }
+        return voiceController.isTransmitting ? "Tap or release to mute" : "Tap to toggle · Hold to talk"
+    }
+
+    private var settingsCard: some View {
+        HStack(alignment: .top) {
             Text("Settings")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(NarratronTheme.goldAccent)
                 .frame(width: 72, alignment: .leading)
-            Button {
-                onOpenConfig()
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "slider.horizontal.3")
-                    Text("Theater Settings")
-                        .font(.subheadline.weight(.semibold))
+                .padding(.top, 12)
+            VStack(spacing: 8) {
+                Button {
+                    onOpenInputSettings()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "mic.badge.plus")
+                        Text("Input Settings")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(NarratronTheme.musicAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(NarratronTheme.musicAccent.opacity(0.4), lineWidth: 1)
+                    )
+                    .foregroundStyle(NarratronTheme.musicAccent)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(NarratronTheme.goldAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(NarratronTheme.goldAccent.opacity(0.4), lineWidth: 1)
-                )
-                .foregroundStyle(NarratronTheme.goldAccent)
+
+                if store.status?.isOwner == true {
+                    Button {
+                        onOpenConfig()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "slider.horizontal.3")
+                            Text("Theater Settings")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(NarratronTheme.goldAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(NarratronTheme.goldAccent.opacity(0.4), lineWidth: 1)
+                        )
+                        .foregroundStyle(NarratronTheme.goldAccent)
+                    }
+                }
             }
         }
         .narratronCard()

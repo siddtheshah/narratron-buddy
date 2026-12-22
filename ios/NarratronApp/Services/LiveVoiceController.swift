@@ -44,6 +44,7 @@ public final class LiveVoiceController {
     private var activeTheaterID: String?
     private var activeEnvironment: ServerEnvironment = .production
     private var activeToken: String?
+    private var preferredInputUID: String?
     private struct CaptureState: Sendable {
         var captureID: UUID?
         var isInputMuted = false
@@ -124,6 +125,24 @@ public final class LiveVoiceController {
         if let observerID = consentRevocationObserverID {
             aiConsentStore?.removeRevocationObserver(observerID)
             consentRevocationObserverID = nil
+        }
+    }
+
+    public func applyMicrophoneSettings(vadThreshold: Float, preferredInputUID: String?) {
+        self.preferredInputUID = preferredInputUID
+        captureState.withLock { $0.vad.threshold = vadThreshold }
+        if ownsAudioSession {
+            applyPreferredInput(to: AVAudioSession.sharedInstance())
+            updateActiveRouteDescription()
+        }
+    }
+
+    private func applyPreferredInput(to session: AVAudioSession) {
+        if let uid = preferredInputUID,
+           let port = session.availableInputs?.first(where: { $0.uid == uid }) {
+            try? session.setPreferredInput(port)
+        } else {
+            try? session.setPreferredInput(nil)
         }
     }
 
@@ -374,6 +393,7 @@ public final class LiveVoiceController {
         )
         try audioSession.setPreferredSampleRate(16_000)
         try audioSession.setPreferredIOBufferDuration(0.020)
+        applyPreferredInput(to: audioSession)
         try audioSession.setActive(true, options: [])
         ownsAudioSession = true
         try AVAudioApplication.shared.setInputMuted(startMuted)
