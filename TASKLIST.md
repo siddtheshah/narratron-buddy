@@ -115,8 +115,8 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
 
 - [x] Build and verify an unsigned iOS Release archive for version `1.0`, build `1`, with the app icon, widget extension, and UserDefaults privacy manifest.
 - [x] Add native account deletion, lobby Privacy Policy & Terms of Use links, and in-theater Party-tab content reporting (iOS + web mobile). Swift API tests and Playwright tests pass for deletion, reporting, and failure handling.
-- [ ] Sign and upload a build to App Store Connect.
-  - Configure automatic signing for `app.narratron.mobile` and `app.narratron.mobile.widgets` under the enrolled Apple Developer team. Accept the current agreement, create the app record, and upload a signed archive for internal TestFlight and App Store review.
+- [x] Sign and upload a build to App Store Connect for internal TestFlight.
+  - Narratron 1.0 (build 6) was uploaded and assigned to Internal Testing. Upload and validate a follow-up build after the iOS browser checkout cleanup below.
 - [ ] Provision and verify the production App Review demo account.
   - Choose a project-controlled email for registration. Give the account ownership of a seeded demo theater and credits for repeated live voice and scene generation tests. Verify username and password sign-in from a fresh install, then enter the credentials and reviewer contact details in App Store Connect.
 - [ ] Finish the product page and App Store Connect declarations.
@@ -131,9 +131,16 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
 - [ ] Verify filtering, reporting, and blocking for shared and AI-generated content. Provide a reviewer-accessible path to those controls. If **Watch → Game** ships, address the hosted-game index, universal links, and age restrictions under App Review Guideline 4.7.
   - Completed in code: added server-side `ContentFilter` (`services/content_filter.py`) across chat, `/suggest`, WebSocket canvas text annotations, and profile bios; added `user_blocks` API + iOS/web mobile blocking UI (`BlockedUsersSheet` in Lobby and Party tab, Party/Chat block controls, immediate chat hiding, and owner-block enforcement); gated **Watch → Game** off for iOS 1.0 (`NarratronFeatureFlags.hostedGamePanelsEnabled = false`); added widget + app `PrivacyInfo.xcprivacy` manifests (`NSPrivacyTracking = false`, `CA92.1`), `ITSAppUsesNonExemptEncryption = false`, updated `NSLocalNetworkUsageDescription`, and `#if DEBUG`-gated Localhost server shortcuts. Pending: production verification and App Store Connect age-rating questionnaire.
 - [x] [Completed: Codex] Implement configurable StoreKit credit purchases and server fulfillment for iOS.
-- [ ] [Claimed: Codex | Deadline: 2026-12-22T03:51:19Z] Record the StoreKit verification and App Review follow-up tasks.
-- [ ] Confirm how users buy and use generation credits in each launch storefront.
-  - StoreKit credit packs are wired into the iOS lobby. Complete the Apple account and server configuration in [the iOS guide](ios/README.md#app-store-credit-purchases), verify purchases on device, complete applicable App Store Connect declarations, and submit the products with the app release.
+- [x] [Completed: Codex] Record the StoreKit verification and App Review follow-up tasks.
+- [ ] Verify StoreKit purchase fulfillment and refunds against Narratron from TestFlight.
+  - The Paid Apps Agreement is active, and App Store Connect has three U.S. consumable drafts: Starter (100 credits, $4.99), Pro (400 credits, $17.99), and Ultra (1,000 credits, $39.99). The sandbox notification URL is configured. The Cloud Run revision with the demo account allowlisted for sandbox redemption is staged. Confirm the operator has routed live traffic to it before testing.
+  - On a physical iPhone with TestFlight build 6, record the demo account balance, buy Starter, and confirm the balance rises by exactly 100 credits in iOS and on the web. Verify that the purchase creates one sandbox ledger entry and that a delivery retry does not grant credits again. Verify a sandbox refund removes the credited amount. Follow [the iOS purchase guide](ios/README.md#app-store-credit-purchases).
+- [ ] Remove legacy browser checkout from the iOS release and retest StoreKit.
+  - App Review cited card payment collection outside in-app purchase under Guideline 2.5.19. Build 6 uses StoreKit in the credit picker and still ships the legacy browser checkout code, messages, and checkout deep-link handling. Remove those paths from the iOS release and retain Stripe checkout on the website.
+  - Inspect the new Release archive for leftover browser checkout paths, upload it to TestFlight, and repeat the Starter purchase on the exact build intended for review.
+- [ ] Complete the credit pack metadata and resubmit iOS 1.0 with all three consumables.
+  - Confirm pack prices, tax category, and launch storefronts. Upload an App Review screenshot for each pack and complete the Digital Goods and Services questionnaire if shown. Configure the production App Store Server Notifications V2 endpoint before release.
+  - Address Apple's open review issue. Provide the allowlisted demo login and the **Lobby → Buy Credits** walkthrough in App Review Information. Add the verified build and all three packs to the same review submission.
 - [x] Investigate the macOS Opus encoder test failure (`.converterCreationFailed`), reproduced on the unchanged branch.
   - Hardened `OpusStreamEncoder` with explicit mono `AVAudioChannelLayout` and multi-candidate CoreAudio fallback, verified 16 kHz mono Opus round-trip through `services/audio_codecs.py`, fixed the stale pure-viewer tab assertion in `SpeechQueueAndStoryLogTests`, and confirmed all 36 `NarratronKit` tests pass.
 - [ ] Run the reviewer walkthrough against production on a physical iPhone and iPad using the signed TestFlight build.
