@@ -2,7 +2,7 @@
 
 ## Adventures
 
-- [ ] [Claimed: Antigravity | Deadline: 2026-12-22T20:18:36Z] Fix responder `SceneReaction` `proposed_factual_changes[].info` 500-char validation failures.
+- [x] [Completed: Antigravity] Fix responder `SceneReaction` `proposed_factual_changes[].info` 500-char validation failures.
   - Observed on `umbral-dungeon` Turns 6–7 in baseline runs (`String should have at most 500 characters`), causing full responder + decision selection retries.
 - [ ] Investigate low/zero cross-turn prefix caching across `planner`, `responder`, and `recorder`.
   - Live benchmarks showed `cached=0` on almost all calls for all three roles (only one run hit 3,595 cached tokens on `responder`); audit static/history/volatile prompt ordering and implicit cache thresholds.

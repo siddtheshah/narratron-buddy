@@ -3,6 +3,7 @@
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from typing import Literal
 
+from components.notepad import MAX_STICKY_NOTE_INFO_CHARS
 from game_engine.game_runtime import GameAction
 
 
@@ -14,8 +15,11 @@ class ProposedFactChange(BaseModel):
     topic: str = Field(min_length=1, max_length=100)
     info: str = Field(
         min_length=1,
-        max_length=500,
-        description="Proposed complete sticky value; encode field-backed notes as JSON.",
+        max_length=2000,
+        description=(
+            "Proposed complete sticky value; encode field-backed notes as JSON. "
+            f"Keep concise (target <= {MAX_STICKY_NOTE_INFO_CHARS} chars)."
+        ),
     )
     evidence: str = Field(
         min_length=1,

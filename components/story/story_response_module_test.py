@@ -531,6 +531,47 @@ class TestStoryResponseModuleBehavior(unittest.TestCase):
                 self.module._resolve_user_action("I turn the key.")
         publish.assert_not_called()
 
+    def test_proposal_info_over_500_chars_is_accepted_for_reconciliation(self) -> None:
+        import json
+
+        long_info = "x" * 650
+        proposal = {
+            "topic": "Inventory",
+            "info": long_info,
+            "evidence": "Accumulated state after resolved encounter.",
+        }
+        before = self.module.notepad.export_state()
+        self.provider.generate.return_value = TextResponseResult(
+            text=json.dumps({
+                "narration": "The vault opens.",
+                "proposed_factual_changes": [proposal],
+            }),
+            provider="test",
+            model="test",
+        )
+        result = self.module._resolve_user_action("I open the vault.", publish=False)
+        self.provider.generate.assert_called_once()
+        self.assertEqual(result["proposed_factual_changes"], [proposal])
+        self.assertEqual(self.module.notepad.export_state(), before)
+
+    def test_proposal_info_over_2000_chars_is_rejected(self) -> None:
+        from pydantic import ValidationError
+        from components.story.story_handoffs import ProposedFactChange
+
+        with self.assertRaises(ValidationError):
+            ProposedFactChange(
+                topic="Inventory",
+                info="x" * 2001,
+                evidence="Too large.",
+            )
+
+    def test_responder_instructions_state_sticky_info_char_target(self) -> None:
+        from components.notepad import MAX_STICKY_NOTE_INFO_CHARS
+        from components.story.story_response_module import build_responder_instructions
+
+        instructions = build_responder_instructions()
+        self.assertIn(f"targeting {MAX_STICKY_NOTE_INFO_CHARS} characters or fewer", instructions)
+
     def test_failed_turn_discards_planning_request(self) -> None:
         def fail(action: str, nudge: str = "") -> dict[str, str]:
             self.module.trigger_story_planning("Revise the quest")

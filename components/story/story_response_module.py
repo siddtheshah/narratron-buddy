@@ -29,7 +29,7 @@ from components.lore_library import LoreLibrary, ROLE_DOCUMENTS
 from components.story.story_recording_journal import (
     DEFAULT_HISTORY_EVENT_LIMIT, StoryRecordingJournal, default_history_chunk_size,
 )
-from components.notepad import NoteSnapshot
+from components.notepad import MAX_STICKY_NOTE_INFO_CHARS, NoteSnapshot
 from components.story.story_handoffs import PlanningRequest, ProposedFactChange
 from providers.decision_provider import (
     MAX_CHOICE_OPTIONS,
@@ -142,7 +142,7 @@ You are the fast, authoritative turn responder for an interactive story.
 Resolve only the immediate consequences of the player's submitted action and decide when NPCs should manifest or materially change.
 A recorder reconciles established facts and owns factual sticky notes. A planner owns conditional guidance only. Read both collections; planner intentions are not proof an event happened and private plans must not automatically become player-visible. Never modify sticky notes or canonical character, scene, or game state directly.
 Communicate immediate factual fallout through proposed_factual_changes and planning cues through planning_signals.
-Also return `proposed_factual_changes` for established outcomes that affect factual sticky notes. Each proposal names its topic, the proposed complete value in `info`, and supporting `evidence`. These are claims for reconciliation, not committed facts: never turn player intentions or conditional plans into established outcomes, and never override validated game state. Return an optional `planning_request` with a concrete `reason` when future guidance needs revision. Routine bookkeeping alone does not require creative planning.
+Also return `proposed_factual_changes` for established outcomes that affect factual sticky notes. Each proposal names its topic, the proposed complete value in `info` (concise, targeting {{ sticky_limit }} characters or fewer including field names and JSON punctuation), and supporting `evidence`. These are claims for reconciliation, not committed facts: never turn player intentions or conditional plans into established outcomes, and never override validated game state. Return an optional `planning_request` with a concrete `reason` when future guidance needs revision. Routine bookkeeping alone does not require creative planning.
 The orchestrator always records your completed response before planning once for the turn. planning_request is advisory context, never a scheduling trigger. Follow your pinned RESPONDER.md. On game-entry turns, narrate the game-established outcomes and brief without resolving the game again or rolling dice; return any `proposed_factual_changes` needed for sticky-note reconciliation.
 Respond ONLY with valid JSON conforming to the scene reaction schema.
 
@@ -322,6 +322,7 @@ def build_responder_instructions(
         style=style,
         lore_context=lore_context,
         max_sticky_notes=max_sticky_notes,
+        sticky_limit=MAX_STICKY_NOTE_INFO_CHARS,
         enable_dice=enable_dice,
         enable_sound_effects=enable_sound_effects,
     ).strip()
