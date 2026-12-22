@@ -224,6 +224,275 @@ struct AuthenticatedWebView: UIViewRepresentable {
     }
 }
 
+/// Keeps loaded 3D avatar `WKWebView` instances alive across tab switches, subtab switches,
+/// and theater re-entries so each avatar package loads once in the app.
+@MainActor
+final class AvatarWebViewCache {
+    static let shared = AvatarWebViewCache()
+
+    private struct CacheKey: Hashable {
+        let url: URL
+        let bearerToken: String?
+    }
+
+    private let maxEntries = 4
+    private var entries: [CacheKey: AvatarWebViewEntry] = [:]
+    private var lruOrder: [CacheKey] = []
+    private nonisolated(unsafe) var memoryWarningObserver: NSObjectProtocol?
+
+    private init() {
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.evictDetached()
+            }
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
+    }
+
+    func entry(for url: URL, serverOrigin: URL, bearerToken: String?) -> AvatarWebViewEntry {
+        let key = CacheKey(url: url, bearerToken: bearerToken)
+        if let existing = entries[key] {
+            touch(key)
+            existing.reloadIfTerminated()
+            return existing
+        }
+        let created = AvatarWebViewEntry(url: url, serverOrigin: serverOrigin, bearerToken: bearerToken)
+        entries[key] = created
+        lruOrder.append(key)
+        evictOverflowIfNeeded()
+        created.loadIfNeeded()
+        return created
+    }
+
+    func clearAll() {
+        for entry in entries.values {
+            entry.teardown()
+        }
+        entries.removeAll()
+        lruOrder.removeAll()
+    }
+
+    private func touch(_ key: CacheKey) {
+        if let index = lruOrder.firstIndex(of: key) {
+            lruOrder.remove(at: index)
+        }
+        lruOrder.append(key)
+    }
+
+    private func evictOverflowIfNeeded() {
+        guard entries.count > maxEntries else { return }
+        for key in lruOrder where entries.count > maxEntries {
+            guard let entry = entries[key], entry.webView.superview == nil else { continue }
+            entry.teardown()
+            entries.removeValue(forKey: key)
+            lruOrder.removeAll { $0 == key }
+        }
+    }
+
+    private func evictDetached() {
+        let detachedKeys = lruOrder.filter { key in
+            guard let entry = entries[key] else { return true }
+            return entry.webView.superview == nil
+        }
+        for key in detachedKeys {
+            entries.removeValue(forKey: key)?.teardown()
+            lruOrder.removeAll { $0 == key }
+        }
+    }
+}
+
+@MainActor
+final class AvatarWebViewEntry: NSObject, WKNavigationDelegate {
+    let url: URL
+    let serverOrigin: URL
+    let bearerToken: String?
+    let webView: WKWebView
+
+    private var loadTask: Task<Void, Never>?
+    private var navigation: WKNavigation?
+    private var hasStartedLoad = false
+    private var pageLoaded = false
+    private var terminatedWhileDetached = false
+    private var latestAvatar: RemoteAvatarStatus?
+    private var syncedAvatar: RemoteAvatarStatus?
+
+    init(url: URL, serverOrigin: URL, bearerToken: String?) {
+        self.url = url
+        self.serverOrigin = serverOrigin
+        self.bearerToken = bearerToken
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.scrollView.isScrollEnabled = false
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        webView.isUserInteractionEnabled = true
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        self.webView = webView
+
+        super.init()
+        webView.navigationDelegate = self
+    }
+
+    func loadIfNeeded() {
+        guard !hasStartedLoad else { return }
+        hasStartedLoad = true
+        startLoad()
+    }
+
+    func reloadIfTerminated() {
+        guard terminatedWhileDetached else { return }
+        terminatedWhileDetached = false
+        pageLoaded = false
+        syncedAvatar = nil
+        startLoad()
+    }
+
+    func syncAvatar(_ avatar: RemoteAvatarStatus) {
+        let changed = latestAvatar != avatar
+        latestAvatar = avatar
+        if changed || syncedAvatar != avatar {
+            applyLatestAvatar()
+        }
+    }
+
+    func teardown() {
+        loadTask?.cancel()
+        loadTask = nil
+        navigation = nil
+        pageLoaded = false
+        webView.navigationDelegate = nil
+        webView.stopLoading()
+        webView.removeFromSuperview()
+    }
+
+    private func startLoad() {
+        loadTask?.cancel()
+        navigation = nil
+        pageLoaded = false
+        webView.stopLoading()
+
+        let environment = ServerEnvironment(baseURL: serverOrigin)
+        guard environment.matchesOrigin(of: url) else { return }
+
+        var request = URLRequest(url: url)
+        let secure = url.scheme == "https" ? "; Secure" : ""
+        var cookies = HTTPCookieStorage.shared.cookies(for: url)?.filter { $0.name == "canvas_access" } ?? []
+        if let bearerToken, !bearerToken.isEmpty {
+            request.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
+            cookies += HTTPCookie.cookies(withResponseHeaderFields: [
+                "Set-Cookie": "auth_token=\(bearerToken); Path=/; HttpOnly; SameSite=Lax\(secure)",
+            ], for: serverOrigin)
+        }
+
+        loadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let cookieStore = self.webView.configuration.websiteDataStore.httpCookieStore
+            for cookie in await cookieStore.allCookies() where cookie.name == "auth_token" {
+                guard !Task.isCancelled else { return }
+                await cookieStore.deleteCookie(cookie)
+            }
+            for cookie in cookies {
+                guard !Task.isCancelled else { return }
+                await cookieStore.setCookie(cookie)
+            }
+            if !Task.isCancelled {
+                self.navigation = self.webView.load(request)
+            }
+        }
+    }
+
+    private func applyLatestAvatar() {
+        guard pageLoaded, webView.url == url, let avatar = latestAvatar else { return }
+        syncedAvatar = avatar
+        webView.callAsyncJavaScript(
+            "window.setNarratronAvatarAction?.(action, sequence)",
+            arguments: ["action": avatar.action ?? "", "sequence": avatar.sequence],
+            in: nil,
+            in: .page,
+            completionHandler: nil
+        )
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard let navigation, navigation === self.navigation else { return }
+        pageLoaded = true
+        applyLatestAvatar()
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        pageLoaded = false
+        syncedAvatar = nil
+        if webView.window != nil {
+            startLoad()
+        } else {
+            terminatedWhileDetached = true
+        }
+    }
+}
+
+/// Hosts a cached `AvatarWebViewEntry` inside a lightweight container so detaching this
+/// SwiftUI view preserves the loaded Three.js avatar scene instead of reloading it.
+struct CachedAvatarWebView: UIViewRepresentable {
+    let url: URL
+    let bearerToken: String?
+    let serverOrigin: URL
+    let avatar: RemoteAvatarStatus
+
+    final class Coordinator {
+        var currentEntry: AvatarWebViewEntry?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView(frame: .zero)
+        container.backgroundColor = .clear
+        container.isOpaque = false
+        return container
+    }
+
+    func updateUIView(_ container: UIView, context: Context) {
+        let entry = AvatarWebViewCache.shared.entry(
+            for: url,
+            serverOrigin: serverOrigin,
+            bearerToken: bearerToken
+        )
+        if context.coordinator.currentEntry !== entry {
+            if let previous = context.coordinator.currentEntry?.webView, previous.superview === container {
+                previous.removeFromSuperview()
+            }
+            context.coordinator.currentEntry = entry
+        }
+        if entry.webView.superview !== container {
+            entry.webView.removeFromSuperview()
+            entry.webView.frame = container.bounds
+            container.addSubview(entry.webView)
+        }
+        entry.syncAvatar(avatar)
+    }
+
+    static func dismantleUIView(_ container: UIView, coordinator: Coordinator) {
+        if let webView = coordinator.currentEntry?.webView, webView.superview === container {
+            webView.removeFromSuperview()
+        }
+        coordinator.currentEntry = nil
+    }
+}
+
 /// Full-screen native clip preview with Save to Photos and Share Sheet.
 struct ClipPreviewSheet: View {
     let clipURL: URL

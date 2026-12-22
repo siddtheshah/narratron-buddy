@@ -108,6 +108,9 @@ struct RootContentView: View {
         .task(id: "\(sessionStore.environment.baseURL):\(sessionStore.currentUser?.id ?? 0)") {
             await storeKitCredits.synchronize()
         }
+        .onChange(of: "\(sessionStore.environment.baseURL):\(sessionStore.currentUser?.id ?? 0)") { _, _ in
+            AvatarWebViewCache.shared.clearAll()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task {

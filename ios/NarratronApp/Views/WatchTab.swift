@@ -301,7 +301,7 @@ struct WatchTabView: View {
                         store.joinKey.isEmpty ? nil : URLQueryItem(name: "join_key", value: store.joinKey),
                     ].compactMap { $0 }
                     VStack(spacing: 8) {
-                        AuthenticatedWebView(
+                        CachedAvatarWebView(
                             url: serverEnv.apiURL(path: "/remote/avatar", queryItems: query),
                             bearerToken: bearerToken,
                             serverOrigin: serverEnv.baseURL,
