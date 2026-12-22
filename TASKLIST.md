@@ -8,10 +8,10 @@
   - Live benchmarks showed `cached=0` on almost all calls for all three roles (only one run hit 3,595 cached tokens on `responder`); audit static/history/volatile prompt ordering and implicit cache thresholds.
 - [ ] Tune planner `read_lore` / `search_lore` fallback and `deep_planning.depth` prompting on lore-heavy adventures.
   - On `pantheon-of-hearts` (`depth=2`), `gemini-3.5-flash-lite` returned `done=True read=[] search=[]` on T1–T4 even when relevant lore fell just outside the top 6 `PredicateQuestion` picks (e.g. Medusa scored 0.45 on T3).
-- [ ] Update legacy ADK/tool wording in adventure `PLANNER.md` files.
-  - `adventures/pantheon-of-hearts/lore/PLANNER.md` (lines 3 & 5) still references checking sticky schemas before updating and "eight lore reads and eight searches per run."
-- [ ] Investigate missing-lore warning for `lore/nemesis_and_rooms_palette.md` in `umbral-dungeon`.
-  - Baseline run logged `Lore document was not found` twice during Turn 1 reads despite the file existing in `adventures/umbral-dungeon/lore/`.
+- [x] [Completed: Antigravity] Update legacy ADK/tool wording in adventure `PLANNER.md` files.
+  - Updated `adventures/example_adventure/lore/PLANNER.md`, `adventures/pantheon-of-hearts/lore/PLANNER.md`, and `adventures/umbral-dungeon/lore/PLANNER.md` (the latter two are gitignored content packages ready to upload via `scripts/content.py`).
+- [x] [Completed: Antigravity] Investigate missing-lore warning for `lore/nemesis_and_rooms_palette.md` in `umbral-dungeon`.
+  - Root cause: `PLANNER.md` referenced `lore/nemesis_and_rooms_palette.md`, which `LoreLibrary.read_lore` passed directly to `read_lore_document` relative to `lore/` (resolving to `lore/lore/nemesis_and_rooms_palette.md`). Fixed by stripping a redundant leading `lore/` prefix in `LoreLibrary.read_lore` when not matching a real visible path.
 
 ## Auth, Security & Monetization
 

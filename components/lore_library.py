@@ -301,6 +301,12 @@ class LoreLibrary:
 
         clean_doc = str(document or "").strip().replace("\\", "/")
         normalized_doc = PurePosixPath(clean_doc).as_posix()
+        if (
+            normalized_doc.casefold().startswith("lore/")
+            and normalized_doc not in self._visible_documents(role)
+        ):
+            clean_doc = normalized_doc[5:]
+            normalized_doc = PurePosixPath(clean_doc).as_posix()
         if PurePosixPath(clean_doc).name.casefold() in ROLE_FILENAMES:
             if role is None or normalized_doc.casefold() != ROLE_DOCUMENTS[role].casefold():
                 return "Error: Role instructions are private to their respective story module."

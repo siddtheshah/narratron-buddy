@@ -83,6 +83,18 @@ class TestLoreLibrary(unittest.TestCase):
         self.assertIn("The starblade was forged", result)
         self.theater.read_lore_document.assert_called_with("history/first_age.txt")
 
+    def test_strips_leading_lore_prefix_when_reading_document(self) -> None:
+        result = self.library.read_lore("lore/bestiary.txt")
+
+        self.assertIn("Shadow beasts", result)
+        self.theater.read_lore_document.assert_called_with("bestiary.txt")
+
+    def test_strips_dot_slash_lore_prefix_and_preserves_role_privacy(self) -> None:
+        self.contents["PLANNER.md"] = "planner private"
+
+        self.assertIn("private", self.library.read_lore("./lore/PLANNER.md", role="responder"))
+        self.assertIn("planner private", self.library.read_lore("lore/PLANNER.md", role="planner"))
+
     def test_returns_read_errors_without_raising(self) -> None:
         result = self.library.read_lore("missing.txt")
 
