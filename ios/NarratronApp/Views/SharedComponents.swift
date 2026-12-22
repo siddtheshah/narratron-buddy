@@ -686,6 +686,7 @@ struct TheaterSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var searchFocused: Bool
     @State private var query = ""
+    @State private var selectedGroup: String?
     @State private var settings: [TheaterSetting] = []
     @State private var drafts: [String: String] = [:]
     @State private var pendingValues: [String: JSONValue] = [:]
@@ -694,8 +695,15 @@ struct TheaterSettingsSheet: View {
     @State private var isLoading = true
     @State private var loadError: String?
 
+    private var allGroups: [String] {
+        var groups: Set<String> = []
+        return settings.map(\.group).filter { groups.insert($0).inserted }
+    }
+
     private var matchingSettings: [TheaterSetting] {
-        settings.filter { $0.matches(query) }
+        settings.filter { setting in
+            (selectedGroup == nil || setting.group == selectedGroup) && setting.matches(query)
+        }
     }
 
     private var matchingGroups: [String] {
@@ -708,7 +716,11 @@ struct TheaterSettingsSheet: View {
             VStack(spacing: 0) {
                 searchField
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+                if !isLoading && loadError == nil && !allGroups.isEmpty {
+                    groupChipsBar
+                }
                 if isLoading {
                     ProgressView("Loading settings…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -721,7 +733,19 @@ struct TheaterSettingsSheet: View {
                         Button("Retry") { Task { await loadSettings() } }
                     }
                 } else if matchingSettings.isEmpty {
-                    ContentUnavailableView.search(text: query)
+                    if let selectedGroup, !query.isEmpty {
+                        ContentUnavailableView {
+                            Label("No Results in \(selectedGroup)", systemImage: "magnifyingglass")
+                        } description: {
+                            Text("No settings in \(selectedGroup) match “\(query)”.")
+                        } actions: {
+                            Button("Search All Sections") {
+                                self.selectedGroup = nil
+                            }
+                        }
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
@@ -786,6 +810,48 @@ struct TheaterSettingsSheet: View {
         .padding(12)
         .background(NarratronTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(NarratronTheme.border))
+    }
+
+    private var groupChipsBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                groupChip(title: "All", isSelected: selectedGroup == nil) {
+                    selectedGroup = nil
+                    searchFocused = false
+                }
+                ForEach(allGroups, id: \.self) { group in
+                    groupChip(title: group, isSelected: selectedGroup == group) {
+                        selectedGroup = selectedGroup == group ? nil : group
+                        searchFocused = false
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+        }
+    }
+
+    private func groupChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(isSelected ? Color.black : NarratronTheme.textPrimary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    isSelected ? NarratronTheme.goldAccent : NarratronTheme.surfaceElevated,
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            isSelected ? NarratronTheme.goldAccent : NarratronTheme.border,
+                            lineWidth: 1
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func settingRow(_ setting: TheaterSetting) -> some View {
@@ -902,6 +968,9 @@ struct TheaterSettingsSheet: View {
         defer { isLoading = false }
         do {
             settings = try await apiClient.fetchTheaterSettings(theaterID: theaterID)
+            if let current = selectedGroup, !allGroups.contains(current) {
+                selectedGroup = nil
+            }
             saveMessages = [:]
             saved = []
         } catch {
