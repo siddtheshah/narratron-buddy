@@ -7,26 +7,57 @@ public enum LiveAgentSocketEvent: Sendable {
     case disconnected(String?)
 }
 
-@MainActor
-public final class AgentLiveSocketClient {
+public final class AgentLiveSocketClient: @unchecked Sendable {
     private let session: URLSession
+    private let ownsSession: Bool
+    private let lock = NSLock()
     private var webSocketTask: URLSessionWebSocketTask?
     private var outbound: AsyncStream<URLSessionWebSocketTask.Message>.Continuation?
     private var receiveTask: Task<Void, Never>?
     private var sendTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
-    private var onEvent: ((LiveAgentSocketEvent) -> Void)?
-    public private(set) var isConnected = false
+    private var onEvent: (@MainActor @Sendable (LiveAgentSocketEvent) -> Void)?
+    private var _isConnected = false
 
-    public init(session: URLSession = .shared) {
-        self.session = session
+    public var isConnected: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isConnected
+    }
+
+    public var hasActiveConnection: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return webSocketTask != nil
+    }
+
+    public init(session: URLSession? = nil) {
+        if let session {
+            self.session = session
+            self.ownsSession = false
+        } else {
+            let config = URLSessionConfiguration.default
+            config.waitsForConnectivity = false
+            config.timeoutIntervalForRequest = 12
+            config.allowsConstrainedNetworkAccess = true
+            config.allowsExpensiveNetworkAccess = true
+            self.session = URLSession(configuration: config)
+            self.ownsSession = true
+        }
+    }
+
+    deinit {
+        disconnect()
+        if ownsSession {
+            session.invalidateAndCancel()
+        }
     }
 
     public func connect(
         environment: ServerEnvironment,
         theaterID: String,
         bearerToken: String?,
-        onEvent: @escaping (LiveAgentSocketEvent) -> Void
+        onEvent: @escaping @MainActor @Sendable (LiveAgentSocketEvent) -> Void
     ) {
         disconnect()
         let url = environment.webSocketURL(path: "/ws/\(theaterID)/agent")
@@ -41,33 +72,48 @@ public final class AgentLiveSocketClient {
             of: URLSessionWebSocketTask.Message.self,
             bufferingPolicy: .bufferingOldest(250)
         )
+
+        lock.lock()
         webSocketTask = task
         outbound = continuation
         self.onEvent = onEvent
+        _isConnected = false
+        lock.unlock()
+
         task.resume()
         startSending(messages, on: task)
 
         let decoder = JSONDecoder()
-        receiveTask = Task { [weak self] in
+        let rxTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 while !Task.isCancelled {
                     let message = try await task.receive()
-                    guard let self, self.webSocketTask === task else { return }
+                    guard let self, self.isCurrentTask(task) else { return }
                     guard case .string(let text) = message,
                           let event = try? decoder.decode(AgentSocketEvent.self, from: Data(text.utf8)) else { continue }
                     if event.setupComplete == true {
-                        self.isConnected = true
-                        self.onEvent?(.setupComplete)
+                        self.markConnected(ifCurrent: task)
+                        self.dispatchEvent(.setupComplete, ifCurrent: task)
                     } else if event.type == "insufficient_credits" {
-                        self.onEvent?(.insufficientCredits(event.detail ?? "The theater owner has insufficient credits."))
+                        self.dispatchEvent(
+                            .insufficientCredits(event.detail ?? "The theater owner has insufficient credits."),
+                            ifCurrent: task
+                        )
                     } else if event.type == "agent_failed" {
-                        self.onEvent?(.agentFailed)
+                        self.dispatchEvent(.agentFailed, ifCurrent: task)
                     }
                 }
             } catch {
                 self?.failIfCurrent(task, detail: error.localizedDescription)
             }
         }
+        lock.lock()
+        if webSocketTask === task {
+            receiveTask = rxTask
+        } else {
+            rxTask.cancel()
+        }
+        lock.unlock()
     }
 
     public func sendActivityStart(reason: String = "ios_mic") {
@@ -87,18 +133,23 @@ public final class AgentLiveSocketClient {
     }
 
     public func disconnect(finishSending: Bool = false) {
+        lock.lock()
         let task = webSocketTask
         let sender = sendTask
         let receiver = receiveTask
+        let ping = pingTask
+        let stream = outbound
         webSocketTask = nil
         sendTask = nil
-        isConnected = false
-        onEvent = nil
-        pingTask?.cancel()
-        pingTask = nil
         receiveTask = nil
-        outbound?.finish()
+        pingTask = nil
         outbound = nil
+        onEvent = nil
+        _isConnected = false
+        lock.unlock()
+
+        ping?.cancel()
+        stream?.finish()
 
         if !finishSending || sender == nil {
             sender?.cancel()
@@ -111,7 +162,7 @@ public final class AgentLiveSocketClient {
         _ messages: AsyncStream<URLSessionWebSocketTask.Message>,
         on task: URLSessionWebSocketTask
     ) {
-        sendTask = Task { [weak self] in
+        let sender = Task.detached(priority: .userInitiated) { [weak self] in
             defer { task.cancel(with: .normalClosure, reason: nil) }
             do {
                 for await message in messages {
@@ -121,17 +172,26 @@ public final class AgentLiveSocketClient {
                 self?.failIfCurrent(task, detail: error.localizedDescription)
             }
         }
-        pingTask = Task { [weak self] in
+        let ping = Task.detached(priority: .utility) { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
-                guard !Task.isCancelled, let self, self.webSocketTask === task else { return }
+                guard !Task.isCancelled, let self, self.isCurrentTask(task) else { return }
                 self.sendJSON(["type": "ping", "ts": Int(Date().timeIntervalSince1970 * 1000)])
             }
         }
+        lock.lock()
+        if webSocketTask === task {
+            sendTask = sender
+            pingTask = ping
+        } else {
+            sender.cancel()
+            ping.cancel()
+        }
+        lock.unlock()
     }
 
     private func sendActivity(type: String, reason: String) {
-        sendJSON(["type": type, "reason": reason, "ts": ISO8601DateFormatter().string(from: Date())])
+        sendJSON(["type": type, "reason": reason, "ts": Date.now.ISO8601Format()])
     }
 
     private func sendJSON(_ payload: [String: Any]) {
@@ -140,17 +200,72 @@ public final class AgentLiveSocketClient {
     }
 
     private func enqueue(_ message: URLSessionWebSocketTask.Message) {
-        if case .dropped = outbound?.yield(message), let task = webSocketTask {
+        lock.lock()
+        let stream = outbound
+        let task = webSocketTask
+        lock.unlock()
+
+        if case .dropped = stream?.yield(message), let task {
             let detail = "The connection is too slow to stream live audio."
-            Task { [weak self] in self?.failIfCurrent(task, detail: detail) }
+            Task.detached { [weak self] in self?.failIfCurrent(task, detail: detail) }
+        }
+    }
+
+    private func isCurrentTask(_ task: URLSessionWebSocketTask) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return webSocketTask === task
+    }
+
+    private func markConnected(ifCurrent task: URLSessionWebSocketTask) {
+        lock.lock()
+        if webSocketTask === task {
+            _isConnected = true
+        }
+        lock.unlock()
+    }
+
+    private func dispatchEvent(_ event: LiveAgentSocketEvent, ifCurrent task: URLSessionWebSocketTask) {
+        lock.lock()
+        let handler = (webSocketTask === task) ? onEvent : nil
+        lock.unlock()
+        guard let handler else { return }
+        Task { @MainActor in
+            handler(event)
         }
     }
 
     private func failIfCurrent(_ task: URLSessionWebSocketTask, detail: String) {
-        guard webSocketTask === task else { return }
+        lock.lock()
+        guard webSocketTask === task else {
+            lock.unlock()
+            return
+        }
         let handler = onEvent
-        disconnect()
-        handler?(.disconnected(detail))
+        let sender = sendTask
+        let receiver = receiveTask
+        let ping = pingTask
+        let stream = outbound
+        webSocketTask = nil
+        sendTask = nil
+        receiveTask = nil
+        pingTask = nil
+        outbound = nil
+        onEvent = nil
+        _isConnected = false
+        lock.unlock()
+
+        ping?.cancel()
+        stream?.finish()
+        sender?.cancel()
+        receiver?.cancel()
+        task.cancel(with: .normalClosure, reason: nil)
+
+        if let handler {
+            Task { @MainActor in
+                handler(.disconnected(detail))
+            }
+        }
     }
 }
 
