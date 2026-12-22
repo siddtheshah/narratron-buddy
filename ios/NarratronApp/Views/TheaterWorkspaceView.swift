@@ -164,15 +164,31 @@ struct TheaterWorkspaceView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background && !voiceController.isBackgroundVoiceArmed {
+                voiceController.syncWarmAgentConnection(shouldStayWarm: false)
                 voiceController.endVoiceSession(reason: "app_backgrounded")
+            } else if phase == .active {
+                voiceController.syncWarmAgentConnection(
+                    shouldStayWarm: store.canControlLiveAgent && sessionStore.aiConsentStore.hasConsent
+                )
             }
         }
         .onChange(of: store.isOrator) { _, isOrator in
-            if !isOrator { voiceController.endVoiceSession(reason: "baton_changed") }
+            if !isOrator {
+                voiceController.syncWarmAgentConnection(shouldStayWarm: false)
+                voiceController.endVoiceSession(reason: "baton_changed")
+            } else {
+                voiceController.syncWarmAgentConnection(
+                    shouldStayWarm: scenePhase == .active && store.canControlLiveAgent && sessionStore.aiConsentStore.hasConsent
+                )
+            }
         }
         .onChange(of: sessionStore.aiConsentStore.hasConsent) { wasConsented, isConsented in
             if wasConsented && !isConsented {
                 handleConsentRevoked()
+            } else if isConsented {
+                voiceController.syncWarmAgentConnection(
+                    shouldStayWarm: scenePhase == .active && store.canControlLiveAgent
+                )
             }
         }
         .onDisappear {
@@ -187,6 +203,7 @@ struct TheaterWorkspaceView: View {
                 router.activeRemoteStore = nil
                 router.activeVoiceController = nil
             }
+            voiceController.syncWarmAgentConnection(shouldStayWarm: false)
             voiceController.endVoiceSession(reason: "view_closed")
             voiceController.clearConsentObserver()
             voiceController.canStartVoice = nil
@@ -485,7 +502,13 @@ struct TheaterWorkspaceView: View {
         store.onStatusUpdated = { next in
             watchAudio.update(status: next, active: shouldPlayWatchAudio)
             if !next.agentRunning || !store.isOrator {
+                voiceController.syncWarmAgentConnection(shouldStayWarm: false)
                 voiceController.endVoiceSession(reason: "agent_unavailable")
+            } else {
+                voiceController.syncWarmAgentConnection(
+                    shouldStayWarm: (scenePhase == .active || voiceController.isBackgroundVoiceArmed)
+                        && sessionStore.aiConsentStore.hasConsent
+                )
             }
             if router.activeRemoteStore === store {
                 externalDisplay.updateStage(
@@ -531,10 +554,13 @@ struct TheaterWorkspaceView: View {
         pathMonitor?.cancel()
         let monitor = NWPathMonitor()
         pathMonitor = monitor
-        monitor.pathUpdateHandler = { [weak store] path in
+        monitor.pathUpdateHandler = { [weak store, weak voiceController] path in
             if path.status == .satisfied {
                 Task { @MainActor in
                     store?.reconnectAfterNetworkChange()
+                    if let store, let voiceController, store.canControlLiveAgent, voiceController.hasAIDataSharingConsent {
+                        voiceController.syncWarmAgentConnection(shouldStayWarm: true)
+                    }
                 }
             }
         }
@@ -583,6 +609,7 @@ struct TheaterWorkspaceView: View {
         showConfigSheet = false
         actionToResumeAfterConsent = nil
         pendingConsentAction = nil
+        voiceController.syncWarmAgentConnection(shouldStayWarm: false)
         voiceController.endVoiceSession(reason: "ai_consent_revoked")
         Task { await store.stopAgentForConsentRevocation() }
     }

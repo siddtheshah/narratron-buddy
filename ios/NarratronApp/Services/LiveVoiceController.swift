@@ -51,6 +51,8 @@ public final class LiveVoiceController {
     private var pendingStart: UUID?
     private var preparingToTransmit = false
     private var ownsAudioSession = false
+    private var shouldKeepSocketWarm = false
+    private var reconnectTask: Task<Void, Never>?
     private let captureState = OSAllocatedUnfairLock(initialState: CaptureState())
     private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
     private let impactLight = UIImpactFeedbackGenerator(style: .light)
@@ -117,6 +119,44 @@ public final class LiveVoiceController {
         }
     }
 
+    /// Keeps `/ws/{theater_id}/agent` connected while the live agent is running so
+    /// pressing the mic avoids per-utterance TCP/TLS/WebSocket handshake latency.
+    public func syncWarmAgentConnection(shouldStayWarm: Bool) {
+        shouldKeepSocketWarm = shouldStayWarm
+        if shouldStayWarm {
+            guard hasAIDataSharingConsent, canStartVoice?() == true else { return }
+            ensureAgentSocketConnected()
+        } else {
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            if mode == .inactive && pendingStart == nil && !isBackgroundVoiceArmed {
+                agentSocket.disconnect()
+            }
+        }
+    }
+
+    private func ensureAgentSocketConnected() {
+        guard hasAIDataSharingConsent, let theaterID = activeTheaterID else { return }
+        guard !agentSocket.hasActiveConnection else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        agentSocket.connect(environment: activeEnvironment, theaterID: theaterID, bearerToken: activeToken) { [weak self] event in
+            self?.handleAgentSocketEvent(event)
+        }
+    }
+
+    private func scheduleWarmReconnect() {
+        guard shouldKeepSocketWarm, hasAIDataSharingConsent, canStartVoice?() == true else { return }
+        guard reconnectTask == nil else { return }
+        reconnectTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            self.reconnectTask = nil
+            guard self.shouldKeepSocketWarm, self.hasAIDataSharingConsent, self.canStartVoice?() == true else { return }
+            self.ensureAgentSocketConnected()
+        }
+    }
+
     private func requireAIDataSharingConsent(for action: AIDataSharingAction) -> Bool {
         guard hasAIDataSharingConsent else {
             if let handler = onAIDataSharingConsentRequired {
@@ -167,6 +207,7 @@ public final class LiveVoiceController {
         if mode == .inactive {
             guard await openVoiceSession(startMuted: false) else { return }
         } else {
+            ensureAgentSocketConnected()
             do {
                 if audioEngine?.isRunning == false {
                     try AVAudioSession.sharedInstance().setActive(true)
@@ -189,7 +230,11 @@ public final class LiveVoiceController {
 
     public func stopTransmitting(reason: String = "user_stop") async {
         if preparingToTransmit {
-            endVoiceSession(reason: reason)
+            pendingStart = nil
+            preparingToTransmit = false
+            if !shouldKeepSocketWarm {
+                endVoiceSession(reason: reason)
+            }
             return
         }
         guard mode == .transmitting else { return }
@@ -205,13 +250,21 @@ public final class LiveVoiceController {
                 mode = .armedMuted
                 failVoiceSession(error)
             }
+        } else if shouldKeepSocketWarm {
+            _ = finishTransmission(reason: reason)
+            mode = .inactive
+            teardownAudioEngine()
+            onStateChanged?(mode)
         } else {
             endVoiceSession(reason: reason)
         }
     }
 
     public func endVoiceSession(reason: String = "session_ended") {
-        guard pendingStart != nil || mode != .inactive || isBackgroundVoiceArmed || ownsAudioSession else { return }
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        let hadConnection = agentSocket.hasActiveConnection
+        guard pendingStart != nil || mode != .inactive || isBackgroundVoiceArmed || ownsAudioSession || hadConnection else { return }
         let wasTransmitting = mode == .transmitting
         let finishedSpeech = wasTransmitting ? finishTransmission(reason: reason) : false
         pendingStart = nil
@@ -329,9 +382,7 @@ public final class LiveVoiceController {
         self.audioEngine = engine
         engine.prepare()
         try engine.start()
-        agentSocket.connect(environment: activeEnvironment, theaterID: theaterID, bearerToken: activeToken) { [weak self] event in
-            self?.handleAgentSocketEvent(event)
-        }
+        ensureAgentSocketConnected()
     }
 
     private nonisolated func processCapturedBuffer(_ buffer: AVAudioPCMBuffer, encoder: OpusStreamEncoder) {
@@ -406,9 +457,11 @@ public final class LiveVoiceController {
         case .setupComplete:
             break
         case .insufficientCredits(let detail):
+            shouldKeepSocketWarm = false
             endVoiceSession(reason: "insufficient_credits")
             onToast?(detail, .error)
         case .agentFailed:
+            shouldKeepSocketWarm = false
             endVoiceSession(reason: "agent_failed")
             onToast?("Agent session failed.", .error)
         case .disconnected(let detail):
@@ -416,6 +469,7 @@ public final class LiveVoiceController {
                 endVoiceSession(reason: "connection_closed")
                 onToast?(detail ?? "Narratron voice disconnected.", .error)
             }
+            scheduleWarmReconnect()
         }
     }
 
