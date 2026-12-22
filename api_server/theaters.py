@@ -37,6 +37,7 @@ from api_server.canvas import broadcast_baton_update, _broadcast_doodle
 from services.theater_image_generation import generate_stamp, generate_theater_image
 from services.theater_media_generation import generate_theater_media
 from services.theater_checkout import checkout_locks, save_theater_checkout
+from services.theater_builder import TheaterBuilderStore
 from providers.image_provider import ImageReference
 from services.theater_assets import (
     Playlist,
@@ -56,6 +57,7 @@ from services.generation_billing import (
     GENERATION_SLOT_TTL_SECONDS,
 )
 from utils.auth_cache import auth_session_cache
+from utils.atomic_file import atomic_write_text
 from api_server.theater_access_cache import theater_access_cache
 from components.theater_manager import (
     LORE_TEXT_EXTENSIONS,
@@ -78,6 +80,15 @@ from services.theater_config_updater import (
     MAX_PROMPT_LENGTH,
     TheaterConfigUpdateError,
     build_default_theater_config_updater,
+    parse_theater_config_yaml,
+)
+from services.theater_settings import (
+    SettingConflictError,
+    SettingUpdate,
+    TheaterSetting,
+    patch_saved_setting_yaml,
+    searchable_settings,
+    update_setting,
 )
 
 logger = logging.getLogger(__name__)
@@ -469,6 +480,7 @@ async def _generate_canvas_asset(
 
 async def _export_canvas_theater_async(
     theater_id: str, catalog_assets: dict[str, storage.Blob] | None = None,
+    *, lock_held: bool = False,
 ) -> bool:
     """Export theater canvas data to repository asynchronously."""
     def _export() -> bool:
@@ -484,6 +496,8 @@ async def _export_canvas_theater_async(
                 object_registry.db.update_theater_name(theater_id, metadata.name)
         return saved
     try:
+        if lock_held:
+            return await asyncio.to_thread(_export)
         async with checkout_locks.setdefault(theater_id, asyncio.Lock()):
             return await asyncio.to_thread(_export)
     except Exception:
@@ -1336,6 +1350,13 @@ async def get_theater(theater_id: str, request: Request):
         )
     )
 
+    config_path = theater_dir / "theater.yaml"
+    if config_path.is_file():
+        try:
+            yaml_text = await asyncio.to_thread(config_path.read_text, encoding="utf-8")
+            meta.config = parse_theater_config_yaml(yaml_text, allow_empty=True)
+        except (OSError, UnicodeError, TheaterConfigUpdateError):
+            logger.warning("Using saved metadata for theater %s with unreadable YAML", theater_id)
     meta_dict = meta.model_dump()
     meta_dict["is_owner"] = is_owner
     meta_dict["is_active_orator"] = is_active_orator
@@ -1412,8 +1433,8 @@ async def save_theater_config_endpoint(
     theater_dir.mkdir(parents=True, exist_ok=True)
     yaml_path = theater_dir / "theater.yaml"
 
-    with open(yaml_path, "w", encoding="utf-8") as f:
-        f.write(req.config_yaml)
+    async with checkout_locks.setdefault(theater_id, asyncio.Lock()):
+        atomic_write_text(yaml_path, req.config_yaml)
 
     return {
         "status": "ok",
@@ -1426,7 +1447,7 @@ def _apply_theater_config_yaml(theater_id: str, config_yaml: str) -> None:
     theater_dir = object_registry.theater_manager.theater(theater_id).directory()
     theater_dir.mkdir(parents=True, exist_ok=True)
     yaml_path = theater_dir / "theater.yaml"
-    yaml_path.write_text(config_yaml, encoding="utf-8")
+    atomic_write_text(yaml_path, config_yaml)
     object_registry.theater_manager.notify_storage_changed(theater_id)
     metadata = object_registry.theater_manager.get_theater(theater_id)
     if metadata is not None:
@@ -1436,6 +1457,87 @@ def _apply_theater_config_yaml(theater_id: str, config_yaml: str) -> None:
             object_registry.theater_manager._save_metadata(metadata)
     object_registry.canvas_states.reload_package(theater_id)
     theater_access_cache.invalidate_theater(theater_id)
+
+
+async def _require_settings_owner(theater_id: str, request: Request) -> None:
+    _safe_path_param(theater_id, "theater_id")
+    user = await get_current_user_async(request)
+    if not user:
+        raise HTTPException(401, "Authentication required.")
+    deployment = await asyncio.to_thread(object_registry.db.get_deployment, theater_id)
+    if not deployment:
+        raise HTTPException(404, "Theater not found.")
+    if deployment.get("user_id") != user["id"]:
+        raise HTTPException(403, "Only the theater owner can edit settings.")
+
+
+def _read_settings_yaml(theater_id: str) -> str:
+    manager = object_registry.theater_manager
+    path = manager.theater(theater_id).directory() / "theater.yaml"
+    if not path.is_file():
+        object_registry.theater_repository.reconstruct_theater(theater_id, path.parent)
+    if not path.is_file():
+        get_theater_config(theater_id, theater_manager=manager)
+    return path.read_text(encoding="utf-8")
+
+
+@app.get("/api/theaters/{theater_id}/config/settings")
+async def list_theater_settings(theater_id: str, request: Request, response: Response) -> list[TheaterSetting]:
+    await _require_settings_owner(theater_id, request)
+    async with checkout_locks.setdefault(theater_id, asyncio.Lock()):
+        yaml_text = await asyncio.to_thread(_read_settings_yaml, theater_id)
+        try:
+            current = parse_theater_config_yaml(yaml_text, allow_empty=True)
+            settings = searchable_settings(current, get_app_config())
+        except TheaterConfigUpdateError as error:
+            raise HTTPException(422, "The current theater configuration could not be read.") from error
+    response.headers["Cache-Control"] = "no-store"
+    return settings
+
+
+def _persist_setting_yaml(theater_id: str, previous_yaml: str, updated_yaml: str, setting: TheaterSetting) -> None:
+    manager = object_registry.theater_manager
+    builder = TheaterBuilderStore(manager.base_dir, object_registry.db, manager.notify_storage_changed)
+    draft = builder.load(theater_id)
+    path = manager.theater(theater_id).directory() / "theater.yaml"
+    try:
+        atomic_write_text(path, updated_yaml)
+        if draft is not None:
+            revised = draft.model_copy(update={"revision": draft.revision + 1})
+            if draft.saved_revision == draft.revision:
+                revised.saved_revision = revised.revision
+            builder.save_info(revised)
+        object_registry.theater_repository.update_theater_config(
+            theater_id, lambda previous: patch_saved_setting_yaml(previous, setting),
+        )
+    except Exception:
+        atomic_write_text(path, previous_yaml)
+        if draft is not None:
+            builder.save_info(draft)
+        raise
+
+
+@app.patch("/api/theaters/{theater_id}/config/settings")
+async def save_theater_setting(theater_id: str, update: SettingUpdate, request: Request) -> TheaterSetting:
+    await _require_settings_owner(theater_id, request)
+    async with checkout_locks.setdefault(theater_id, asyncio.Lock()):
+        yaml_text = await asyncio.to_thread(_read_settings_yaml, theater_id)
+        try:
+            current = parse_theater_config_yaml(yaml_text, allow_empty=True)
+            setting, updated_yaml = update_setting(current, get_app_config(), update)
+        except SettingConflictError as error:
+            raise HTTPException(409, str(error)) from error
+        except TheaterConfigUpdateError as error:
+            raise HTTPException(422, str(error)) from error
+
+        if updated_yaml is not None:
+            try:
+                await asyncio.to_thread(_persist_setting_yaml, theater_id, yaml_text, updated_yaml, setting)
+            except Exception as error:
+                logger.exception("Failed to save theater setting for %s", theater_id)
+                raise HTTPException(503, "Could not save the setting. Try again.") from error
+            object_registry.canvas_states.schedule_package_reload(theater_id)
+        return setting
 
 
 @app.post("/api/theaters/{theater_id}/config/natural-language")
@@ -1510,7 +1612,7 @@ async def update_theater_config_natural_language(
 
         object_registry.live_agent_manager.stop_session(theater_id)
         await asyncio.to_thread(_apply_theater_config_yaml, theater_id, result.config_yaml)
-        saved = await _export_canvas_theater_async(theater_id)
+        saved = await _export_canvas_theater_async(theater_id, lock_held=True)
         if not saved:
             await asyncio.to_thread(_apply_theater_config_yaml, theater_id, current_yaml)
             raise HTTPException(

@@ -857,6 +857,29 @@ public enum JSONValue: Codable, Equatable, Sendable {
     }
 }
 
+public struct TheaterSetting: Decodable, Equatable, Identifiable, Sendable {
+    public enum Kind: String, Decodable, Sendable {
+        case toggle, text, multiline, number, choice
+    }
+
+    public let path: String
+    public let title: String
+    public let group: String
+    public let kind: Kind
+    public let description: String
+    public let choices: [String]
+    public let value: JSONValue
+
+    public var id: String { path }
+
+    public func matches(_ query: String) -> Bool {
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        let words = path.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: ".", with: " ")
+        let searchableText = [title, group, description, path, words].joined(separator: " ")
+        return terms.allSatisfy { searchableText.localizedStandardContains($0) }
+    }
+}
+
 public struct TheaterConfigChange: Codable, Equatable, Identifiable, Sendable {
     public let path: String
     public let oldValue: JSONValue?

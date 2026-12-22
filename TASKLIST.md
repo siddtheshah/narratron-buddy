@@ -63,7 +63,8 @@ mobile Safari cannot support reliably: hardware/system button microphone
 control, continuous voice while minimized or screen-locked, and second-screen
 TV/projector mirroring and Picture-in-Picture.
 
-- [ ] [Claimed: Codex | Deadline: 2026-12-22T21:50:25Z] Add searchable, directly editable theater settings to the iOS app.
+- [x] [Completed: Codex] Add searchable, directly editable theater settings to the iOS app.
+  - Discover editable entries from the shared theater defaults and save each change independently.
 - [ ] Add optional ReplayKit screen sharing to the agent with `RPBroadcastUploadExtension` and throttled JPEG frames sent through `LiveVoiceController.sendScreenFrame`.
 
 ### App Store review

@@ -298,7 +298,7 @@ struct RemoteControlsTabView: View {
 
     private var theaterConfigCard: some View {
         HStack {
-            Text("Config")
+            Text("Settings")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(NarratronTheme.goldAccent)
                 .frame(width: 72, alignment: .leading)
@@ -306,8 +306,8 @@ struct RemoteControlsTabView: View {
                 onOpenConfig()
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "wand.and.stars")
-                    Text("Edit Theater Config")
+                    Image(systemName: "slider.horizontal.3")
+                    Text("Theater Settings")
                         .font(.subheadline.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)

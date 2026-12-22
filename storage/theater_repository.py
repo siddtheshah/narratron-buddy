@@ -16,6 +16,7 @@ from pydantic import JsonValue
 from google.cloud import storage
 
 from components.theater_manager import validate_theater_id
+from utils.atomic_file import atomic_write_text
 
 from absl import flags
 
@@ -132,6 +133,15 @@ class TheaterRepository(ABC):
     ) -> bool:
         """Save a catalog checkout using the backend's normal export behavior."""
         return self.export_theater(theater_id, source_dir)
+
+    def update_theater_config(self, theater_id: str, edit: Callable[[str], str]) -> None:
+        """Persist an edit to the saved YAML alongside the existing package."""
+        path = self.theater_path(theater_id) / "theater.yaml"
+        previous = path.read_text(encoding="utf-8") if path.is_file() else ""
+        updated = edit(previous)
+        if updated != previous:
+            atomic_write_text(path, updated)
+            self._notify_storage_changed(theater_id)
 
     def reconstruct_theater(self, theater_id: str, target_dir: Path | str) -> bool:
         """Reconstruct a theater's directory and assets from repository storage."""

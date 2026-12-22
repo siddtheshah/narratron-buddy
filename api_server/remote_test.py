@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 
 import object_registry
 from api_server import remote
+from components.canvas.canvas_state_manager import CanvasStateManager
+from components.canvas.canvas_state_service import CanvasStateService
 from components.theater_manager import TheaterManager
 from storage.local_theater_repository import LocalTheaterRepository
 
@@ -25,6 +27,7 @@ def remote_services(tmp_path: Path) -> Iterator[tuple[TestClient, MagicMock, Mag
     state.audio.music_paused = False
     state.audio.sound_effects_payload.return_value = {"epoch": "session", "revision": 0, "events": [], "loop": None}
     state.story.committed_scene_speech_generation = 3
+    state.story.adventure_mode = False
     state.ui.viewer_collab_enabled = True
     state.game.payload.return_value = None
     state.visual.preview_image_url.return_value = "/theaters/stage/output/scene.webp"
@@ -45,7 +48,6 @@ def remote_services(tmp_path: Path) -> Iterator[tuple[TestClient, MagicMock, Mag
             patch.object(object_registry.db, "get_deployment", return_value=deployment), \
             patch.object(object_registry.canvas_states, "get", return_value=state), \
             patch.object(object_registry.theater_manager, "theater", return_value=MagicMock(directory=MagicMock(return_value=tmp_path))), \
-            patch.object(object_registry.theater_manager, "get_theater", return_value=MagicMock(config={})), \
             patch.object(object_registry, "live_agent_manager", manager):
         yield TestClient(remote.app), current_user, manager
 
@@ -185,13 +187,13 @@ def test_remote_restores_inactive_adventure_before_loading_state(
     theater_dir = manager.theater("stage").directory()
     if partial_workspace:
         (theater_dir / "output").mkdir(parents=True)
-    state = object_registry.canvas_states.get("stage")
+    canvas_states = CanvasStateService(manager)
 
-    def load_state(theater_id: str) -> MagicMock:
+    def load_state(theater_id: str) -> CanvasStateManager:
         assert theater_id == "stage"
         assert (theater_dir / "theater.json").is_file()
         assert (theater_dir / "output" / "story_log.jsonl").read_text(encoding="utf-8") == log_text
-        return state
+        return canvas_states.get(theater_id)
 
     with patch.object(object_registry, "theater_manager", manager), \
             patch.object(object_registry, "theater_repository", repository), \

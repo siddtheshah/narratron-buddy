@@ -30,6 +30,22 @@ class GCSTheaterRepository(TheaterRepository):
     def _export_theater(self, theater_id: str, source_dir: Path) -> bool:
         return self._save(theater_id, source_dir)
 
+    def update_theater_config(self, theater_id: str, edit: Callable[[str], str]) -> None:
+        """Patch only the configuration object, checking its generation on save."""
+        self.theater_path(theater_id)
+        name = f"theaters/{theater_id}/theater.yaml"
+        existing = self._bucket.get_blob(name)
+        generation = existing.generation if existing is not None else 0
+        if generation is None:
+            raise OSError("The saved configuration has no object generation.")
+        previous = existing.download_as_text(if_generation_match=generation) if existing is not None else ""
+        updated = edit(previous)
+        if updated != previous:
+            self._bucket.blob(name).upload_from_string(
+                updated, content_type="application/yaml", if_generation_match=generation,
+            )
+            self._notify_storage_changed(theater_id)
+
     def export_catalog_theater(
         self, theater_id: str, source_dir: Path, catalog_assets: dict[str, storage.Blob],
     ) -> bool:

@@ -17,8 +17,16 @@ from services.theater_config_updater import (
     TheaterConfigUpdater,
     diff_config_mappings,
     load_reference_config_yaml,
+    parse_theater_config_yaml,
     validate_theater_config_mapping,
 )
+
+
+def test_config_reference_includes_example_only_avatar_options() -> None:
+    reference = parse_theater_config_yaml(load_reference_config_yaml())
+    avatar = reference["avatar"]
+    assert "enabled" in avatar
+    assert "package" in avatar
 
 
 class FakeTextResponseProvider(TextResponseProvider):

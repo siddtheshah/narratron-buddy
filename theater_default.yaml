@@ -1,4 +1,10 @@
+# The app discovers scalar settings from this file. Optional @title, @group,
+# and @description comments customize the editor. @hide omits a key or block.
+#
+# @group Narration
 live_agent:
+    # @title Agent instructions
+    # Tell the live agent how to narrate and interact with the audience.
     special_instructions: |-
         Be quirky, mysterious, and playful. For viewer suggestions,
         call out each suggestion you have accepted and whose it was.
@@ -10,71 +16,118 @@ live_agent:
 
 # Optional reference image filename or alias to show when a new canvas initializes.
 # The image must be present in the theater's references directory.
+# @hide
 starting_image: "narratron_avatar.webp"
 
 observability_tool:
+    # @title Agent observability tool
     enabled: false
     cooldown_duration: 30
 
+# @group Images
 visuals:
     # Minimum screen time per visual; a waiting queue advances when this expires.
+    # @title Image display time
+    # @description Minimum time an image stays on the canvas, in seconds.
     cycle_length: 8
+    # @title Visual style
+    # Describe the look of generated images.
     style: "charming"
     # Enables prompt_cleanup to reduce negative/restraining safety phrasing in image generation.
+    # @hide
     safety_reduction: false
 
 # Generate portraits and scene reference images alongside character/scene records.
 # Existing reference images remain usable when this is false.
+# @group Images
+# @title Reference image generation
+# @description Generate portraits and reference images for characters and scenes.
 reference_generation_enabled: true
 
+# @group Images
 image_generation:
     # Maximum seconds to wait for background character/scene reference updates.
     reference_wait_timeout: 30
     # Disable AI image creation while keeping mounted/reference images available
     # for the agent to browse and show on the canvas.
+    # @title AI image generation
+    # @description Allow the agent to create new images.
     enabled: true
     # Hide starting_image and its display copy from the agent's image library.
     exclude_starter: true
     # Shared by show_image and create_image; starts at invocation, overlaps generation.
+    # @title Image cooldown
+    # @description Wait time between image actions, in seconds.
     cooldown_duration: 9
 
 animation:
     # Disable AI animation creation while keeping pre-generated animations available
     # for the agent to browse and play on the canvas.
+    # @title AI animation generation
+    # @description Allow the agent to create new animations.
     generation_enabled: false
+    # @title Animation cooldown
+    # Wait time between animation actions, in seconds.
     cooldown_duration: 20
     # Force a single animation type across the theater, bypassing classification.
     # Supported values: 'triframe', 'layered', 'video', or null (automatic classification).
+    # @title Animation technique
+    # @description Choose a technique or let the agent select one for each scene.
     forced_technique: null
 
+# @group Canvas
 interactive_canvas:
+    # @title Interactive canvas
+    # Allow the agent to create interactive surfaces.
     enabled: false
+    # @title Maximum interactive surfaces
     max_surfaces: 5
     cooldown_duration: 10
 
 # Advanced feature, off by default. Author game/game.yaml in the theater editor
 # or an IDE, then explicitly enable live-agent game play outside Adventure Mode.
+# @group Canvas
 game_tool:
+    # @title Live game controls
+    # Allow the live agent to use an authored game outside Adventure Mode.
     enabled: false
 
+# @group Audio
 music:
+    # @title Generated music
+    # Allow the agent to create original music.
     use_generated_music: false
+    # @title Music generation cooldown
+    # Wait time between music generations, in seconds.
     generation_cooldown: 90
+    # @title Music switch cooldown
+    # Wait time between track changes, in seconds.
     switch_cooldown: 15
+    # @title Music style
+    # Describe the sound of generated music.
     style: "no lyrics, instrumental focus, steady volume, 90 second duration, loopable ambiance"
 
+# @group Audio
 sound_effects:
     # Enables live narration sound effects (sound_effect_tool and stop_sound_effects)
     # outside Adventure Mode. Operational provider settings are configured in app.yaml.
+    # @title Live sound effects
+    # @description Allow the agent to cue sound effects during live narration.
     enabled: false
     # Enables loopable ambient sound effects. When false, sound effects play once
     # and do not loop.
+    # @title Looping sound effects
+    # @description Let ambient sound effects repeat.
     loopable: false
 
 # Normal narration only: configuration for notepad_tool.
 # Adventure Mode defines its sticky contracts and visibility in planning.yaml.
+# @group Canvas
 notepad:
+    # @title Maximum sticky notes
+    # Limit the live narration notepad's sticky notes.
     max_stickies: 5
+    # @hide
     initial_stickies: {}
     # Topics that the notepad must always retain.
     required_stickies:
@@ -85,40 +138,60 @@ notepad:
         - Current Scene (Ref)
         - Current Present Characters (Refs)
 
+# @group Adventure
 story_planning:
     # Require a nonempty planning.yaml contract and validate sticky updates.
     # When false, recorder and planner can also create shared freeform topics.
     # Declared topics retain their ownership and field contracts.
+    # @hide
     enforce_structured: false
+    # @title Adventure Mode
+    # Use the turn-based story planner.
     adventure_mode: false
     # Allow responder dice and hidden procedural planning rolls. Defaults to true.
+    # @title Dice rolls
     enable_dice: true
     # Queue an opening scene through the story cycle when the user connects
     # to an Adventure Mode session.
+    # @title Automatic opening scene
     auto_begin: false
     # When Adventure Mode NPC dialogue is enabled, synthesize each spoken line
     # with a stable, automatically assigned application-level speech voice.
+    # @title Character voices
+    # @description Read character dialogue aloud.
     character_voicing: false
     # When enabled, synthesize scene narration alongside character dialogue lines.
+    # @title Narration voice
+    # @description Read Adventure Mode scene narration aloud.
     narration_voicing: false
     # When enabled in Adventure Mode, allow the story responder to cue sound
     # effects in narration using <sound effect> syntax, gated and ordered by a
     # decision provider alongside synthesized speech.
+    # @title Adventure sound effects
+    # @description Let the story responder cue sound effects.
     sound_effects: false
     # In Adventure Mode, apply dynamic visual text effects (vibrating,
     # glitch, flame, fonts) to high-energy spans using TextBeautifier.
+    # @title Story text effects
+    # @description Add visual effects to expressive story text on the canvas.
     text_beautification: true
     # Guidance for the Adventure Mode story planner. Theater creators can
     # override this with a voice, tone, or consequence philosophy (for
     # example: "harsh and unforgiving, but never arbitrary").
+    # @title Story style
+    # @description Set the tone and pacing of the story planner.
     style: "balanced, consequence-driven, and player-agency-first"
     # Minimum interval between input batch starts. The first input starts
     # immediately; later inputs accumulate until the active batch and interval finish.
     # Set to zero for immediate serialized processing. Defaults to 15 seconds.
+    # @title Story input interval
+    # @description Minimum wait between story input batches, in seconds.
     input_cycle_duration: 15
     # Minimum time each narration/dialogue scene stays on the canvas. A newer
     # response replaces the waiting slot, preserving originating input order.
     # Independent of input timing; zero displays every ready response immediately.
+    # @title Story display time
+    # @description Minimum time a story response stays on the canvas, in seconds.
     output_cycle_duration: 15
 
     require_user_input: true
@@ -134,7 +207,10 @@ chat:
 
 # Lets the live agent browse matching templates and documentation to answer
 # questions about the visible UI. Set enabled to false to omit the tool.
+# @group Narration
 user_help:
+    # @title Agent help tool
+    # Let the agent look up answers about Narratron.
     enabled: true
     cooldown_duration: 15
     max_output_tokens: 1200
@@ -143,12 +219,18 @@ user_help:
 # Operational backend provider and model selection are configured in app.yaml.
 speech:
     # Default language/locale code used for voice selection when unspecified.
+    # @title Voice language
+    # @description Default language tag for speech, such as en-US.
     voice_language_code: "en-US"
     # When true, duplicates accent voice tags into delivery direction so accents
     # remain clearly pronounced without altering the transcript text.
+    # @title Preserve accents
+    # @description Include character accent directions when synthesizing speech.
     accent_augmentation: true
     # When true, duplicates gender voice tags into delivery direction so character
     # gender remains consistent without altering the transcript text.
+    # @title Voice gender direction
+    # @description Include character gender directions when synthesizing speech.
     gender_augmentation: true
     # When true, synthesizes scene narration using the speech provider.
     narration_voicing: false

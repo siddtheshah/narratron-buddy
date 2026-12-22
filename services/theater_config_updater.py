@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, TypeAdapter, ValidationError
@@ -15,6 +14,7 @@ from providers.text_response_provider import (
     TextResponseRequest,
     parse_and_validate_structured_response,
 )
+from utils.config_loader import THEATER_DEFAULT_PATH, get_theater_default_config
 
 MAX_PROMPT_LENGTH = 2000
 MAX_CONFIG_YAML_LENGTH = 65_536
@@ -226,7 +226,7 @@ class TheaterConfigUpdateResult(BaseModel):
     changed: bool
 
 
-def _parse_yaml_mapping(raw_yaml: str, *, allow_empty: bool = False) -> dict[str, JsonValue]:
+def parse_theater_config_yaml(raw_yaml: str, *, allow_empty: bool = False) -> dict[str, JsonValue]:
     try:
         loaded = yaml.safe_load(raw_yaml)
     except yaml.YAMLError as exc:
@@ -394,11 +394,17 @@ def diff_config_mappings(
 
 def load_reference_config_yaml() -> str:
     """Load the commented default theater.yaml reference from the repository root."""
-    root_dir = Path(__file__).resolve().parent.parent
-    for candidate in (root_dir / "example_theater" / "theater.yaml", root_dir / "theater_default.yaml"):
-        if candidate.is_file():
-            return candidate.read_text(encoding="utf-8")
-    return ""
+    if not THEATER_DEFAULT_PATH.is_file():
+        return ""
+    reference = THEATER_DEFAULT_PATH.read_text(encoding="utf-8")
+    defaults = parse_theater_config_yaml(reference)
+    example_only = {
+        key: value for key, value in get_theater_default_config().items()
+        if key not in defaults and key in TheaterConfigSchema.model_fields
+    }
+    if example_only:
+        reference += "\n# Optional settings from the example package.\n" + yaml.safe_dump(example_only, sort_keys=False)
+    return reference
 
 
 class TheaterConfigUpdater:
@@ -419,7 +425,7 @@ class TheaterConfigUpdater:
         if len(prompt_text) > MAX_PROMPT_LENGTH:
             raise TheaterConfigUpdateError(f"Configuration update request must be at most {MAX_PROMPT_LENGTH} characters.")
 
-        current_config = _parse_yaml_mapping(current_yaml, allow_empty=True)
+        current_config = parse_theater_config_yaml(current_yaml, allow_empty=True)
         system_instruction = (
             "You update Narratron theater.yaml configuration files from a theater owner's natural-language request.\n"
             "Rules:\n"
@@ -456,7 +462,7 @@ class TheaterConfigUpdater:
                 parse_and_validate_structured_response(TheaterConfigLLMResponse, response.text)
             )
 
-        updated_raw = _parse_yaml_mapping(proposal.updated_yaml, allow_empty=False)
+        updated_raw = parse_theater_config_yaml(proposal.updated_yaml)
         validated_config = validate_theater_config_mapping(updated_raw, previous=current_config)
         changes = diff_config_mappings(current_config, validated_config)
         formatted_yaml = yaml.safe_dump(validated_config, default_flow_style=False, sort_keys=False)
