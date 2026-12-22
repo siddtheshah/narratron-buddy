@@ -102,16 +102,7 @@ struct TheaterWorkspaceView: View {
             CommandComposerSheet(store: store)
         }
         .sheet(isPresented: $showConfigSheet) {
-            TheaterConfigAssistantSheet(
-                store: store,
-                onBeforeSubmit: {
-                    if voiceController.isSessionOpen {
-                        voiceController.endVoiceSession(reason: "config_update")
-                    }
-                }
-            ) { _ in
-                Task { await sessionStore.refreshCreditBalance() }
-            }
+            TheaterSettingsSheet(apiClient: store.apiClient, theaterID: store.theaterID)
         }
         .sheet(isPresented: $showMirroringSheet) {
             MirroringAndAudioSheet(
@@ -317,7 +308,7 @@ struct TheaterWorkspaceView: View {
                     Task { await store.loadPlaylists() }
                 },
                 onOpenCommand: { openCommandComposerIfConsented() },
-                onOpenConfig: { openConfigAssistantIfConsented() },
+                onOpenConfig: { showConfigSheet = true },
                 onPreviewClip: { showClipPreview = true }
             )
         case .watch:
@@ -550,12 +541,6 @@ struct TheaterWorkspaceView: View {
     private func openCommandComposerIfConsented() {
         if store.requireAIDataSharingConsent(for: .typedDirection) {
             showCommandSheet = true
-        }
-    }
-
-    private func openConfigAssistantIfConsented() {
-        if store.requireAIDataSharingConsent(for: .configUpdate) {
-            showConfigSheet = true
         }
     }
 

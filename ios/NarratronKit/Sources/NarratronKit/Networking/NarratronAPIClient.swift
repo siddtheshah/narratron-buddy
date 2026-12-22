@@ -299,6 +299,36 @@ public actor NarratronAPIClient {
         )
     }
 
+    public func fetchTheaterSettings(theaterID: String) async throws -> [TheaterSetting] {
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(method: "GET", path: "/api/theaters/\(encodedID)/config/settings")
+    }
+
+    public func saveTheaterSetting(
+        theaterID: String,
+        setting: TheaterSetting,
+        value: JSONValue
+    ) async throws -> TheaterSetting {
+        struct Body: Encodable {
+            let path: String
+            let value: JSONValue
+            let previousValue: JSONValue
+
+            enum CodingKeys: String, CodingKey {
+                case path, value
+                case previousValue = "previous_value"
+            }
+        }
+
+        let encodedID = encodePathSegment(theaterID)
+        return try await send(
+            method: "PATCH",
+            path: "/api/theaters/\(encodedID)/config/settings",
+            body: Body(path: setting.path, value: value, previousValue: setting.value),
+            timeoutInterval: 45
+        )
+    }
+
     public func updateTheaterConfigNaturalLanguage(
         theaterID: String,
         prompt: String

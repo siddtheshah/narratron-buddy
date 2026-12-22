@@ -6,6 +6,7 @@ from components.theater_manager import TheaterManager
 
 _APP_CONFIG_CACHE: Dict[str, Any] | None = None
 _THEATER_DEFAULT_CACHE: Dict[str, Any] | None = None
+THEATER_DEFAULT_PATH = Path(__file__).resolve().parent.parent / "theater_default.yaml"
 
 def deep_merge(target: Dict[str, Any], source: Dict[str, Any]) -> Dict[str, Any]:
     """Recursively merge dictionary source into target."""
@@ -38,23 +39,23 @@ def get_app_config(config_filename: str = "app.yaml") -> Dict[str, Any]:
     return config_data
 
 def get_theater_default_config() -> Dict[str, Any]:
-    """Loads default configuration for theater sessions from example_theater/theater.yaml or theater_default.yaml."""
+    """Load the canonical theater defaults and apply the example theater's overrides."""
     global _THEATER_DEFAULT_CACHE
     if _THEATER_DEFAULT_CACHE is not None:
         return deepcopy(_THEATER_DEFAULT_CACHE)
 
-    root_dir = Path(__file__).parent.parent.resolve()
-    config_path = root_dir / "example_theater" / "theater.yaml"
-    if not config_path.exists():
-        config_path = root_dir / "theater_default.yaml"
-
     config_data = {}
-    if config_path.exists():
-        try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                config_data = yaml.safe_load(f) or {}
-        except Exception as e:
-            print(f"[config_loader] Warning: Failed to load {config_path}: {e}")
+    example_path = THEATER_DEFAULT_PATH.parent / "example_theater" / "theater.yaml"
+    for config_path in (THEATER_DEFAULT_PATH, example_path):
+        if config_path.is_file():
+            try:
+                with config_path.open(encoding="utf-8") as stream:
+                    loaded = yaml.safe_load(stream) or {}
+                if type(loaded) is not dict:
+                    raise ValueError("Expected a YAML mapping.")
+                deep_merge(config_data, loaded)
+            except (OSError, UnicodeError, ValueError, yaml.YAMLError) as error:
+                print(f"[config_loader] Warning: Failed to load {config_path}: {error}")
 
     _THEATER_DEFAULT_CACHE = config_data
     return deepcopy(config_data)

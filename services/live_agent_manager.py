@@ -1625,6 +1625,7 @@ class LiveAgentSessionManager:
 
         logger.info(f"[LiveAgentSessionManager] Creating new LiveAgentSession for theater_id={theater_id}")
 
+        self.canvas_state_service.apply_pending_package_reload(theater_id)
         canvas_mgr = self.canvas_state_service.get(theater_id)
 
         theater_config = get_theater_config(theater_id, theater_manager=self.theater_manager)

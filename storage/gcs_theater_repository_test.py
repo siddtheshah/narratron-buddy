@@ -12,6 +12,25 @@ from absl.testing import flagsaver
 from storage.gcs_theater_repository import GCSTheaterRepository
 
 
+def test_cloud_config_edit_uploads_only_yaml_with_generation_check(tmp_path: Path) -> None:
+    bucket = MagicMock(spec=storage.Bucket)
+    original = MagicMock(spec=storage.Blob, generation=42)
+    original.download_as_text.return_value = "visuals: {style: watercolor}\n"
+    bucket.get_blob.return_value = original
+    repository = GCSTheaterRepository(tmp_path, bucket)
+
+    repository.update_theater_config("quest", lambda text: text.replace("watercolor", "ink"))
+
+    name = "theaters/quest/theater.yaml"
+    bucket.get_blob.assert_called_once_with(name)
+    original.download_as_text.assert_called_once_with(if_generation_match=42)
+    bucket.blob.assert_called_once_with(name)
+    bucket.blob.return_value.upload_from_string.assert_called_once_with(
+        "visuals: {style: ink}\n", content_type="application/yaml", if_generation_match=42,
+    )
+    bucket.list_blobs.assert_not_called()
+
+
 @pytest.mark.parametrize("fail_upload", [False, True])
 def test_cloud_editor_save_uploads_changes_and_prunes_removed_assets(tmp_path: Path, fail_upload: bool) -> None:
     checkout = tmp_path / "checkout"

@@ -166,7 +166,7 @@ def test_nl_config_applies_saves_reloads_and_bills_credits(tmp_path: Path) -> No
         assert saved_disk["visuals"]["cycle_length"] == 12
         mock_stop.assert_called_once_with("nl_theater")
         mock_reload.assert_called_once_with("nl_theater")
-        mock_export.assert_awaited_once_with("nl_theater")
+        mock_export.assert_awaited_once_with("nl_theater", lock_held=True)
 
         refreshed_user = db.get_user_by_id(int(owner["id"]))
         assert refreshed_user is not None

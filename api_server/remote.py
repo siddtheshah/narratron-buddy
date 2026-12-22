@@ -168,7 +168,6 @@ def get_remote_status(theater_id: str, request: Request, response: Response) -> 
     deployment = object_registry.db.get_deployment(theater_id)
     state = object_registry.canvas_states.get(theater_id)
     session = object_registry.live_agent_manager.get_session(theater_id)
-    theater = object_registry.theater_manager.get_theater(theater_id)
     user_id = user.get("id")
     is_owner = bool(deployment and user_id and user_id == deployment.get("user_id"))
     active_orator_id = deployment.get("active_orator_id") if deployment else None
@@ -182,9 +181,7 @@ def get_remote_status(theater_id: str, request: Request, response: Response) -> 
         pinned=state.visual.pinned,
         music_pinned=state.audio.pinned,
         viewer_collab_enabled=state.ui.viewer_collab_enabled,
-        is_adventure_mode=bool(
-            theater and theater.config.get("story_planning", {}).get("adventure_mode", False)
-        ),
+        is_adventure_mode=state.story.adventure_mode,
         preview_url=state.visual.preview_image_url(),
         game_state=state.game.payload(),
         music=RemoteMusicStatus(

@@ -327,6 +327,40 @@ struct NarratronAPIClientTests {
         #expect(abs(expiration.timeIntervalSince1970 - 1_795_889_130.123) < 0.01)
     }
 
+    @Test("Theater settings are searchable and a save sends one setting")
+    func searchesAndSavesTheaterSettings() async throws {
+        let transport = StubHTTPTransport()
+        let client = NarratronAPIClient(transport: transport, tokenStore: InMemoryTokenStore())
+        await client.setToken("tok_owner")
+        let entry = """
+        {"path":"animation.forced_technique","title":"Animation technique","group":"Animation",
+         "kind":"choice","description":"Choose an animation style.","choices":["layered","video"],"value":null}
+        """
+        transport.handler = { request in
+            let url = try #require(request.url)
+            #expect(url.path == "/api/theaters/my_stage/config/settings")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok_owner")
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            if request.httpMethod == "GET" {
+                return (Data("[\(entry)]".utf8), response)
+            }
+            #expect(request.httpMethod == "PATCH")
+            let body = try JSONDecoder().decode([String: JSONValue].self, from: #require(request.httpBody))
+            #expect(body == ["path": .string("animation.forced_technique"), "value": .string("video"), "previous_value": .null])
+            let updated = entry.replacingOccurrences(of: "null", with: "\"video\"")
+            return (Data(updated.utf8), response)
+        }
+
+        let settings = try await client.fetchTheaterSettings(theaterID: "my_stage")
+        let setting = try #require(settings.first)
+        #expect(setting.matches("forced animation"))
+        #expect(setting.matches("animation.forced_technique"))
+        #expect(!setting.matches("animation music"))
+        #expect(setting.value == .null)
+        let saved = try await client.saveTheaterSetting(theaterID: "my_stage", setting: setting, value: .string("video"))
+        #expect(saved.value == .string("video"))
+    }
+
     @Test("Natural-language theater config update posts prompt and decodes diff and credits")
     func updatesTheaterConfigNaturalLanguage() async throws {
         let transport = StubHTTPTransport()

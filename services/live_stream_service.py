@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -12,6 +13,7 @@ from google.genai import types
 from components.canvas_state import CanvasStateManager
 from components.reference_manager import ReferenceManager
 from services.audio_codecs import LiveAudioDecoder
+from services.theater_checkout import checkout_locks
 
 if TYPE_CHECKING:
     from components.canvas.audio_state import AudioState
@@ -109,9 +111,8 @@ async def handle_live_websocket_connection(
     """Handles WebSocket attachment and upstream audio/text/image frames forwarding to LiveAgentSession."""
     await websocket.accept()
 
-    agent_session = live_agent_manager.get_or_create_session(
-        theater_id=theater_id,
-    )
+    async with checkout_locks.setdefault(theater_id, asyncio.Lock()):
+        agent_session = live_agent_manager.get_or_create_session(theater_id=theater_id)
 
     await agent_session.add_websocket(websocket, user_id=user_id)
     # The endpoint admitted this socket only for the active baton holder. Baton

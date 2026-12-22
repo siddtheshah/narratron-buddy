@@ -1,5 +1,6 @@
 """FastAPI application combining Narratron Web Viewer and Bidi Agent WebSocket."""
 
+import asyncio
 import logging
 from pathlib import Path
 import sys
@@ -13,6 +14,7 @@ import uvicorn
 
 import object_registry
 from services.live_stream_service import handle_live_websocket_connection
+from services.theater_checkout import checkout_locks
 from api_server import (
     app,
     get_current_user_async,
@@ -174,11 +176,12 @@ async def start_agent_endpoint(
                 "agent_running": False,
             },
         )
-    agent_session = object_registry.live_agent_manager.get_or_create_session(
-        theater_id=theater_id,
-        use_in_memory_artifacts=use_in_memory_artifacts,
-    )
-    agent_session.summon()
+    async with checkout_locks.setdefault(theater_id, asyncio.Lock()):
+        agent_session = object_registry.live_agent_manager.get_or_create_session(
+            theater_id=theater_id,
+            use_in_memory_artifacts=use_in_memory_artifacts,
+        )
+        agent_session.summon()
     return {
         "status": agent_session.status,
         "theater_id": theater_id,

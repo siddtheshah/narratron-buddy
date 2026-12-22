@@ -679,203 +679,253 @@ struct BlockedUsersSheet: View {
     }
 }
 
-/// Natural-language theater.yaml configuration assistant for theater owners.
-struct TheaterConfigAssistantSheet: View {
-    @Bindable var store: TheaterRemoteStore
-    var onBeforeSubmit: (() -> Void)? = nil
-    let onCreditsUpdated: (Double) -> Void
+struct TheaterSettingsSheet: View {
+    let apiClient: NarratronAPIClient
+    let theaterID: String
+
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var searchFocused: Bool
+    @State private var query = ""
+    @State private var settings: [TheaterSetting] = []
+    @State private var drafts: [String: String] = [:]
+    @State private var pendingValues: [String: JSONValue] = [:]
+    @State private var saveMessages: [String: String] = [:]
+    @State private var saved: Set<String> = []
+    @State private var isLoading = true
+    @State private var loadError: String?
 
-    @State private var promptText = ""
-    @State private var isUpdating = false
-    @State private var errorMessage: String?
-    @State private var lastResult: TheaterConfigUpdateResponse?
-    @State private var showRawYAML = false
+    private var matchingSettings: [TheaterSetting] {
+        settings.filter { $0.matches(query) }
+    }
 
-    private let examplePrompts: [String] = [
-        "Switch visuals to gothic watercolor and cycle every 12 seconds",
-        "Enable character voicing and narration voicing",
-        "Turn off AI image generation and make the narrator more serious",
-    ]
-
-    private var trimmedPrompt: String {
-        promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var matchingGroups: [String] {
+        var groups: Set<String> = []
+        return matchingSettings.map(\.group).filter { groups.insert($0).inserted }
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Describe the settings you want to change")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(NarratronTheme.textPrimary)
-                        Text("Uses AI to update, validate, and save theater.yaml (0.1 credits when changes are saved). The agent is stopped and restarted automatically to apply changes.")
-                            .font(.caption)
-                            .foregroundStyle(NarratronTheme.textMuted)
+            VStack(spacing: 0) {
+                searchField
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                if isLoading {
+                    ProgressView("Loading settings…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let loadError {
+                    ContentUnavailableView {
+                        Label("Couldn’t Load Settings", systemImage: "exclamationmark.circle")
+                    } description: {
+                        Text(loadError)
+                    } actions: {
+                        Button("Retry") { Task { await loadSettings() } }
                     }
-
-                    TextEditor(text: $promptText)
-                        .frame(minHeight: 110)
-                        .padding(8)
-                        .scrollContentBackground(.hidden)
-                        .background(NarratronTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(NarratronTheme.border, lineWidth: 1)
-                        )
-                        .disabled(isUpdating)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Examples")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(NarratronTheme.textMuted)
-                        ForEach(examplePrompts, id: \.self) { sample in
-                            Button {
-                                promptText = sample
-                            } label: {
-                                Text(sample)
-                                    .font(.caption)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .background(NarratronTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .stroke(NarratronTheme.border, lineWidth: 1)
-                                    )
+                } else if matchingSettings.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            ForEach(matchingGroups, id: \.self) { group in
+                                Text(group)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(NarratronTheme.goldAccent)
+                                    .accessibilityAddTraits(.isHeader)
+                                    .padding(.top, 6)
+                                ForEach(matchingSettings.filter { $0.group == group }) { setting in
+                                    settingRow(setting)
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(NarratronTheme.textPrimary)
-                            .disabled(isUpdating)
-                        }
-                    }
-
-                    Button {
-                        Task { await submitUpdate() }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if isUpdating {
-                                ProgressView()
-                                    .tint(.black)
-                            } else {
-                                Image(systemName: "wand.and.stars")
-                            }
-                            Text(isUpdating ? "Updating & Restarting…" : "Update & Save Config")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(NarratronTheme.goldAccent)
-                    .foregroundStyle(.black)
-                    .disabled(isUpdating || trimmedPrompt.isEmpty)
-
-                    if let errorMessage {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(NarratronTheme.dangerAccent)
-                            Text(errorMessage)
+                            Text("Agent settings take effect the next time the agent starts.")
                                 .font(.footnote)
-                                .foregroundStyle(NarratronTheme.dangerAccent)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .foregroundStyle(NarratronTheme.textMuted)
+                                .padding(.top, 6)
                         }
-                        .narratronCard(borderColor: NarratronTheme.dangerAccent.opacity(0.45))
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 18)
                     }
-
-                    if let result = lastResult {
-                        resultCard(result)
-                    }
+                    .scrollDismissesKeyboard(.interactively)
                 }
-                .padding(16)
             }
             .background(NarratronTheme.backgroundGradient)
-            .navigationTitle("Theater Config")
+            .navigationTitle("Theater Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
+                        .disabled(!pendingValues.isEmpty)
                 }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func resultCard(_ result: TheaterConfigUpdateResponse) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: result.changed ? "checkmark.circle.fill" : "info.circle.fill")
-                    .foregroundStyle(result.changed ? NarratronTheme.collabAccent : NarratronTheme.goldAccent)
-                Text(result.changed ? "Saved to Theater" : "No Changes Needed")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(NarratronTheme.textPrimary)
-                Spacer()
-                if result.creditsCharged > 0 {
-                    Text("-\(result.creditsCharged.formatted(.number.precision(.fractionLength(0...2)))) cr")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(NarratronTheme.textMuted)
-                }
-            }
-
-            Text(result.summary)
-                .font(.footnote)
-                .foregroundStyle(NarratronTheme.textPrimary)
-
-            if !result.changes.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(result.changes) { change in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(change.path)
-                                .font(.caption.monospaced().weight(.semibold))
-                                .foregroundStyle(NarratronTheme.goldAccent)
-                            Text("\(change.oldValue?.displayString ?? "unset") → \(change.newValue?.displayString ?? "removed")")
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(NarratronTheme.textMuted)
-                                .lineLimit(3)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                        .background(NarratronTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8))
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Reload settings", systemImage: "arrow.clockwise") {
+                        Task { await loadSettings() }
                     }
+                    .disabled(isLoading || !pendingValues.isEmpty)
                 }
             }
-
-            DisclosureGroup("View Saved YAML", isExpanded: $showRawYAML) {
-                ScrollView(.horizontal, showsIndicators: true) {
-                    Text(result.configYAML)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(NarratronTheme.textMuted)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 6)
-                }
-            }
-            .font(.caption.weight(.semibold))
-            .tint(NarratronTheme.goldAccent)
+            .task { await loadSettings() }
         }
-        .narratronCard(
-            borderColor: (result.changed ? NarratronTheme.collabAccent : NarratronTheme.goldAccent).opacity(0.45)
-        )
+        .interactiveDismissDisabled(!pendingValues.isEmpty)
     }
 
-    private func submitUpdate() async {
-        guard !trimmedPrompt.isEmpty, !isUpdating else { return }
-        isUpdating = true
-        errorMessage = nil
-        onBeforeSubmit?()
-        defer { isUpdating = false }
-        do {
-            if let response = try await store.updateTheaterConfig(prompt: trimmedPrompt) {
-                lastResult = response
-                if response.changed {
-                    promptText = ""
-                    onCreditsUpdated(response.credits)
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(NarratronTheme.textMuted)
+                .accessibilityHidden(true)
+            TextField("Search settings", text: $query)
+                .focused($searchFocused)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { searchFocused = false }
+            if !query.isEmpty {
+                Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(NarratronTheme.textMuted)
+            }
+        }
+        .padding(12)
+        .background(NarratronTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(NarratronTheme.border))
+    }
+
+    private func settingRow(_ setting: TheaterSetting) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if setting.kind == .toggle {
+                Toggle(isOn: Binding(
+                    get: { (pendingValues[setting.id] ?? setting.value) == .bool(true) },
+                    set: { save(setting, value: .bool($0)) }
+                )) {
+                    rowLabel(setting)
+                }
+                .tint(NarratronTheme.collabAccent)
+                .disabled(pendingValues[setting.id] != nil)
+            } else {
+                rowLabel(setting)
+                if setting.kind == .choice {
+                    Menu {
+                        Button("Automatic") { save(setting, value: .null) }
+                        ForEach(setting.choices, id: \.self) { choice in
+                            Button(choice.capitalized) { save(setting, value: .string(choice)) }
+                        }
+                    } label: {
+                        let value = pendingValues[setting.id] ?? setting.value
+                        Label(value == .null ? "Automatic" : value.displayString.capitalized, systemImage: "chevron.up.chevron.down")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .accessibilityLabel("\(setting.title) selection")
+                    .disabled(pendingValues[setting.id] != nil)
+                } else {
+                    editor(setting)
                 }
             }
+            if pendingValues[setting.id] != nil {
+                ProgressView("Saving…")
+                    .font(.caption)
+            } else if let message = saveMessages[setting.id] {
+                Label(message, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(NarratronTheme.dangerAccent)
+            } else if saved.contains(setting.id) {
+                Label("Saved", systemImage: "checkmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(NarratronTheme.collabAccent)
+            }
+        }
+        .narratronCard()
+    }
+
+    private func rowLabel(_ setting: TheaterSetting) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(setting.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(NarratronTheme.textPrimary)
+            if !setting.description.isEmpty {
+                Text(setting.description)
+                    .font(.footnote)
+                    .foregroundStyle(NarratronTheme.textMuted)
+            }
+        }
+    }
+
+    private func editor(_ setting: TheaterSetting) -> some View {
+        let original = editorText(setting.value)
+        let draft = Binding(
+            get: { drafts[setting.id] ?? original },
+            set: { drafts[setting.id] = $0 }
+        )
+        return HStack(alignment: .bottom, spacing: 10) {
+            TextField(setting.kind == .number ? "Value" : setting.title, text: draft, axis: .vertical)
+                .lineLimit(setting.kind == .multiline ? 3...6 : 1...3)
+                .keyboardType(setting.kind == .number ? .decimalPad : .default)
+                .accessibilityLabel(setting.title)
+                .padding(9)
+                .background(NarratronTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(NarratronTheme.border))
+            Button("Save") {
+                if setting.kind == .number {
+                    let separator = Locale.current.decimalSeparator ?? "."
+                    let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let number = Double(text.replacingOccurrences(of: separator, with: ".")), number.isFinite else {
+                        saveMessages[setting.id] = "Enter a number."
+                        return
+                    }
+                    save(setting, value: .number(number))
+                } else {
+                    save(setting, value: .string(draft.wrappedValue))
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(NarratronTheme.goldAccent)
+            .foregroundStyle(.black)
+            .accessibilityLabel("Save \(setting.title)")
+            .disabled(draft.wrappedValue == original)
+        }
+        .disabled(pendingValues[setting.id] != nil)
+    }
+
+    private func editorText(_ value: JSONValue) -> String {
+        switch value {
+        case .null:
+            return ""
+        case .number(let number):
+            let raw = String(number)
+            let text = raw.hasSuffix(".0") ? String(raw.dropLast(2)) : raw
+            return text.replacingOccurrences(of: ".", with: Locale.current.decimalSeparator ?? ".")
+        default:
+            return value.displayString
+        }
+    }
+
+    private func loadSettings() async {
+        isLoading = true
+        loadError = nil
+        defer { isLoading = false }
+        do {
+            settings = try await apiClient.fetchTheaterSettings(theaterID: theaterID)
+            saveMessages = [:]
+            saved = []
         } catch {
-            errorMessage = error.localizedDescription
+            loadError = error.localizedDescription
+        }
+    }
+
+    private func save(_ setting: TheaterSetting, value: JSONValue) {
+        guard pendingValues[setting.id] == nil else { return }
+        pendingValues[setting.id] = value
+        saveMessages[setting.id] = nil
+        saved.remove(setting.id)
+        Task {
+            defer { pendingValues[setting.id] = nil }
+            do {
+                let updated = try await apiClient.saveTheaterSetting(theaterID: theaterID, setting: setting, value: value)
+                if let index = settings.firstIndex(where: { $0.id == updated.id }) {
+                    settings[index] = updated
+                }
+                drafts[setting.id] = nil
+                saved.insert(setting.id)
+            } catch {
+                saveMessages[setting.id] = error.localizedDescription
+            }
         }
     }
 }

@@ -27,6 +27,7 @@ class CanvasStateService:
         self.text_beautifier = text_beautifier
         self.user_stamp_resolver = user_stamp_resolver
         self.states: dict[str, CanvasStateManager] = {}
+        self.pending_package_reloads: set[str] = set()
 
     def get(self, theater_id: str) -> CanvasStateManager:
         if not theater_id or not theater_id.strip():
@@ -48,6 +49,16 @@ class CanvasStateService:
         state = self.states.get(theater_id)
         if state is not None:
             state.reload_package()
+        self.pending_package_reloads.discard(theater_id)
+
+    def schedule_package_reload(self, theater_id: str) -> None:
+        """Keep existing agent references valid until a new session is created."""
+        if theater_id in self.states:
+            self.pending_package_reloads.add(theater_id)
+
+    def apply_pending_package_reload(self, theater_id: str) -> None:
+        if theater_id in self.pending_package_reloads:
+            self.reload_package(theater_id)
 
     def persist(self, theater_id: str) -> None:
         """Flush an active canvas without starting a session for an unfinished package."""
@@ -57,4 +68,5 @@ class CanvasStateService:
 
     def evict(self, theater_id: str) -> bool:
         """Evict cached canvas state for a theater."""
+        self.pending_package_reloads.discard(theater_id)
         return self.states.pop(theater_id, None) is not None
