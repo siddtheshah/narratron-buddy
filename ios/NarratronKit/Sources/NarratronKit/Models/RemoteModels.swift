@@ -73,6 +73,98 @@ public struct RemoteAvatarStatus: Codable, Equatable, Sendable {
     }
 }
 
+public struct RemoteDiceResult: Codable, Equatable, Sendable {
+    public let tier: String?
+    public let notation: String?
+    public let total: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tier
+        case notation
+        case total
+    }
+
+    public init(tier: String? = nil, notation: String? = nil, total: String? = nil) {
+        self.tier = tier
+        self.notation = notation
+        self.total = total
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tier = try c.decodeIfPresent(String.self, forKey: .tier)
+        notation = try c.decodeIfPresent(String.self, forKey: .notation)
+        if let str = try? c.decodeIfPresent(String.self, forKey: .total) {
+            total = str
+        } else if let num = try? c.decodeIfPresent(Int.self, forKey: .total) {
+            total = String(num)
+        } else if let dbl = try? c.decodeIfPresent(Double.self, forKey: .total) {
+            total = String(dbl)
+        } else {
+            total = nil
+        }
+    }
+}
+
+public struct RemoteToolActivity: Codable, Equatable, Sendable {
+    public var imageGenerating: Bool
+    public var animationGenerating: Bool
+    public var userActionProcessing: Bool
+    public var musicGenerating: Bool
+    public var soundEffectGenerating: Bool
+    public var diceRolling: Bool
+    public var referenceGenerating: Bool
+    public var liveReady: Bool
+    public var diceResult: RemoteDiceResult?
+
+    enum CodingKeys: String, CodingKey {
+        case imageGenerating = "image_generating"
+        case animationGenerating = "animation_generating"
+        case userActionProcessing = "user_action_processing"
+        case musicGenerating = "music_generating"
+        case soundEffectGenerating = "sound_effect_generating"
+        case diceRolling = "dice_rolling"
+        case referenceGenerating = "reference_generating"
+        case liveReady = "live_ready"
+        case diceResult = "dice_result"
+    }
+
+    public init(
+        imageGenerating: Bool = false,
+        animationGenerating: Bool = false,
+        userActionProcessing: Bool = false,
+        musicGenerating: Bool = false,
+        soundEffectGenerating: Bool = false,
+        diceRolling: Bool = false,
+        referenceGenerating: Bool = false,
+        liveReady: Bool = false,
+        diceResult: RemoteDiceResult? = nil
+    ) {
+        self.imageGenerating = imageGenerating
+        self.animationGenerating = animationGenerating
+        self.userActionProcessing = userActionProcessing
+        self.musicGenerating = musicGenerating
+        self.soundEffectGenerating = soundEffectGenerating
+        self.diceRolling = diceRolling
+        self.referenceGenerating = referenceGenerating
+        self.liveReady = liveReady
+        self.diceResult = diceResult
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        imageGenerating = try c.decodeIfPresent(Bool.self, forKey: .imageGenerating) ?? false
+        animationGenerating = try c.decodeIfPresent(Bool.self, forKey: .animationGenerating) ?? false
+        userActionProcessing = try c.decodeIfPresent(Bool.self, forKey: .userActionProcessing) ?? false
+        musicGenerating = try c.decodeIfPresent(Bool.self, forKey: .musicGenerating) ?? false
+        soundEffectGenerating = try c.decodeIfPresent(Bool.self, forKey: .soundEffectGenerating) ?? false
+        diceRolling = try c.decodeIfPresent(Bool.self, forKey: .diceRolling) ?? false
+        referenceGenerating = try c.decodeIfPresent(Bool.self, forKey: .referenceGenerating) ?? false
+        liveReady = try c.decodeIfPresent(Bool.self, forKey: .liveReady) ?? false
+        diceResult = try c.decodeIfPresent(RemoteDiceResult.self, forKey: .diceResult)
+    }
+}
+
 public struct RemoteStatus: Codable, Equatable, Sendable {
     public let theaterID: String
     public let joinKey: String?
@@ -87,6 +179,7 @@ public struct RemoteStatus: Codable, Equatable, Sendable {
     public let committedSceneSpeechGeneration: Int
     public let agentThought: RemoteAgentThought
     public let avatar: RemoteAvatarStatus
+    public let toolActivity: RemoteToolActivity
     public let isContributor: Bool
     public let isOwner: Bool
     public let isOrator: Bool
@@ -105,6 +198,7 @@ public struct RemoteStatus: Codable, Equatable, Sendable {
         case committedSceneSpeechGeneration = "committed_scene_speech_generation"
         case agentThought = "agent_thought"
         case avatar
+        case toolActivity = "tool_activity"
         case isContributor = "is_contributor"
         case isOwner = "is_owner"
         case isOrator = "is_orator"
@@ -124,6 +218,7 @@ public struct RemoteStatus: Codable, Equatable, Sendable {
         committedSceneSpeechGeneration: Int = 0,
         agentThought: RemoteAgentThought = RemoteAgentThought(),
         avatar: RemoteAvatarStatus = RemoteAvatarStatus(),
+        toolActivity: RemoteToolActivity = RemoteToolActivity(),
         isContributor: Bool = false,
         isOwner: Bool = false,
         isOrator: Bool = false
@@ -141,6 +236,7 @@ public struct RemoteStatus: Codable, Equatable, Sendable {
         self.committedSceneSpeechGeneration = committedSceneSpeechGeneration
         self.agentThought = agentThought
         self.avatar = avatar
+        self.toolActivity = toolActivity
         self.isContributor = isContributor
         self.isOwner = isOwner
         self.isOrator = isOrator
@@ -162,6 +258,7 @@ public struct RemoteStatus: Codable, Equatable, Sendable {
         committedSceneSpeechGeneration = try c.decodeIfPresent(Int.self, forKey: .committedSceneSpeechGeneration) ?? 0
         agentThought = try c.decodeIfPresent(RemoteAgentThought.self, forKey: .agentThought) ?? RemoteAgentThought()
         avatar = try c.decodeIfPresent(RemoteAvatarStatus.self, forKey: .avatar) ?? RemoteAvatarStatus()
+        toolActivity = try c.decodeIfPresent(RemoteToolActivity.self, forKey: .toolActivity) ?? RemoteToolActivity()
         isContributor = try c.decodeIfPresent(Bool.self, forKey: .isContributor) ?? false
         isOwner = try c.decodeIfPresent(Bool.self, forKey: .isOwner) ?? false
         isOrator = try c.decodeIfPresent(Bool.self, forKey: .isOrator) ?? false
@@ -181,6 +278,7 @@ public struct RemoteStatus: Codable, Equatable, Sendable {
         try c.encode(committedSceneSpeechGeneration, forKey: .committedSceneSpeechGeneration)
         try c.encode(agentThought, forKey: .agentThought)
         try c.encode(avatar, forKey: .avatar)
+        try c.encode(toolActivity, forKey: .toolActivity)
         try c.encode(isContributor, forKey: .isContributor)
         try c.encode(isOwner, forKey: .isOwner)
         try c.encode(isOrator, forKey: .isOrator)

@@ -34,6 +34,17 @@ def remote_services(tmp_path: Path) -> Iterator[tuple[TestClient, MagicMock, Mag
     state.tool_response.current_agent_thought = ""
     state.tool_response.current_agent_thought_time = 0.0
     state.tool_response.agent_thought_highlighted = False
+    state.tool_response.activity_payload.return_value = {
+        "image_generating": False,
+        "animation_generating": False,
+        "user_action_processing": False,
+        "music_generating": False,
+        "sound_effect_generating": False,
+        "dice_rolling": False,
+        "reference_generating": False,
+        "live_ready": False,
+        "dice_result": None,
+    }
     state.avatar.payload.return_value = {
         "enabled": False,
         "package": "",
@@ -146,6 +157,17 @@ def test_remote_returns_state_for_active_orator(
             "action": None,
             "sequence": 0,
             "time": 0.0,
+        },
+        "tool_activity": {
+            "image_generating": False,
+            "animation_generating": False,
+            "user_action_processing": False,
+            "music_generating": False,
+            "sound_effect_generating": False,
+            "dice_rolling": False,
+            "reference_generating": False,
+            "live_ready": False,
+            "dice_result": None,
         },
         "is_contributor": True,
         "is_owner": False,
@@ -389,6 +411,37 @@ def test_remote_returns_avatar_state(
         "action": "surprised",
         "sequence": 4,
         "time": 9876.5,
+    }
+
+
+def test_remote_returns_tool_activity(
+    remote_services: tuple[TestClient, MagicMock, MagicMock],
+) -> None:
+    client, _, _ = remote_services
+    state = object_registry.canvas_states.get("stage")
+    state.tool_response.activity_payload.return_value = {
+        "image_generating": True,
+        "animation_generating": False,
+        "user_action_processing": True,
+        "music_generating": False,
+        "sound_effect_generating": True,
+        "dice_rolling": True,
+        "reference_generating": False,
+        "live_ready": True,
+        "dice_result": {"tier": "high", "notation": "1d20+3", "total": 21},
+    }
+    response = client.get("/api/theaters/stage/remote")
+    assert response.status_code == 200
+    assert response.json()["tool_activity"] == {
+        "image_generating": True,
+        "animation_generating": False,
+        "user_action_processing": True,
+        "music_generating": False,
+        "sound_effect_generating": True,
+        "dice_rolling": True,
+        "reference_generating": False,
+        "live_ready": True,
+        "dice_result": {"tier": "high", "notation": "1d20+3", "total": 21},
     }
 
 

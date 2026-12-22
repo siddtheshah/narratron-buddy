@@ -3,7 +3,7 @@
 from fastapi import HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 import jinja2
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel, Field, JsonValue
 
 
 import object_registry
@@ -47,6 +47,24 @@ class RemoteAvatarStatus(BaseModel):
     time: float = 0.0
 
 
+class RemoteDiceResult(BaseModel):
+    tier: str | None = None
+    notation: str | None = None
+    total: int | float | str | None = None
+
+
+class RemoteToolActivity(BaseModel):
+    image_generating: bool = False
+    animation_generating: bool = False
+    user_action_processing: bool = False
+    music_generating: bool = False
+    sound_effect_generating: bool = False
+    dice_rolling: bool = False
+    reference_generating: bool = False
+    live_ready: bool = False
+    dice_result: RemoteDiceResult | None = None
+
+
 class RemoteStatus(BaseModel):
     theater_id: str
     agent_running: bool
@@ -59,8 +77,9 @@ class RemoteStatus(BaseModel):
     music: RemoteMusicStatus
     sound_effects: dict[str, JsonValue]
     committed_scene_speech_generation: int
-    agent_thought: RemoteAgentThought = RemoteAgentThought()
-    avatar: RemoteAvatarStatus = RemoteAvatarStatus()
+    agent_thought: RemoteAgentThought = Field(default_factory=RemoteAgentThought)
+    avatar: RemoteAvatarStatus = Field(default_factory=RemoteAvatarStatus)
+    tool_activity: RemoteToolActivity = Field(default_factory=RemoteToolActivity)
     is_contributor: bool = False
     is_owner: bool = False
     is_orator: bool = False
@@ -197,6 +216,7 @@ def get_remote_status(theater_id: str, request: Request, response: Response) -> 
             highlighted=state.tool_response.agent_thought_highlighted,
         ),
         avatar=RemoteAvatarStatus.model_validate(state.avatar.payload()),
+        tool_activity=RemoteToolActivity.model_validate(state.tool_response.activity_payload()),
         is_contributor=is_contributor(deployment, current_user=user),
         is_owner=is_owner,
         is_orator=is_orator,

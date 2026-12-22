@@ -76,6 +76,7 @@ public final class TheaterRemoteStore {
     public let aiConsentStore: AIDataSharingConsentStore
 
     public var status: RemoteStatus?
+    public var activeToolIndicators: [ToolActivityIndicator] = []
     public var batonState: BatonState?
     public var isConnected: Bool = false
     public var isBusy: Bool = false
@@ -120,6 +121,8 @@ public final class TheaterRemoteStore {
     private let clipSocket = ClipRecordingSocketClient()
 
     private var pollTask: Task<Void, Never>?
+    private var toolExpiryTask: Task<Void, Never>?
+    private var toolActivityTracker = ToolActivityTracker()
     private var batonTimerTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var canvasReconnectTask: Task<Void, Never>?
@@ -259,6 +262,7 @@ public final class TheaterRemoteStore {
         connectCanvasSocket()
         connectDoodleSocket()
         startPollingLoop()
+        startToolExpiryLoop()
     }
 
     public func stop() {
@@ -267,6 +271,10 @@ public final class TheaterRemoteStore {
         connectionID = UUID()
         pollTask?.cancel()
         pollTask = nil
+        toolExpiryTask?.cancel()
+        toolExpiryTask = nil
+        toolActivityTracker.reset()
+        activeToolIndicators = []
         stopBatonCountdown()
         canvasReconnectTask?.cancel()
         canvasReconnectTask = nil
@@ -301,6 +309,20 @@ public final class TheaterRemoteStore {
         }
     }
 
+    private func startToolExpiryLoop() {
+        toolExpiryTask?.cancel()
+        toolExpiryTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, self.isRunning else { break }
+                let updated = self.toolActivityTracker.update(with: nil)
+                if updated != self.activeToolIndicators {
+                    self.activeToolIndicators = updated
+                }
+            }
+        }
+    }
+
     public func refreshNow() async {
         let refreshConnection = connectionID
         do {
@@ -310,6 +332,7 @@ public final class TheaterRemoteStore {
             )
             guard connectionID == refreshConnection, !Task.isCancelled else { return }
             status = next
+            activeToolIndicators = toolActivityTracker.update(with: next.toolActivity)
             isConnected = true
             if let serverKey = next.joinKey, !serverKey.isEmpty {
                 joinKey = serverKey

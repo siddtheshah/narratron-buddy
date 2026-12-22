@@ -50,6 +50,9 @@ struct TheaterWorkspaceView: View {
 
             VStack(spacing: 0) {
                 statusHeaderBar
+                if store.selectedTab != .watch {
+                    ToolActivityTrayView(indicators: store.activeToolIndicators, style: .compactBar)
+                }
                 tabSelectorBar
                 activeTabContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

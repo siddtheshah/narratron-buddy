@@ -81,6 +81,10 @@ struct WatchTabView: View {
                 RoundedRectangle(cornerRadius: 12)
                     .stroke(NarratronTheme.border, lineWidth: 1)
             )
+            .overlay(alignment: .topLeading) {
+                ToolActivityTrayView(indicators: store.activeToolIndicators, style: .canvasOverlay)
+                    .padding(8)
+            }
             .contentShape(Rectangle())
             .onTapGesture {
                 if !isCasting { watchAudio.toggleMute() }

@@ -25,6 +25,7 @@
 		A10000010000000000000010 /* TheaterLobbyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000010 /* TheaterLobbyView.swift */; };
 		A10000010000000000000011 /* TheaterWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000011 /* TheaterWorkspaceView.swift */; };
 		A10000010000000000000012 /* WatchTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000012 /* WatchTab.swift */; };
+		A10000010000000000000019 /* ToolActivityTrayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000019 /* ToolActivityTrayView.swift */; };
 		A10000010000000000000013 /* NarratronKit in Frameworks */ = {isa = PBXBuildFile; productRef = D10000010000000000000001 /* NarratronKit */; };
 		A10000010000000000000014 /* NarratronWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010000000000000014 /* NarratronWidgetsBundle.swift */; };
 		A10000010000000000000015 /* NarratronKit in Frameworks */ = {isa = PBXBuildFile; productRef = D10000010000000000000002 /* NarratronKit */; };
@@ -77,6 +78,7 @@
 		B10000010000000000000010 /* TheaterLobbyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TheaterLobbyView.swift; sourceTree = "<group>"; };
 		B10000010000000000000011 /* TheaterWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TheaterWorkspaceView.swift; sourceTree = "<group>"; };
 		B10000010000000000000012 /* WatchTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchTab.swift; sourceTree = "<group>"; };
+		B10000010000000000000019 /* ToolActivityTrayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolActivityTrayView.swift; sourceTree = "<group>"; };
 		B10000010000000000000013 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B10000010000000000000014 /* NarratronWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NarratronWidgetsBundle.swift; sourceTree = "<group>"; };
 		B10000010000000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -171,6 +173,7 @@
 				B1000001000000000000000F /* SharedComponents.swift */,
 				B10000010000000000000010 /* TheaterLobbyView.swift */,
 				B10000010000000000000011 /* TheaterWorkspaceView.swift */,
+				B10000010000000000000019 /* ToolActivityTrayView.swift */,
 				B10000010000000000000012 /* WatchTab.swift */,
 			);
 			path = Views;
@@ -321,6 +324,7 @@
 				A1000001000000000000000F /* SharedComponents.swift in Sources */,
 				A10000010000000000000010 /* TheaterLobbyView.swift in Sources */,
 				A10000010000000000000011 /* TheaterWorkspaceView.swift in Sources */,
+				A10000010000000000000019 /* ToolActivityTrayView.swift in Sources */,
 				A10000010000000000000012 /* WatchTab.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
