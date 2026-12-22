@@ -43,10 +43,15 @@ public final class LiveVoiceController {
     private var activeTheaterID: String?
     private var activeEnvironment: ServerEnvironment = .production
     private var activeToken: String?
+    private struct CaptureState: Sendable {
+        var captureID: UUID?
+        var vad = VoiceActivityDetector()
+    }
+
     private var pendingStart: UUID?
     private var preparingToTransmit = false
     private var ownsAudioSession = false
-    private let capture = OSAllocatedUnfairLock(initialState: UUID?.none)
+    private let captureState = OSAllocatedUnfairLock(initialState: CaptureState())
     private let impactMedium = UIImpactFeedbackGenerator(style: .medium)
     private let impactLight = UIImpactFeedbackGenerator(style: .light)
 
@@ -173,9 +178,11 @@ public final class LiveVoiceController {
                 return
             }
         }
-        agentSocket.sendActivityStart(reason: reason)
         mode = .transmitting
-        capture.withLock { $0 = UUID() }
+        captureState.withLock {
+            $0.vad.reset()
+            $0.captureID = UUID()
+        }
         impactMedium.impactOccurred()
         onStateChanged?(mode)
     }
@@ -189,7 +196,7 @@ public final class LiveVoiceController {
         impactLight.impactOccurred()
 
         if isBackgroundVoiceArmed {
-            finishTransmission(reason: reason)
+            _ = finishTransmission(reason: reason)
             do {
                 try AVAudioApplication.shared.setInputMuted(true)
                 mode = .armedMuted
@@ -206,24 +213,30 @@ public final class LiveVoiceController {
     public func endVoiceSession(reason: String = "session_ended") {
         guard pendingStart != nil || mode != .inactive || isBackgroundVoiceArmed || ownsAudioSession else { return }
         let wasTransmitting = mode == .transmitting
-        if wasTransmitting { finishTransmission(reason: reason) }
+        let finishedSpeech = wasTransmitting ? finishTransmission(reason: reason) : false
         pendingStart = nil
         preparingToTransmit = false
         isBackgroundVoiceArmed = false
         mode = .inactive
         teardownAudioEngine()
-        agentSocket.disconnect(finishSending: wasTransmitting)
+        agentSocket.disconnect(finishSending: finishedSpeech)
         onStateChanged?(mode)
     }
 
-    private func finishTransmission(reason: String) {
-        capture.withLock { $0 = nil }
-        if let packets = try? opusEncoder?.flush() {
-            for packet in packets { agentSocket.sendOpusPacket(packet) }
+    private func finishTransmission(reason: String) -> Bool {
+        let wasSpeaking = captureState.withLock { state -> Bool in
+            state.captureID = nil
+            return state.vad.finish()
+        }
+        if wasSpeaking {
+            if let packets = try? opusEncoder?.flush() {
+                for packet in packets { agentSocket.sendOpusPacket(packet) }
+            }
+            agentSocket.sendActivityEnd(reason: reason)
         }
         opusEncoder?.reset()
-        agentSocket.sendActivityEnd(reason: reason)
         inputLevel = 0
+        return wasSpeaking
     }
 
     private func failVoiceSession(_ error: Error) {
@@ -322,19 +335,44 @@ public final class LiveVoiceController {
     }
 
     private nonisolated func processCapturedBuffer(_ buffer: AVAudioPCMBuffer, encoder: OpusStreamEncoder) {
-        let encoded = capture.withLockUnchecked { captureID -> (UUID, OpusStreamEncoder.EncodedBatch)? in
-            guard let captureID, !AVAudioApplication.shared.isInputMuted,
-                  let batch = try? encoder.encode(buffer: buffer) else { return nil }
-            return (captureID, batch)
-        }
-        guard let (captureID, batch) = encoded else { return }
-        let rms = min(1.0, batch.rmsLevel * 6.0)
-        Task { @MainActor [weak self] in
-            guard let self, self.capture.withLock({ $0 == captureID }) else { return }
-            self.inputLevel = rms
-            for packet in batch.packets {
-                self.agentSocket.sendOpusPacket(packet)
+        let rawRMS = OpusStreamEncoder.rmsLevel(of: buffer)
+        let now = ProcessInfo.processInfo.systemUptime
+        let transition = captureState.withLock { state -> (UUID, VoiceActivityDecision)? in
+            guard let captureID = state.captureID, !AVAudioApplication.shared.isInputMuted else {
+                return nil
             }
+            let decision = state.vad.process(rms: rawRMS, now: now)
+            return (captureID, decision)
+        }
+        guard let (captureID, decision) = transition else { return }
+
+        let displayRMS = min(1.0, rawRMS * 6.0)
+        Task { @MainActor [weak self] in
+            guard let self, self.captureState.withLock({ $0.captureID == captureID }) else { return }
+            self.inputLevel = displayRMS
+        }
+
+        guard decision != .idle else { return }
+
+        let batch = try? encoder.encode(buffer: buffer)
+        guard captureState.withLock({ $0.captureID == captureID }) else { return }
+
+        if decision == .speechStarted {
+            agentSocket.sendActivityStart(reason: "speech_start")
+        }
+        if let packets = batch?.packets {
+            for packet in packets {
+                agentSocket.sendOpusPacket(packet)
+            }
+        }
+        if decision == .speechEnded {
+            if let flushed = try? encoder.flush() {
+                for packet in flushed {
+                    agentSocket.sendOpusPacket(packet)
+                }
+            }
+            encoder.reset()
+            agentSocket.sendActivityEnd(reason: "speech_end")
         }
     }
 
