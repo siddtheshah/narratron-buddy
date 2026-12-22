@@ -38,10 +38,6 @@ struct NarratronApp: App {
     }
 
     private func handleIncomingURL(_ url: URL) {
-        if url.absoluteString == "narratron://checkout" {
-            Task { await sessionStore.checkPendingCreditCheckout() }
-            return
-        }
         guard let link = DeepLinkDestination.parse(url) else { return }
         Task {
             #if DEBUG
@@ -111,13 +107,11 @@ struct RootContentView: View {
         .task { await storeKitCredits.observeTransactions() }
         .task(id: "\(sessionStore.environment.baseURL):\(sessionStore.currentUser?.id ?? 0)") {
             await storeKitCredits.synchronize()
-            await sessionStore.checkPendingCreditCheckout()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task {
                     await storeKitCredits.synchronize()
-                    await sessionStore.checkPendingCreditCheckout()
                 }
             }
         }

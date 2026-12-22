@@ -81,11 +81,10 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
   - Use a disposable production account to verify that deletion ends active sessions, invalidates sign-in tokens, handles stored data according to the policy, and prevents redeployment of deleted theaters.
 - [ ] Verify filtering, reporting, and blocking for shared and AI-generated content. Provide a reviewer-accessible path to those controls. If **Watch → Game** ships, address the hosted-game index, universal links, and age restrictions under App Review Guideline 4.7.
   - In production, verify filtering for chat, suggestions, canvas text, and profile bios. Test reporting under **Party → Safety & Feedback** and blocking from **Party** or **Chat**.
-- [ ] Verify duplicate delivery and refunds in the Apple sandbox.
-  - Confirm one purchase ledger entry and that a delivery retry leaves the balance unchanged. Route Apple's sandbox notification URL to a backend with StoreKit enabled, then verify a sandbox refund deducts 100 credits. Follow [the iOS purchase guide](ios/README.md#app-store-credit-purchases).
-- [ ] [Claimed: Codex | Deadline: 2026-12-22T19:04:32Z] Remove legacy browser checkout from the iOS release and retest StoreKit.
-  - App Review cited card payment collection outside in-app purchase under Guideline 2.5.19. Build 6 uses StoreKit in the credit picker and still ships the legacy browser checkout code, messages, and checkout deep-link handling. Remove those paths from the iOS release and retain Stripe checkout on the website.
-  - Inspect the new Release archive for leftover browser checkout paths and upload it to TestFlight. Confirm the live Narratron backend serves the StoreKit catalog, then repeat the Starter purchase on the exact build intended for review.
+- [x] [Completed: Codex] Remove legacy browser checkout from iOS and upload a new review build.
+  - Checked the Release archive for legacy payment paths, and App Store Connect accepted Narratron 1.0 (build 7) for processing.
+- [ ] Verify Starter fulfillment, duplicate delivery, and a sandbox refund on TestFlight build 7.
+  - Use the allowlisted review account on the exact build intended for App Review. Record the starting balance, confirm Starter adds 100 credits exactly once, and confirm a sandbox refund deducts 100 credits. Follow [the iOS purchase guide](ios/README.md#app-store-credit-purchases).
 - [ ] Complete the credit pack metadata and resubmit iOS 1.0 with all three consumables.
   - Confirm launch storefronts, tax category, and prices for Starter (100 credits, $4.99), Pro (400 credits, $17.99), and Ultra (1,000 credits, $39.99). Upload an App Review screenshot for each pack and complete the Digital Goods and Services questionnaire if shown. Configure the production App Store Server Notifications V2 endpoint before release.
   - Address Apple's open review issue. Provide the allowlisted demo login and the **Lobby → Buy Credits** walkthrough in App Review Information. Add the verified build and all three packs to the same review submission.
