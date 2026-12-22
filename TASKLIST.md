@@ -1,5 +1,7 @@
 # Narratron Task List
 
+- [ ] [Claimed: Codex | Deadline: 2026-12-22T18:28:40Z] Remove completed entries from the task list.
+
 ## Music
 - [x] [Completed: Codex] Restore music catalog indexing and reuse on mounted storage
 
