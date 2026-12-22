@@ -85,7 +85,7 @@ See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing 
   - Checked the Release archive for legacy payment paths, and App Store Connect accepted Narratron 1.0 (build 7) for processing.
 - [ ] Verify Starter fulfillment, duplicate delivery, and a sandbox refund on TestFlight build 7.
   - Use the allowlisted review account on the exact build intended for App Review. Record the starting balance, confirm Starter adds 100 credits exactly once, and confirm a sandbox refund deducts 100 credits. Follow [the iOS purchase guide](ios/README.md#app-store-credit-purchases).
-- [ ] Complete the credit pack metadata and resubmit iOS 1.0 with all three consumables.
+- [ ] [Claimed: Codex | Deadline: 2026-12-22T19:55:45Z] Complete the credit pack metadata and resubmit iOS 1.0 with all three consumables.
   - Confirm launch storefronts, tax category, and prices for Starter (100 credits, $4.99), Pro (400 credits, $17.99), and Ultra (1,000 credits, $39.99). Upload an App Review screenshot for each pack and complete the Digital Goods and Services questionnaire if shown. Configure the production App Store Server Notifications V2 endpoint before release.
   - Address Apple's open review issue. Provide the allowlisted demo login and the **Lobby → Buy Credits** walkthrough in App Review Information. Add the verified build and all three packs to the same review submission.
 - [ ] Run the reviewer walkthrough against production on a physical iPhone and iPad using the signed TestFlight build.
