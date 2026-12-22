@@ -31,9 +31,13 @@ public final class OpusStreamEncoder: @unchecked Sendable {
     private let opusFormat: AVAudioFormat
     private let opusConverter: AVAudioConverter
     private let maxCompressedPacketSize: Int
+    private let encodePCMBuffer: AVAudioPCMBuffer
+    private let encodeCompressedBuffer: AVAudioCompressedBuffer
     private var resampler: AVAudioConverter?
     private var resamplerInputFormat: AVAudioFormat?
+    private var resampledBuffer: AVAudioPCMBuffer?
     private var pendingSamples: [Float] = []
+    private var pendingReadIndex: Int = 0
     private let lock = NSLock()
 
     /// Reports whether CoreAudio exposes an Opus encoder component in the current process.
@@ -65,11 +69,25 @@ public final class OpusStreamEncoder: @unchecked Sendable {
             bitRate: bitRate
         )
 
+        let maxPacketSize = max(1024, converter.maximumOutputPacketSize)
+        guard let encodePCM = AVAudioPCMBuffer(
+            pcmFormat: resolvedInput,
+            frameCapacity: AVAudioFrameCount(Self.frameSamples)
+        ) else {
+            throw OpusEncoderError.formatCreationFailed
+        }
+
         self.pcmFormat = pcm
         self.opusInputFormat = resolvedInput
         self.opusFormat = resolvedOpus
         self.opusConverter = converter
-        self.maxCompressedPacketSize = max(1024, converter.maximumOutputPacketSize)
+        self.maxCompressedPacketSize = maxPacketSize
+        self.encodePCMBuffer = encodePCM
+        self.encodeCompressedBuffer = AVAudioCompressedBuffer(
+            format: resolvedOpus,
+            packetCapacity: 1,
+            maximumPacketSize: maxPacketSize
+        )
     }
 
     private static func makeOpusFormat(
@@ -177,13 +195,19 @@ public final class OpusStreamEncoder: @unchecked Sendable {
         let rms = sqrt(sumSquares / Float(count))
 
         var packets: [Data] = []
-        while pendingSamples.count >= Self.frameSamples {
-            let chunk = Array(pendingSamples.prefix(Self.frameSamples))
-            pendingSamples.removeFirst(Self.frameSamples)
-            if let packet = try encodeFrame(chunk) {
+        let availableFrames = (pendingSamples.count - pendingReadIndex) / Self.frameSamples
+        if availableFrames > 0 {
+            packets.reserveCapacity(availableFrames)
+        }
+        while pendingSamples.count - pendingReadIndex >= Self.frameSamples {
+            let end = pendingReadIndex + Self.frameSamples
+            let slice = pendingSamples[pendingReadIndex..<end]
+            pendingReadIndex = end
+            if let packet = try encodeFrame(slice) {
                 packets.append(packet)
             }
         }
+        compactPendingSamplesIfNeeded()
         return EncodedBatch(packets: packets, rmsLevel: rms)
     }
 
@@ -191,13 +215,19 @@ public final class OpusStreamEncoder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        guard !pendingSamples.isEmpty else { return [] }
-        var padded = pendingSamples
+        let remaining = pendingSamples.count - pendingReadIndex
+        guard remaining > 0 else {
+            pendingSamples.removeAll(keepingCapacity: true)
+            pendingReadIndex = 0
+            return []
+        }
+        var padded = Array(pendingSamples[pendingReadIndex...])
         if padded.count < Self.frameSamples {
             padded.append(contentsOf: repeatElement(Float(0), count: Self.frameSamples - padded.count))
         }
         pendingSamples.removeAll(keepingCapacity: true)
-        if let packet = try encodeFrame(Array(padded.prefix(Self.frameSamples))) {
+        pendingReadIndex = 0
+        if let packet = try encodeFrame(padded.prefix(Self.frameSamples)) {
             return [packet]
         }
         return []
@@ -207,8 +237,73 @@ public final class OpusStreamEncoder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         pendingSamples.removeAll(keepingCapacity: true)
+        pendingReadIndex = 0
         opusConverter.reset()
         resampler?.reset()
+    }
+
+    /// Computes RMS energy directly from an input PCM buffer without resampling or encoding.
+    public static func rmsLevel(of buffer: AVAudioPCMBuffer) -> Float {
+        let count = Int(buffer.frameLength)
+        guard count > 0 else { return 0 }
+        let channels = max(1, Int(buffer.format.channelCount))
+
+        if let floatData = buffer.floatChannelData {
+            var sumSquares: Float = 0
+            if buffer.format.isInterleaved {
+                let total = count * channels
+                let ptr = floatData[0]
+                for i in 0..<total {
+                    let s = ptr[i]
+                    sumSquares += s * s
+                }
+                return sqrt(sumSquares / Float(total))
+            } else {
+                for ch in 0..<channels {
+                    let ptr = floatData[ch]
+                    for i in 0..<count {
+                        let s = ptr[i]
+                        sumSquares += s * s
+                    }
+                }
+                return sqrt(sumSquares / Float(count * channels))
+            }
+        }
+
+        if let int16Data = buffer.int16ChannelData {
+            let scale = 1.0 / Float(Int16.max)
+            var sumSquares: Float = 0
+            if buffer.format.isInterleaved {
+                let total = count * channels
+                let ptr = int16Data[0]
+                for i in 0..<total {
+                    let s = Float(ptr[i]) * scale
+                    sumSquares += s * s
+                }
+                return sqrt(sumSquares / Float(total))
+            } else {
+                for ch in 0..<channels {
+                    let ptr = int16Data[ch]
+                    for i in 0..<count {
+                        let s = Float(ptr[i]) * scale
+                        sumSquares += s * s
+                    }
+                }
+                return sqrt(sumSquares / Float(count * channels))
+            }
+        }
+
+        return 0
+    }
+
+    private func compactPendingSamplesIfNeeded() {
+        if pendingReadIndex == pendingSamples.count {
+            pendingSamples.removeAll(keepingCapacity: true)
+            pendingReadIndex = 0
+        } else if pendingReadIndex >= 4096 {
+            pendingSamples.removeFirst(pendingReadIndex)
+            pendingReadIndex = 0
+        }
     }
 
     private func convertToMono16k(_ buffer: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
@@ -233,9 +328,17 @@ public final class OpusStreamEncoder: @unchecked Sendable {
 
         let ratio = Self.sampleRate / max(buffer.format.sampleRate, 1)
         let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 32
-        guard let output = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: capacity) else {
-            throw OpusEncoderError.formatCreationFailed
+        let output: AVAudioPCMBuffer
+        if let existing = resampledBuffer, existing.frameCapacity >= capacity {
+            output = existing
+        } else {
+            guard let allocated = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: capacity) else {
+                throw OpusEncoderError.formatCreationFailed
+            }
+            resampledBuffer = allocated
+            output = allocated
         }
+        output.frameLength = 0
 
         var provided = false
         var err: NSError?
@@ -257,14 +360,13 @@ public final class OpusStreamEncoder: @unchecked Sendable {
         return output
     }
 
-    private func encodeFrame(_ samples: [Float]) throws -> Data? {
-        guard let pcm = AVAudioPCMBuffer(pcmFormat: opusInputFormat, frameCapacity: AVAudioFrameCount(Self.frameSamples)) else {
-            throw OpusEncoderError.formatCreationFailed
-        }
+    private func encodeFrame(_ samples: ArraySlice<Float>) throws -> Data? {
+        let pcm = encodePCMBuffer
         pcm.frameLength = AVAudioFrameCount(Self.frameSamples)
+        let startIndex = samples.startIndex
         if opusInputFormat.commonFormat == .pcmFormatInt16, let dst = pcm.int16ChannelData?[0] {
             for i in 0..<Self.frameSamples {
-                let clamped = max(-1.0, min(1.0, samples[i]))
+                let clamped = max(-1.0, min(1.0, samples[startIndex + i]))
                 dst[i] = Int16((clamped * Float(Int16.max)).rounded())
             }
         } else if let dst = pcm.floatChannelData?[0] {
@@ -275,11 +377,9 @@ public final class OpusStreamEncoder: @unchecked Sendable {
             }
         }
 
-        let compressed = AVAudioCompressedBuffer(
-            format: opusFormat,
-            packetCapacity: 1,
-            maximumPacketSize: maxCompressedPacketSize
-        )
+        let compressed = encodeCompressedBuffer
+        compressed.packetCount = 0
+        compressed.byteLength = 0
         var provided = false
         var err: NSError?
         let status = opusConverter.convert(to: compressed, error: &err) { _, outStatus in

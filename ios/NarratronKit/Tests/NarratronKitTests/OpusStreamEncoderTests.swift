@@ -73,4 +73,32 @@ struct OpusStreamEncoderTests {
         #expect(emptyBatch.packets.isEmpty)
         #expect(emptyBatch.rmsLevel == 0)
     }
+
+    @Test("Streams non-aligned chunks across compaction threshold and computes direct RMS")
+    func streamsNonAlignedChunksAndComputesRMS() throws {
+        let encoder = try OpusStreamEncoder()
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        // 250 samples per chunk (not a multiple of 320); 25 iterations = 6250 samples (> 4096 compaction threshold)
+        var totalPackets = 0
+        let chunkFrames = 250
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunkFrames))!
+        buffer.frameLength = AVAudioFrameCount(chunkFrames)
+        let ch = buffer.floatChannelData![0]
+        for iteration in 0..<25 {
+            for i in 0..<chunkFrames {
+                let sampleIndex = iteration * chunkFrames + i
+                ch[i] = Float(sin(2.0 * Double.pi * 440.0 * Double(sampleIndex) / 16_000.0) * 0.5)
+            }
+            let directRMS = OpusStreamEncoder.rmsLevel(of: buffer)
+            #expect(directRMS > 0.3 && directRMS < 0.4)
+            let batch = try encoder.encode(buffer: buffer)
+            totalPackets += batch.packets.count
+        }
+        // 6250 / 320 = 19 full frames + 170 remainder samples
+        #expect(totalPackets == 19)
+        let flushed = try encoder.flush()
+        #expect(flushed.count == 1)
+        // Second flush should be empty
+        #expect((try encoder.flush()).isEmpty)
+    }
 }
