@@ -158,8 +158,7 @@ class LiveAgentSession:
             or speech_map.get("character_voicing", False)
         )
         self.narration_voicing_enabled = bool(
-            (story_plan_map.get("adventure_mode", False) and story_plan_map.get("narration_voicing", False))
-            or speech_map.get("narration_voicing", False)
+            story_plan_map.get("adventure_mode", False) and story_plan_map.get("narration_voicing", False)
         )
         self.character_voiced_turns_count: int = 0
         self.unbilled_character_voiced_turns: int = 0
@@ -1647,8 +1646,7 @@ class LiveAgentSessionManager:
             or speech_dict.get("character_voicing", False)
         )
         narr_voicing = bool(
-            (story_plan_dict.get("adventure_mode", False) and story_plan_dict.get("narration_voicing", False))
-            or speech_dict.get("narration_voicing", False)
+            story_plan_dict.get("adventure_mode", False) and story_plan_dict.get("narration_voicing", False)
         )
 
         if char_voicing or narr_voicing:

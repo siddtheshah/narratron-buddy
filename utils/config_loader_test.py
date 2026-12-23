@@ -190,6 +190,8 @@ class TestConfigLoader(BaseTestCase):
         self.assertEqual(config["speech"].get("voice_language_code"), "en-US")
         self.assertEqual(config["speech"].get("accent_augmentation"), True)
         self.assertEqual(config["speech"].get("gender_augmentation"), True)
+        self.assertNotIn("narration_voicing", config["speech"])
+        self.assertIs(config["story_planning"].get("narration_voicing"), False)
 
         app_override = {
             "speech": {

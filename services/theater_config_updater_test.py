@@ -168,6 +168,13 @@ def test_validate_rejects_unknown_and_operational_keys() -> None:
     with pytest.raises(TheaterConfigUpdateError, match="Unknown theater configuration key: 'live_agent.provider'"):
         validate_theater_config_mapping({"live_agent": {"provider": "openai"}})
 
+    with pytest.raises(TheaterConfigUpdateError, match="Unknown theater configuration key: 'speech.narration_voicing'"):
+        validate_theater_config_mapping({"speech": {"narration_voicing": True}})
+
+    assert validate_theater_config_mapping({"story_planning": {"narration_voicing": True}}) == {
+        "story_planning": {"narration_voicing": True}
+    }
+
     with pytest.raises(TheaterConfigUpdateError, match="Operational setting 'gcloud'"):
         validate_theater_config_mapping({"gcloud": {"project_id": "evil"}})
 

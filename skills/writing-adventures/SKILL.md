@@ -159,6 +159,7 @@ story_planning:
     auto_begin: true                 # Automatically initiates opening scene without waiting for player input
     enable_dice: true                # Allows responder action dice and planner procedural rolls
     character_voicing: false         # Set true to synthesize distinct application voices for NPC dialogue
+    narration_voicing: false         # Set true to synthesize scene narration using the speech provider
     text_beautification: true        # Polishes narrative output with dynamic visual text effects
     style: "engaging mystery with player agency, dramatic tension, and fair consequences"
     input_cycle_duration: 15         # Batch input window in seconds (default: 15; 0 for immediate)
@@ -180,7 +181,6 @@ speech:
     voice_language_code: "en-US"
     accent_augmentation: true        # Amplifies character accent voice tags into explicit delivery instructions
     gender_augmentation: true        # Amplifies character gender voice tags into explicit delivery instructions
-    narration_voicing: false         # Set true to synthesize scene narration using the speech provider
 
 user_help:
     enabled: true

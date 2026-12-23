@@ -2224,6 +2224,23 @@ class TestLiveAgentSessionManager(unittest.TestCase):
         self.assertTrue(session_narration.narration_voicing_enabled)
         self.assertEqual(mock_db.record_user_usage.call_args.kwargs["character_voiced_turns"], 1)
 
+        # Legacy speech.narration_voicing is ignored; only story_planning.narration_voicing applies
+        mock_db.reset_mock()
+        session_speech_only = LiveAgentSession(
+            canvas_state_manager=canvas_observability_fixture(),
+            theater_id="test_speech_narration_ignored",
+            runner=mock_runner,
+            tool_bundle=MagicMock(),
+            database_manager=mock_db,
+            config={
+                "story_planning": {"adventure_mode": True, "character_voicing": False, "narration_voicing": False},
+                "speech": {"narration_voicing": True},
+            },
+        )
+        session_speech_only.record_story_plan_completed()
+        self.assertFalse(session_speech_only.narration_voicing_enabled)
+        self.assertEqual(mock_db.record_user_usage.call_args.kwargs["character_voiced_turns"], 0)
+
     def test_inject_tool_definitions(self) -> None:
         import asyncio
         from tools.tool_bundle import ToolBundle

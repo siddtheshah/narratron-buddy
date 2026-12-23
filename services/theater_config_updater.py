@@ -156,7 +156,6 @@ class SpeechSection(BaseModel):
     voice_language_code: str | None = None
     accent_augmentation: StrictBool | None = None
     gender_augmentation: StrictBool | None = None
-    narration_voicing: StrictBool | None = None
 
 
 class TheaterConfigSchema(BaseModel):

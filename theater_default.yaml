@@ -232,5 +232,3 @@ speech:
     # @title Voice gender direction
     # @description Include character gender directions when synthesizing speech.
     gender_augmentation: true
-    # When true, synthesizes scene narration using the speech provider.
-    narration_voicing: false
