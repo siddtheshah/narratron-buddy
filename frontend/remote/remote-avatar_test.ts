@@ -280,7 +280,7 @@ test('watch agent subtab displays avatar, plays latest animation on open, and re
     await expect.poll(() => page.evaluate(() => window.__avatarPlayback?.currentAction), { timeout: 5000 }).toBe('idle');
 
     // Leaving the Agent subtab and reopening it replays the latest animation ('celebrate').
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await page.getByRole('tab', { name: 'Room Chat', exact: true }).click();
     await expect(avatarMount).toBeHidden();
 
     await page.getByRole('tab', { name: 'Agent', exact: true }).click();

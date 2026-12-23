@@ -38,7 +38,7 @@ public enum WatchSubtab: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .chat: return "Chat"
+        case .chat: return "Room Chat"
         case .agent: return "Agent"
         case .story: return "Story"
         case .game: return "Game"

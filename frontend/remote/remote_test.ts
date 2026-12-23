@@ -364,7 +364,7 @@ test('adventure controls, preview story tab, and composer slotting follow theate
     await expect(page.locator('#preview-story-tab')).toBeHidden();
 
     // Keyboard tab cycling skips hidden Story tab.
-    await page.getByRole('tab', { name: 'Chat', exact: true }).press('ArrowRight');
+    await page.getByRole('tab', { name: 'Room Chat', exact: true }).press('ArrowRight');
     await expect(page.locator('#preview-thought-panel')).toBeVisible();
     await page.getByRole('tab', { name: 'Agent', exact: true }).press('ArrowRight');
     await expect(page.locator('#preview-chat-panel')).toBeVisible();
@@ -1347,7 +1347,7 @@ test('watch composers and agent thought panel fit short viewports without horizo
     ] as const) {
         await page.setViewportSize({ width, height });
         for (const [tabName, composerSelector, logSelector] of [
-            ['Chat', '#chat-form', '#chat-messages'],
+            ['Room Chat', '#chat-form', '#chat-messages'],
             ['Story', '#remote-composer', '#remote-story-log'],
         ] as const) {
             await page.getByRole('tab', { name: tabName, exact: true }).click();
@@ -1461,7 +1461,7 @@ test('story preview reads sanitized story log updates, sends instructions, and h
     await expect(page.locator('#keyboard-btn')).toBeHidden();
     await expect(page.locator('#story-input-controls')).toHaveAttribute('disabled', '');
 
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await page.getByRole('tab', { name: 'Room Chat', exact: true }).click();
     await expect(log).toBeHidden();
     await expect(page.locator('.preview-frame')).toBeVisible();
     await expect(page.locator('#preview-chat-panel')).toBeVisible();
@@ -1503,7 +1503,7 @@ test('story preview shows 503 error, 404 empty message, and disables controls wh
     await expect(page.getByRole('button', { name: 'Keyboard', exact: true })).toBeDisabled();
     await expect(page.locator('#story-input-status')).toContainText('Turn the agent on');
 
-    await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+    await page.getByRole('tab', { name: 'Room Chat', exact: true }).click();
     await expect(log).toBeHidden();
     await expect(page.locator('.preview-frame')).toBeVisible();
     await expect(page.locator('#preview-chat-panel')).toBeVisible();

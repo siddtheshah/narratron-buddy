@@ -114,7 +114,7 @@ async function mountStampHarness(
             <a href="/profile" id="stamp-manager-profile-link" target="_blank" rel="noopener" class="panel-btn chat-profile-link" style="display:none;">Profile</a>
           </div>
           <div id="chat-user-bar" class="canvas-panel-tabs" role="tablist" aria-label="Canvas panel">
-            <button type="button" id="chat-show-chat-btn" role="tab" aria-selected="true" aria-controls="panel-body">Chat</button>
+            <button type="button" id="chat-show-chat-btn" role="tab" aria-selected="true" aria-controls="panel-body">Room Chat</button>
             <button type="button" id="chat-open-stamps-btn" role="tab" aria-selected="false" aria-controls="stamp-manager-pane">Assets</button>
           </div>
           <div id="panel-body" role="tabpanel" style="display: flex; flex-direction: column; flex: 1;">
