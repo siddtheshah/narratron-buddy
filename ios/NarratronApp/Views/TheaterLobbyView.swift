@@ -256,15 +256,15 @@ struct TheaterLobbyView: View {
                 Button {
                     showCustomTheaterInfo = true
                 } label: {
-                    Label("Build a Custom Theater", systemImage: "info.circle")
+                    Label("Customize Your Theater", systemImage: "info.circle")
                         .labelStyle(.iconOnly)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
-                .alert("Build a Custom Theater", isPresented: $showCustomTheaterInfo) {
+                .alert("Customize Your Theater", isPresented: $showCustomTheaterInfo) {
                     Button("Done", role: .cancel) {}
                 } message: {
-                    Text("Custom theaters with your own images, music, and lore can be built using a desktop browser.")
+                    Text("Theaters can be customized even further at narratron.app on a laptop or desktop browser. You can upload your own photos, music, and lore there.")
                 }
             }
             .buttonStyle(.borderless)
