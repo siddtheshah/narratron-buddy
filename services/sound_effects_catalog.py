@@ -205,14 +205,20 @@ class SoundEffectsCatalog:
         if not query_terms:
             logger.debug("[SoundEffectsCatalog] Search skipped: prompt produced no searchable terms.")
             return None
-        raw_candidates = self.database_manager.find_sound_effects_catalog_candidates(
-            query_terms, self.candidate_count
-        )
-        candidates = [
-            entry
-            for entry in raw_candidates
-            if (self.directory / str(entry.get("filename", ""))).is_file()
-        ]
+        try:
+            raw_candidates = self.database_manager.find_sound_effects_catalog_candidates(
+                query_terms, self.candidate_count
+            )
+            candidates = [
+                entry
+                for entry in raw_candidates
+                if (self.directory / str(entry.get("filename", ""))).is_file()
+            ]
+        except Exception as exc:
+            # Catalog lookup is an optimization, never a reason to block a
+            # requested sound effect generation when Cloud SQL is unavailable.
+            logger.warning("[SoundEffectsCatalog] Search unavailable: %s", exc)
+            return None
         if not candidates:
             logger.debug(
                 "[SoundEffectsCatalog] Search returned no playable candidates (terms=%d).",
@@ -285,7 +291,8 @@ class SoundEffectsCatalog:
             "model": model,
         }
         self.directory.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source_path, self.directory / entry["filename"])
+        # GCS FUSE can reject metadata updates after the audio has been written.
+        shutil.copyfile(source_path, self.directory / entry["filename"])
         self.database_manager.add_sound_effects_catalog_clip(
             entry["id"],
             entry["filename"],

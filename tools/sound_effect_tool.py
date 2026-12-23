@@ -122,7 +122,8 @@ class SoundEffectTools:
                 directory.mkdir(parents=True, exist_ok=True)
                 extension = Path(match["filename"]).suffix.lower().lstrip(".") or "mp3"
                 filename = f"{uuid4().hex}.{extension}"
-                await asyncio.to_thread(shutil.copy2, match["path"], directory / filename)
+                # GCS FUSE can reject metadata updates after the audio has been written.
+                await asyncio.to_thread(shutil.copyfile, match["path"], directory / filename)
                 if generation != self._generation:
                     return "Sound effect cancelled."
                 self.theater.storage_changed()
@@ -154,13 +155,21 @@ class SoundEffectTools:
             filename = f"{uuid4().hex}.{extension}"
             filepath = directory / filename
             filepath.write_bytes(result.audio_bytes)
-            await asyncio.to_thread(
-                self.sound_effects_catalog.add,
-                filepath,
-                clean_prompt,
-                result.provider,
-                result.model,
-            )
+            try:
+                await asyncio.to_thread(
+                    self.sound_effects_catalog.add,
+                    filepath,
+                    clean_prompt,
+                    result.provider,
+                    result.model,
+                )
+            except Exception as catalog_error:
+                # Generation must still complete if the optional cost-saving
+                # index cannot be written.
+                logger.error(
+                    "[SoundEffectTools] Could not add sound effect to private catalog: %s",
+                    catalog_error,
+                )
             if generation != self._generation:
                 return "Sound effect cancelled."
             self.theater.storage_changed()

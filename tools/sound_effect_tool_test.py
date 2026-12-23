@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from threading import Event
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from pydantic import JsonValue
@@ -171,7 +171,10 @@ async def test_catalog_hit_reuses_clip_without_generating(tmp_path: Path, loop: 
 
 
 @pytest.mark.asyncio
-async def test_catalog_lookup_reuses_previously_generated_sound(tmp_path: Path) -> None:
+@patch("shutil.copy2", side_effect=PermissionError("Mounted storage rejects metadata writes"))
+async def test_catalog_lookup_reuses_previously_generated_sound(
+    copy_metadata: Mock, tmp_path: Path
+) -> None:
     db = FakeSoundEffectsCatalogDatabase()
     catalog = SoundEffectsCatalog(
         database_manager=db,
@@ -189,10 +192,30 @@ async def test_catalog_lookup_reuses_previously_generated_sound(tmp_path: Path) 
     assert "ready" in second
     assert "reused" in second
     assert provider.generate.call_count == 1
+    copy_metadata.assert_not_called()
     files = list((tmp_path / "theater_out" / "sound_effects").iterdir())
     assert len(files) == 2
     assert files[0].read_bytes() == b"clip"
     assert files[1].read_bytes() == b"clip"
+
+
+@pytest.mark.asyncio
+async def test_catalog_add_failure_still_publishes_generated_sound(tmp_path: Path) -> None:
+    tools, _provider, _decisions, catalog = make_tools(tmp_path)
+    catalog.add.side_effect = PermissionError("catalog storage error")
+    billed: list[str] = []
+    tools.on_sound_effect_used = billed.append
+
+    response = await tools.sound_effect_tool("distant foghorn")
+
+    assert "ready" in response
+    files = list((tmp_path / "sound_effects").iterdir())
+    assert len(files) == 1
+    expected = f"/theaters/stage/output/sound_effects/{files[0].name}"
+    state = tools.canvas_manager.audio.sound_effects_payload()
+    assert state["events"][0]["url"] == expected
+    assert billed == [expected]
+    assert tools.canvas_manager.tool_response.activity_payload()["sound_effect_generating"] is False
 
 
 @pytest.mark.asyncio

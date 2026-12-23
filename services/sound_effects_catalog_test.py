@@ -273,7 +273,8 @@ class TestSoundEffectsCatalog(unittest.TestCase):
         decision_factory.assert_called_once_with(config)
         self.assertIs(catalog.decision_provider, mock_decision_provider)
 
-    def test_add_copies_file_and_indexes_terms(self) -> None:
+    @patch("shutil.copy2", side_effect=PermissionError("Mounted storage rejects metadata writes"))
+    def test_add_copies_file_and_indexes_terms(self, copy_metadata: MagicMock) -> None:
         catalog = SoundEffectsCatalog(
             directory=self.catalog_dir,
             database_manager=self.db,
@@ -283,6 +284,7 @@ class TestSoundEffectsCatalog(unittest.TestCase):
 
         entry = catalog.add(source, "Loud thunder crack!", "fal-sfx", "v1")
 
+        copy_metadata.assert_not_called()
         self.assertTrue(entry["filename"].endswith(".wav"))
         stored_file = self.catalog_dir / entry["filename"]
         self.assertTrue(stored_file.is_file())
@@ -582,6 +584,15 @@ class TestSoundEffectsCatalog(unittest.TestCase):
             reranker=lambda prompt, candidates: ("rain_id", 0.70),
         )
         self.assertIsNone(catalog.find_match("gentle rain on window"))
+
+    def test_find_match_returns_none_when_database_lookup_fails(self) -> None:
+        mock_db = MagicMock(spec=DatabaseManager)
+        mock_db.find_sound_effects_catalog_candidates.side_effect = RuntimeError("db unavailable")
+        catalog = SoundEffectsCatalog(
+            directory=self.catalog_dir,
+            database_manager=mock_db,
+        )
+        self.assertIsNone(catalog.find_match("glass shatter"))
 
     def test_tokens(self) -> None:
         tokens = SoundEffectsCatalog._tokens("Heavy Metal Door Slam: Take 2!")
