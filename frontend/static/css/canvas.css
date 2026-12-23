@@ -3094,6 +3094,7 @@
         .theater-settings-modal-card {
             max-width: 660px;
             width: min(660px, 94vw);
+            height: min(740px, 86vh);
             max-height: 86vh;
             padding: 1.4rem 1.5rem 1.2rem;
             display: flex;
@@ -3292,7 +3293,7 @@
 
         .theater-settings-list {
             flex: 1;
-            min-height: 220px;
+            min-height: 0;
             overflow-y: auto;
             padding-right: 4px;
             display: flex;

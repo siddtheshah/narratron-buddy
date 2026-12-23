@@ -498,7 +498,11 @@ test('theater settings modal filters by chips, searches, updates single values, 
   await expect(chips.getByRole('button', { name: 'Images' })).toBeVisible();
   await expect(chips.getByRole('button', { name: 'Audio' })).toBeVisible();
 
-  // Filter by Audio chip
+  const card = modal.locator('.theater-settings-modal-card');
+  const allHeight = (await card.boundingBox())?.height ?? 0;
+  expect(allHeight).toBeGreaterThan(300);
+
+  // Filter by Audio chip and verify panel height stays consistent
   await chips.getByRole('button', { name: 'Audio' }).click();
   await expect(chips.getByRole('button', { name: 'Audio' })).toHaveAttribute(
     'aria-pressed',
@@ -506,12 +510,13 @@ test('theater settings modal filters by chips, searches, updates single values, 
   );
   await expect(page.locator('.theater-setting-card')).toHaveCount(1);
   await expect(page.locator('.theater-setting-title')).toHaveText(['Generated music']);
+  expect((await card.boundingBox())?.height).toBeCloseTo(allHeight, 0);
 
   // Search within selected chip shows scoped empty state with "Search All Sections"
-  await searchInput.fill('watercolor style');
-  await expect(page.locator('#theater-config-search-clear')).toBeVisible();
   await searchInput.fill('visual style');
+  await expect(page.locator('#theater-config-search-clear')).toBeVisible();
   await expect(page.getByText('No results in Audio')).toBeVisible();
+  expect((await card.boundingBox())?.height).toBeCloseTo(allHeight, 0);
   await page.getByRole('button', { name: 'Search All Sections' }).click();
   await expect(chips.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.theater-setting-card')).toHaveCount(1);
