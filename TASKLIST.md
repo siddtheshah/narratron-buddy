@@ -1,17 +1,8 @@
 # Narratron Task List
 
 ## Adventures
-
-- [x] [Completed: Antigravity] Fix responder `SceneReaction` `proposed_factual_changes[].info` 500-char validation failures.
-  - Observed on `umbral-dungeon` Turns 6–7 in baseline runs (`String should have at most 500 characters`), causing full responder + decision selection retries.
-- [ ] Investigate low/zero cross-turn prefix caching across `planner`, `responder`, and `recorder`.
-  - Live benchmarks showed `cached=0` on almost all calls for all three roles (only one run hit 3,595 cached tokens on `responder`); audit static/history/volatile prompt ordering and implicit cache thresholds.
 - [ ] Tune planner `read_lore` / `search_lore` fallback and `deep_planning.depth` prompting on lore-heavy adventures.
   - On `pantheon-of-hearts` (`depth=2`), `gemini-3.5-flash-lite` returned `done=True read=[] search=[]` on T1–T4 even when relevant lore fell just outside the top 6 `PredicateQuestion` picks (e.g. Medusa scored 0.45 on T3).
-- [x] [Completed: Antigravity] Update legacy ADK/tool wording in adventure `PLANNER.md` files.
-  - Updated `adventures/example_adventure/lore/PLANNER.md`, `adventures/pantheon-of-hearts/lore/PLANNER.md`, and `adventures/umbral-dungeon/lore/PLANNER.md` (the latter two are gitignored content packages ready to upload via `scripts/content.py`).
-- [x] [Completed: Antigravity] Investigate missing-lore warning for `lore/nemesis_and_rooms_palette.md` in `umbral-dungeon`.
-  - Root cause: `PLANNER.md` referenced `lore/nemesis_and_rooms_palette.md`, which `LoreLibrary.read_lore` passed directly to `read_lore_document` relative to `lore/` (resolving to `lore/lore/nemesis_and_rooms_palette.md`). Fixed by stripping a redundant leading `lore/` prefix in `LoreLibrary.read_lore` when not matching a real visible path.
 
 ## Auth, Security & Monetization
 
@@ -56,42 +47,7 @@ server. Live asset generation and server-rendered video are later options.
   - Measure initial load, asset bytes, memory use, and frame rate on a representative laptop and phone with dynamic objects present; use these results to evaluate future streaming or server rendering.
 
 ## Native iOS Mobile App
-
-Build a native Swift/SwiftUI iOS app (`ios/`) that delivers parity with the web
-mobile remote (`frontend/remote/`) while adding native iOS capabilities that
-mobile Safari cannot support reliably: hardware/system button microphone
-control, continuous voice while minimized or screen-locked, and second-screen
-TV/projector mirroring and Picture-in-Picture.
-
-- [x] [Completed: Codex] Add searchable, directly editable theater settings to the iOS app.
-  - Discover editable entries from the shared theater defaults and save each change independently.
-- [ ] Add optional ReplayKit screen sharing to the agent with `RPBroadcastUploadExtension` and throttled JPEG frames sent through `LiveVoiceController.sendScreenFrame`.
-
-### App Store review
-
-See the [Narratron 1.0 submission guide](ios/AppStoreReview.md) for the listing draft, upload steps, and reviewer walkthrough.
-
-- [x] [Completed: Codex] Prepare the production demo account for App Review.
-  - Verified native sign-in and saved the demo credentials in App Store Connect. The account owns the seeded **App Review Demo** theater and had 400 credits after sandbox testing.
-- [ ] Finish the product page and App Store Connect declarations.
-  - Capture final-build screenshots for a large iPhone and a 13-inch iPad. Finalize the listing copy, copyright, content rights, age rating, export compliance, availability, pricing, and release settings. Complete the Digital Goods and Services questionnaire and DSA trader status when applicable.
-- [ ] Publish the [privacy policy](site_docs/privacy_policy.md), [terms](site_docs/terms_of_service.md), and [support page](site_docs/support.md) to production if needed, then complete the App Privacy questionnaire.
-  - Check that the support contact is monitored. Verify how Narratron and its providers collect, share, and retain account data, payments, diagnostics, live voice, and user content. Use those findings to complete App Privacy and update the public policy as needed.
-- [ ] Verify AI data sharing consent on a physical device using TestFlight.
-  - Check that the app discloses third-party AI sharing and requires permission before sending live voice or text. Verify that revoking consent from the lobby or active theater stops further sharing.
-- [ ] Verify that account deletion cleans up or quarantines the user's data per the policy.
-  - Use a disposable production account to verify that deletion ends active sessions, invalidates sign-in tokens, handles stored data according to the policy, and prevents redeployment of deleted theaters.
-- [ ] Verify filtering, reporting, and blocking for shared and AI-generated content. Provide a reviewer-accessible path to those controls. If **Watch → Game** ships, address the hosted-game index, universal links, and age restrictions under App Review Guideline 4.7.
-  - In production, verify filtering for chat, suggestions, canvas text, and profile bios. Test reporting under **Party → Safety & Feedback** and blocking from **Party** or **Chat**.
-- [x] [Completed: Codex] Remove legacy browser checkout from iOS and upload a new review build.
-  - Checked the Release archive for legacy payment paths, uploaded Narratron 1.0 (build 7), and made it available to Internal Testing in TestFlight.
-- [x] [Completed: Codex] Verify Starter fulfillment, duplicate delivery, and a sandbox refund on TestFlight build 7.
-  - On the iPhone 15 Pro, the Starter purchase raised the production demo balance from 400 to 500 across Apple's sandbox notification and the app's redemption request. The approved sandbox refund returned the balance to 400. Verified the balance in production and correlated the requests in Cloud Run.
-- [x] [Completed: Codex] Complete the credit pack metadata and resubmit iOS 1.0 with all three consumables.
-  - Uploaded the on-device purchase screen for Starter (100 credits, $4.99), Pro (400 credits, $17.99), and Ultra (1,000 credits, $39.99). Saved the reviewer walkthrough and configured the production and sandbox App Store Server Notifications URLs.
-  - Submitted build 7 and all three credit packs together on December 22, 2026. All four items entered **Waiting for Review**. [App Store Connect submission](https://appstoreconnect.apple.com/apps/6840780483/distribution/reviewsubmissions/details/479dde1c-04d1-4ee8-b307-945d62b81a81)
-- [ ] Run the reviewer walkthrough against production on a physical iPhone and iPad using the signed TestFlight build.
-  - Verify live voice and microphone permission recovery, a 15-minute background and lock-screen session, call interruption, Wi-Fi-to-cellular handoff, AirPods mute, Action Button, widget controls, AirPlay/HDMI mirroring, and Picture-in-Picture.
+-
 
 ## Quality Testing
 
