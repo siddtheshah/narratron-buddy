@@ -90,7 +90,7 @@ test('report modal settings, submission, retry, dismissal, and feedback categori
   await expect(settings).toHaveCount(1);
   await expect(settings.getByText('Minimal Mode')).toBeVisible();
   await expect(settings.getByText('Input Settings')).toBeVisible();
-  await expect(settings.getByText('Edit theater.yaml')).toBeVisible();
+  await expect(settings.getByText('Theater Settings')).toBeVisible();
 
   await page.getByRole('button', { name: 'Report Theater' }).click();
   const modal = page.locator('#report-theater-modal');

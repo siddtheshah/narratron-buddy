@@ -1,3 +1,5 @@
+import { createTheaterSettingsController } from './theater-settings.js';
+
 export interface ViewerCollabGuideAdapter {
   updateStatus(enabled: boolean): void;
   openGuide(): void;
@@ -36,15 +38,16 @@ export interface CreateTheaterModalsControllerOptions {
   readonly adventureGuideCloseBtn?: HTMLElement | null;
   readonly adventureGuideAckBtn?: HTMLElement | null;
   readonly adventureGuideAutoOpenDelayMs?: number;
-  // Theater YAML configuration modal elements
+  // Theater Settings modal elements
   readonly theaterConfigModal?: HTMLElement | null;
   readonly menuItemTheaterConfig?: HTMLElement | null;
-  readonly configModalCloseBtn?: HTMLElement | null;
-  readonly configModalCancelBtn?: HTMLElement | null;
-  readonly configModalFormatBtn?: HTMLElement | null;
-  readonly configModalSaveBtn?: HTMLButtonElement | null;
-  readonly theaterConfigEditor?: HTMLTextAreaElement | null;
-  readonly theaterConfigStatus?: HTMLElement | null;
+  readonly configModalCloseBtn?: HTMLButtonElement | null;
+  readonly configModalDoneBtn?: HTMLButtonElement | null;
+  readonly configModalReloadBtn?: HTMLButtonElement | null;
+  readonly theaterConfigSearchInput?: HTMLInputElement | null;
+  readonly theaterConfigSearchClearBtn?: HTMLButtonElement | null;
+  readonly theaterConfigChips?: HTMLElement | null;
+  readonly theaterConfigList?: HTMLElement | null;
   // External modal Escape-priority hooks
   readonly isOratorCommandOpen?: () => boolean;
   readonly closeOratorCommand?: () => void;
@@ -77,27 +80,8 @@ export interface TheaterModalsController {
   openTheaterConfigModal(): Promise<void>;
   closeTheaterConfigModal(): void;
   isTheaterConfigOpen(): boolean;
-  formatTheaterConfig(quiet?: boolean): Promise<boolean>;
-  saveTheaterConfig(): Promise<void>;
   destroy(): void;
 }
-
-interface TheaterConfigGetResponse {
-  readonly config_yaml?: string;
-  readonly detail?: string;
-}
-
-interface TheaterYamlFormatResponse {
-  readonly formatted_yaml?: string;
-  readonly detail?: string;
-}
-
-interface TheaterConfigSaveResponse {
-  readonly message?: string;
-  readonly detail?: string;
-}
-
-type StatusBannerVariant = 'hidden' | 'info' | 'success' | 'error';
 
 export const ADVENTURE_GUIDE_SEEN_STORAGE_KEY = 'narratron_adventure_guide_seen';
 
@@ -112,16 +96,9 @@ export function getViewerCollabGuideSeenKey(theaterId: string): string {
   return `narratron_viewer_collab_guide_seen:${theaterId}`;
 }
 
-function readErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
-  return fallback;
-}
-
 /**
  * Coordinate the canvas pullout drawer menu, viewer collaboration guide wrappers,
- * Adventure Mode guide modal, Theater YAML configuration modal, and Escape key handling.
+ * Adventure Mode guide modal, Theater Settings modal, and Escape key handling.
  */
 export function createTheaterModalsController(
   options: CreateTheaterModalsControllerOptions = {},
@@ -155,11 +132,12 @@ export function createTheaterModalsController(
     theaterConfigModal = null,
     menuItemTheaterConfig = null,
     configModalCloseBtn = null,
-    configModalCancelBtn = null,
-    configModalFormatBtn = null,
-    configModalSaveBtn = null,
-    theaterConfigEditor = null,
-    theaterConfigStatus = null,
+    configModalDoneBtn = null,
+    configModalReloadBtn = null,
+    theaterConfigSearchInput = null,
+    theaterConfigSearchClearBtn = null,
+    theaterConfigChips = null,
+    theaterConfigList = null,
     isOratorCommandOpen,
     closeOratorCommand,
     isMicConfigOpen,
@@ -365,67 +343,29 @@ export function createTheaterModalsController(
   adventureGuideModal?.addEventListener('click', onAdventureGuideBackdropClick);
 
   // ========================================
-  // Theater Config Modal (theater.yaml)
+  // Theater Settings Modal
   // ========================================
-  function setTheaterConfigStatus(variant: StatusBannerVariant, message = ''): void {
-    if (!theaterConfigStatus) return;
-    if (variant === 'hidden') {
-      theaterConfigStatus.style.display = 'none';
-      theaterConfigStatus.textContent = '';
-      return;
-    }
-
-    theaterConfigStatus.style.display = 'block';
-    if (variant === 'info') {
-      theaterConfigStatus.style.background = 'rgba(99, 102, 241, 0.15)';
-      theaterConfigStatus.style.border = '1px solid rgba(99, 102, 241, 0.4)';
-      theaterConfigStatus.style.color = '#a5b4fc';
-    } else if (variant === 'success') {
-      theaterConfigStatus.style.background = 'rgba(34, 197, 94, 0.15)';
-      theaterConfigStatus.style.border = '1px solid rgba(34, 197, 94, 0.4)';
-      theaterConfigStatus.style.color = '#4ade80';
-    } else {
-      theaterConfigStatus.style.background = 'rgba(239, 68, 68, 0.15)';
-      theaterConfigStatus.style.border = '1px solid rgba(239, 68, 68, 0.4)';
-      theaterConfigStatus.style.color = '#f87171';
-    }
-    theaterConfigStatus.textContent = message;
-  }
+  const theaterSettings = createTheaterSettingsController({
+    getTheaterId: resolveTheaterId,
+    searchInput: theaterConfigSearchInput,
+    searchClearBtn: theaterConfigSearchClearBtn,
+    chipsContainer: theaterConfigChips,
+    listContainer: theaterConfigList,
+    reloadBtn: configModalReloadBtn,
+    closeBtn: configModalCloseBtn,
+    doneBtn: configModalDoneBtn,
+  });
 
   async function openTheaterConfigModal(): Promise<void> {
     if (!theaterConfigModal) return;
     closePulloutMenu();
     theaterConfigModal.classList.add('active');
     theaterConfigModal.setAttribute('aria-hidden', 'false');
-    setTheaterConfigStatus('hidden');
-
-    if (theaterConfigEditor) {
-      theaterConfigEditor.value = 'Loading theater.yaml...';
-      theaterConfigEditor.disabled = true;
-      theaterConfigEditor.style.borderColor = 'rgba(255, 255, 255, 0.15)';
-    }
-
-    const activeTheaterId = resolveTheaterId() ?? '';
-    try {
-      const res = await fetch(`/api/theaters/${encodeURIComponent(activeTheaterId)}/config`);
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}: Failed to load theater.yaml`);
-      }
-      const data = (await res.json()) as TheaterConfigGetResponse;
-      if (theaterConfigEditor) {
-        theaterConfigEditor.value = data.config_yaml || '';
-        theaterConfigEditor.disabled = false;
-      }
-    } catch (error: unknown) {
-      setTheaterConfigStatus('error', readErrorMessage(error, 'Error loading theater.yaml'));
-      if (theaterConfigEditor) {
-        theaterConfigEditor.disabled = false;
-      }
-    }
+    await theaterSettings.load();
   }
 
   function closeTheaterConfigModal(): void {
-    if (!theaterConfigModal) return;
+    if (!theaterConfigModal || theaterSettings.hasPendingSaves()) return;
     theaterConfigModal.classList.remove('active');
     theaterConfigModal.setAttribute('aria-hidden', 'true');
   }
@@ -434,86 +374,8 @@ export function createTheaterModalsController(
     return Boolean(theaterConfigModal?.classList.contains('active'));
   }
 
-  async function formatTheaterConfig(quiet = false): Promise<boolean> {
-    if (!theaterConfigEditor) return false;
-    const yamlText = theaterConfigEditor.value;
-
-    try {
-      const res = await fetch('/api/theaters/format-yaml', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ config_yaml: yamlText }),
-      });
-      const data = (await res.json()) as TheaterYamlFormatResponse;
-
-      if (!res.ok) {
-        throw new Error(data.detail || 'Invalid YAML syntax');
-      }
-
-      if (data.formatted_yaml !== undefined) {
-        theaterConfigEditor.value = data.formatted_yaml;
-      }
-      theaterConfigEditor.style.borderColor = 'rgba(34, 197, 94, 0.5)';
-
-      if (!quiet) {
-        setTheaterConfigStatus('success', '✨ YAML formatted & syntax validated successfully!');
-      } else {
-        setTheaterConfigStatus('hidden');
-      }
-      return true;
-    } catch (error: unknown) {
-      theaterConfigEditor.style.borderColor = 'rgba(239, 68, 68, 0.6)';
-      setTheaterConfigStatus('error', `❌ ${readErrorMessage(error, 'YAML Syntax Error')}`);
-      return false;
-    }
-  }
-
-  async function saveTheaterConfig(): Promise<void> {
-    if (!theaterConfigEditor || !configModalSaveBtn) return;
-
-    const isValid = await formatTheaterConfig(true);
-    if (!isValid) {
-      return;
-    }
-
-    const yamlText = theaterConfigEditor.value;
-    setTheaterConfigStatus('info', 'Saving theater.yaml directly to current theater...');
-    configModalSaveBtn.disabled = true;
-
-    const activeTheaterId = resolveTheaterId() ?? '';
-    try {
-      const res = await fetch(`/api/theaters/${encodeURIComponent(activeTheaterId)}/config`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ config_yaml: yamlText }),
-      });
-
-      const data = (await res.json()) as TheaterConfigSaveResponse;
-      if (!res.ok) {
-        throw new Error(data.detail || 'Failed to save theater.yaml');
-      }
-
-      const successMessage =
-        data.message ||
-        'Saved directly to current theater. Restart to apply configs, and ensure you save the theater state to keep these settings.';
-      setTheaterConfigStatus('success', `✅ ${successMessage}`);
-    } catch (error: unknown) {
-      setTheaterConfigStatus('error', `❌ ${readErrorMessage(error, 'Error saving configuration')}`);
-    } finally {
-      configModalSaveBtn.disabled = false;
-    }
-  }
-
   const onMenuItemTheaterConfigClick = (): void => {
     void openTheaterConfigModal();
-  };
-
-  const onFormatClick = (): void => {
-    void formatTheaterConfig(false);
-  };
-
-  const onSaveClick = (): void => {
-    void saveTheaterConfig();
   };
 
   const onTheaterConfigBackdropClick = (event: MouseEvent): void => {
@@ -524,9 +386,7 @@ export function createTheaterModalsController(
 
   menuItemTheaterConfig?.addEventListener('click', onMenuItemTheaterConfigClick);
   configModalCloseBtn?.addEventListener('click', closeTheaterConfigModal);
-  configModalCancelBtn?.addEventListener('click', closeTheaterConfigModal);
-  configModalFormatBtn?.addEventListener('click', onFormatClick);
-  configModalSaveBtn?.addEventListener('click', onSaveClick);
+  configModalDoneBtn?.addEventListener('click', closeTheaterConfigModal);
   theaterConfigModal?.addEventListener('click', onTheaterConfigBackdropClick);
 
   // ========================================
@@ -574,8 +434,6 @@ export function createTheaterModalsController(
     openTheaterConfigModal,
     closeTheaterConfigModal,
     isTheaterConfigOpen,
-    formatTheaterConfig,
-    saveTheaterConfig,
     destroy: () => {
       if (adventureGuideAutoOpenTimer !== null) {
         window.clearTimeout(adventureGuideAutoOpenTimer);
@@ -585,6 +443,7 @@ export function createTheaterModalsController(
         window.clearTimeout(viewerCollabAutoOpenTimer);
         viewerCollabAutoOpenTimer = null;
       }
+      theaterSettings.destroy();
       menuLeftToggleBtn?.removeEventListener('click', openPulloutMenu);
       pulloutCloseBtn?.removeEventListener('click', closePulloutMenu);
       pulloutOverlay?.removeEventListener('click', onPulloutBackdropClick);
@@ -598,9 +457,7 @@ export function createTheaterModalsController(
       adventureGuideModal?.removeEventListener('click', onAdventureGuideBackdropClick);
       menuItemTheaterConfig?.removeEventListener('click', onMenuItemTheaterConfigClick);
       configModalCloseBtn?.removeEventListener('click', closeTheaterConfigModal);
-      configModalCancelBtn?.removeEventListener('click', closeTheaterConfigModal);
-      configModalFormatBtn?.removeEventListener('click', onFormatClick);
-      configModalSaveBtn?.removeEventListener('click', onSaveClick);
+      configModalDoneBtn?.removeEventListener('click', closeTheaterConfigModal);
       theaterConfigModal?.removeEventListener('click', onTheaterConfigBackdropClick);
       document.removeEventListener('keydown', onDocumentKeyDown);
     },

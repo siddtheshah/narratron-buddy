@@ -773,9 +773,9 @@
                         </button>
 
                         <button id="menu-item-theater-config" class="pullout-menu-item"
-                            title="Access and edit theater.yaml configuration">
+                            title="Search and update theater settings">
                             <span class="pullout-item-icon">⚙️</span>
-                            <span>Edit theater.yaml</span>
+                            <span>Theater Settings</span>
                         </button>
 
                         <label class="pullout-menu-item" for="minimal-mode-input">
@@ -1286,56 +1286,43 @@
         </div>
     </div>
 
-    <!-- Theater YAML Configuration Editor Modal -->
-    <div id="theater-config-modal" class="modal-overlay" role="dialog" aria-labelledby="theater-config-title"
-        aria-hidden="true" style="z-index: 9999;">
-        <div class="modal-card"
-            style="max-width: 640px; width: 90%; text-align: left; border: 1px solid rgba(168, 85, 247, 0.4); box-shadow: 0 0 35px rgba(168, 85, 247, 0.2);">
-            <button id="config-modal-close-btn" class="modal-close-btn"
-                aria-label="Close configuration editor">✕</button>
-            <div
-                style="display: flex; align-items: center; gap: 12px; margin-bottom: 1rem; border-bottom: 1px solid var(--glass-border); padding-bottom: 0.8rem;">
-                <div
-                    style="font-size: 1.6rem; background: rgba(168, 85, 247, 0.2); width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(168, 85, 247, 0.4);">
-                    ⚙️</div>
-                <div>
-                    <h3 id="theater-config-title" style="margin: 0; font-size: 1.25rem; color: #fff; font-weight: 600;">
-                        Theater Configuration (theater.yaml)</h3>
-                    <div style="font-size: 0.85rem; color: #94a3b8;">Directly edit session parameters and AI agent
-                        settings</div>
+    <!-- Theater Settings Modal -->
+    <div id="theater-config-modal" class="modal-overlay" role="dialog" aria-modal="true"
+        aria-labelledby="theater-config-title" aria-hidden="true" style="z-index: 9999;">
+        <div class="modal-card theater-settings-modal-card">
+            <div class="theater-settings-header">
+                <div class="theater-settings-header-title-group">
+                    <div class="theater-settings-icon" aria-hidden="true">⚙️</div>
+                    <div>
+                        <h3 id="theater-config-title" class="theater-settings-title">Theater Settings</h3>
+                        <div class="theater-settings-subtitle">Search and update session &amp; agent settings</div>
+                    </div>
+                </div>
+                <div class="theater-settings-header-actions">
+                    <button id="config-modal-reload-btn" type="button" class="theater-settings-icon-btn"
+                        aria-label="Reload settings" title="Reload settings">↻</button>
+                    <button id="config-modal-close-btn" type="button" class="theater-settings-icon-btn"
+                        aria-label="Close theater settings" title="Close">✕</button>
                 </div>
             </div>
 
-            <!-- Warning Banner -->
-            <div
-                style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); color: #fbbf24; padding: 10px 14px; border-radius: 12px; font-size: 0.85rem; font-weight: 500; margin-bottom: 1rem; display: flex; align-items: center; gap: 8px;">
-                <span>⚠️</span>
-                <span><strong>Note:</strong> You need to restart your agent to apply changes FROM
-                    <code>theater.yaml</code>.</span>
+            <div class="theater-settings-controls">
+                <div class="theater-settings-search-wrap">
+                    <span class="theater-settings-search-icon" aria-hidden="true">🔍</span>
+                    <input id="theater-config-search" type="search" class="theater-settings-search-input"
+                        placeholder="Search settings" aria-label="Search settings" autocomplete="off"
+                        spellcheck="false">
+                    <button id="theater-config-search-clear" type="button" class="theater-settings-search-clear"
+                        aria-label="Clear search" title="Clear search" hidden>✕</button>
+                </div>
+                <div id="theater-config-chips" class="theater-settings-chips" role="group"
+                    aria-label="Filter settings by section" hidden></div>
             </div>
 
-            <div style="margin-bottom: 1rem; position: relative;">
-                <textarea id="theater-config-editor" spellcheck="false" placeholder="Loading theater.yaml..."
-                    style="width: 100%; height: 320px; background: rgba(10, 12, 18, 0.95); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 12px; color: #a5b4fc; font-family: 'Fira Code', 'Courier New', monospace; font-size: 0.88rem; line-height: 1.5; padding: 12px; box-sizing: border-box; outline: none; resize: vertical; tab-size: 2; transition: border-color 0.2s;"></textarea>
-            </div>
+            <div id="theater-config-list" class="theater-settings-list"></div>
 
-            <div id="theater-config-status"
-                style="display: none; font-size: 0.85rem; padding: 8px 12px; border-radius: 8px; margin-bottom: 1rem; text-align: left;">
-            </div>
-
-            <div style="display: flex; gap: 10px; justify-content: flex-end; align-items: center;">
-                <button id="config-modal-format-btn" title="Format and check YAML syntax"
-                    style="background: rgba(168, 85, 247, 0.2); border: 1px solid rgba(168, 85, 247, 0.4); color: #c084fc; padding: 8px 16px; border-radius: 12px; font-size: 0.85rem; font-weight: 500; cursor: pointer; transition: all 0.2s; font-family: inherit; margin-right: auto;">
-                    ✨ Format YAML
-                </button>
-                <button id="config-modal-cancel-btn"
-                    style="background: rgba(255, 255, 255, 0.08); border: 1px solid var(--glass-border); color: #94a3b8; padding: 8px 18px; border-radius: 12px; font-size: 0.85rem; font-weight: 500; cursor: pointer; transition: all 0.2s; font-family: inherit;">
-                    Cancel
-                </button>
-                <button id="config-modal-save-btn"
-                    style="background: linear-gradient(135deg, #a855f7, #6366f1); border: none; color: #fff; padding: 8px 22px; border-radius: 12px; font-size: 0.85rem; font-weight: 600; cursor: pointer; box-shadow: 0 4px 15px rgba(168, 85, 247, 0.35); transition: all 0.2s; font-family: inherit;">
-                    💾 Save theater.yaml
-                </button>
+            <div class="theater-settings-footer">
+                <button id="config-modal-done-btn" type="button" class="theater-settings-done-btn">Done</button>
             </div>
         </div>
     </div>

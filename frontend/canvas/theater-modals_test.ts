@@ -27,7 +27,7 @@ function loadModalsHtml(): string {
   const pulloutEnd = template.indexOf('    <div id="report-theater-modal"', pulloutStart);
   const viewerGuideStart = template.indexOf('    <!-- Viewer Collaboration Guide Modal -->');
   const viewerGuideEnd = template.indexOf('    <!-- Baton Menu -->', viewerGuideStart);
-  const configStart = template.indexOf('    <!-- Theater YAML Configuration Editor Modal -->');
+  const configStart = template.indexOf('    <!-- Theater Settings Modal -->');
   const configEnd = template.indexOf('    <link rel="stylesheet"', configStart);
 
   if (
@@ -142,16 +142,23 @@ async function mountModalsHarness(
         adventureGuideAutoOpenDelayMs: adventureDelayMs,
         theaterConfigModal: document.getElementById('theater-config-modal'),
         menuItemTheaterConfig: document.getElementById('menu-item-theater-config'),
-        configModalCloseBtn: document.getElementById('config-modal-close-btn'),
-        configModalCancelBtn: document.getElementById('config-modal-cancel-btn'),
-        configModalFormatBtn: document.getElementById('config-modal-format-btn'),
-        configModalSaveBtn: document.getElementById(
-          'config-modal-save-btn',
+        configModalCloseBtn: document.getElementById(
+          'config-modal-close-btn',
         ) as HTMLButtonElement | null,
-        theaterConfigEditor: document.getElementById(
-          'theater-config-editor',
-        ) as HTMLTextAreaElement | null,
-        theaterConfigStatus: document.getElementById('theater-config-status'),
+        configModalDoneBtn: document.getElementById(
+          'config-modal-done-btn',
+        ) as HTMLButtonElement | null,
+        configModalReloadBtn: document.getElementById(
+          'config-modal-reload-btn',
+        ) as HTMLButtonElement | null,
+        theaterConfigSearchInput: document.getElementById(
+          'theater-config-search',
+        ) as HTMLInputElement | null,
+        theaterConfigSearchClearBtn: document.getElementById(
+          'theater-config-search-clear',
+        ) as HTMLButtonElement | null,
+        theaterConfigChips: document.getElementById('theater-config-chips'),
+        theaterConfigList: document.getElementById('theater-config-list'),
         isOratorCommandOpen: () => win.oratorCommandOpen,
         closeOratorCommand: () => {
           win.oratorCommandOpen = false;
@@ -350,40 +357,126 @@ test('viewer collab guide auto-opens when unseen and respects Escape priority', 
   expect(scheduled).toBe(false);
 });
 
-test('theater config modal loads, formats, validates before saving, saves, and handles errors', async ({
+test('theater settings modal filters by chips, searches, updates single values, and handles errors', async ({
   canvas,
   page,
 }) => {
-  let getConfigResponse: { status: number; body: Record<string, unknown> } = {
-    status: 200,
-    body: { config_yaml: 'title: Alpha\nadventures: true\n' },
-  };
-  let formatResponse: { status: number; body: Record<string, unknown> } = {
-    status: 200,
-    body: { formatted_yaml: 'title: Alpha\nformatted: true\n' },
-  };
-  let saveResponse: { status: number; body: Record<string, unknown> } = {
-    status: 200,
-    body: { message: 'Config persisted.' },
-  };
-  let saveCallCount = 0;
+  interface MockSetting {
+    path: string;
+    title: string;
+    group: string;
+    kind: 'toggle' | 'text' | 'multiline' | 'number' | 'choice';
+    description: string;
+    choices: string[];
+    value: string | boolean | number | null;
+  }
+
+  let settingsState: MockSetting[] = [
+    {
+      path: 'live_agent.special_instructions',
+      title: 'Agent instructions',
+      group: 'Narration',
+      kind: 'multiline',
+      description: 'Tell the live agent how to narrate and interact with the audience.',
+      choices: [],
+      value: 'Be quirky and playful.',
+    },
+    {
+      path: 'image_generation.enabled',
+      title: 'AI image generation',
+      group: 'Images',
+      kind: 'toggle',
+      description: 'Allow the agent to create new images.',
+      choices: [],
+      value: true,
+    },
+    {
+      path: 'visuals.style',
+      title: 'Visual style',
+      group: 'Images',
+      kind: 'text',
+      description: 'Describe the look of generated images.',
+      choices: [],
+      value: 'charming',
+    },
+    {
+      path: 'visuals.cycle_length',
+      title: 'Image display time',
+      group: 'Images',
+      kind: 'number',
+      description: 'Minimum time an image stays on the canvas, in seconds.',
+      choices: [],
+      value: 8,
+    },
+    {
+      path: 'animation.forced_technique',
+      title: 'Animation technique',
+      group: 'Images',
+      kind: 'choice',
+      description: 'Choose a technique or let the agent select one for each scene.',
+      choices: ['triframe', 'layered', 'video'],
+      value: null,
+    },
+    {
+      path: 'music.use_generated_music',
+      title: 'Generated music',
+      group: 'Audio',
+      kind: 'toggle',
+      description: 'Allow the agent to create or use AI generated music.',
+      choices: [],
+      value: false,
+    },
+  ];
+
+  let getStatus = 200;
+  let getErrorDetail = 'Only the theater owner can edit settings.';
+  let patchError: { status: number; detail: string } | null = null;
+  const pendingPatch: { release: (() => void) | null } = { release: null };
+  let holdNextPatch = false;
+  const patchPayloads: Array<{ path: string; value: unknown; previous_value: unknown }> = [];
 
   await canvas.serveRoute(
-    (url) => url.origin === CANVAS_ORIGIN && url.pathname === '/api/theaters/stage-alpha/config',
+    (url) =>
+      url.origin === CANVAS_ORIGIN &&
+      url.pathname === '/api/theaters/stage-alpha/config/settings',
     async (route) => {
       if (route.request().method() === 'GET') {
-        await route.fulfill({ status: getConfigResponse.status, json: getConfigResponse.body });
+        if (getStatus !== 200) {
+          await route.fulfill({ status: getStatus, json: { detail: getErrorDetail } });
+          return;
+        }
+        await route.fulfill({ status: 200, json: settingsState });
         return;
       }
-      saveCallCount += 1;
-      await route.fulfill({ status: saveResponse.status, json: saveResponse.body });
-    },
-  );
 
-  await canvas.serveRoute(
-    (url) => url.origin === CANVAS_ORIGIN && url.pathname === '/api/theaters/format-yaml',
-    async (route) => {
-      await route.fulfill({ status: formatResponse.status, json: formatResponse.body });
+      const payload = route.request().postDataJSON() as {
+        path: string;
+        value: string | boolean | number | null;
+        previous_value: string | boolean | number | null;
+      };
+      patchPayloads.push(payload);
+
+      if (holdNextPatch) {
+        holdNextPatch = false;
+        await new Promise<void>((resolve) => {
+          pendingPatch.release = resolve;
+        });
+      }
+
+      if (patchError) {
+        const err = patchError;
+        patchError = null;
+        await route.fulfill({ status: err.status, json: { detail: err.detail } });
+        return;
+      }
+
+      const target = settingsState.find((item) => item.path === payload.path);
+      if (!target) {
+        await route.fulfill({ status: 422, json: { detail: 'Unknown setting.' } });
+        return;
+      }
+      target.value = payload.value;
+      await route.fulfill({ status: 200, json: target });
     },
   );
 
@@ -394,48 +487,156 @@ test('theater config modal loads, formats, validates before saving, saves, and h
   await page.locator('#menu-item-theater-config').click();
 
   const modal = page.locator('#theater-config-modal');
-  const editor = page.locator('#theater-config-editor');
-  const status = page.locator('#theater-config-status');
+  const chips = page.locator('#theater-config-chips');
+  const searchInput = page.locator('#theater-config-search');
   await expect(page.locator('#pullout-overlay')).not.toHaveClass(/active/);
   await expect(modal).toHaveClass(/active/);
-  await expect(editor).toHaveValue('title: Alpha\nadventures: true\n');
-  await expect(editor).toBeEnabled();
 
-  // Format YAML success
-  await page.locator('#config-modal-format-btn').click();
-  await expect(editor).toHaveValue('title: Alpha\nformatted: true\n');
-  await expect(status).toBeVisible();
-  await expect(status).toContainText('YAML formatted & syntax validated successfully!');
+  // Chips render All + unique groups in order
+  await expect(chips.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(chips.getByRole('button', { name: 'Narration' })).toBeVisible();
+  await expect(chips.getByRole('button', { name: 'Images' })).toBeVisible();
+  await expect(chips.getByRole('button', { name: 'Audio' })).toBeVisible();
 
-  // Save aborts when pre-save format validation fails
-  formatResponse = { status: 400, body: { detail: 'Bad indentation on line 2' } };
-  await page.locator('#config-modal-save-btn').click();
-  await expect(status).toContainText('❌ Bad indentation on line 2');
-  expect(saveCallCount).toBe(0);
+  // Filter by Audio chip
+  await chips.getByRole('button', { name: 'Audio' }).click();
+  await expect(chips.getByRole('button', { name: 'Audio' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.locator('.theater-setting-card')).toHaveCount(1);
+  await expect(page.locator('.theater-setting-title')).toHaveText(['Generated music']);
 
-  // Save succeeds when format validation passes
-  formatResponse = { status: 200, body: { formatted_yaml: 'title: Clean\n' } };
-  await page.locator('#config-modal-save-btn').click();
-  await expect(editor).toHaveValue('title: Clean\n');
-  await expect(status).toContainText('✅ Config persisted.');
-  await expect(page.locator('#config-modal-save-btn')).toBeEnabled();
-  expect(saveCallCount).toBe(1);
+  // Search within selected chip shows scoped empty state with "Search All Sections"
+  await searchInput.fill('watercolor style');
+  await expect(page.locator('#theater-config-search-clear')).toBeVisible();
+  await searchInput.fill('visual style');
+  await expect(page.getByText('No results in Audio')).toBeVisible();
+  await page.getByRole('button', { name: 'Search All Sections' }).click();
+  await expect(chips.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.theater-setting-card')).toHaveCount(1);
+  await expect(page.locator('.theater-setting-title')).toHaveText(['Visual style']);
 
-  // Save failure displays error banner and re-enables save button
-  saveResponse = { status: 500, body: { detail: 'Disk read-only' } };
-  await page.locator('#config-modal-save-btn').click();
-  await expect(status).toContainText('❌ Disk read-only');
-  await expect(page.locator('#config-modal-save-btn')).toBeEnabled();
+  // Clear search restores all settings
+  await page.locator('#theater-config-search-clear').click();
+  await expect(searchInput).toHaveValue('');
+  await expect(page.locator('.theater-setting-card')).toHaveCount(6);
 
-  // Close via cancel, reopen with GET error, close via Escape
-  await page.locator('#config-modal-cancel-btn').click();
+  // Clicking an active group chip toggles back to All
+  await chips.getByRole('button', { name: 'Images' }).click();
+  await expect(page.locator('.theater-setting-card')).toHaveCount(4);
+  await chips.getByRole('button', { name: 'Images' }).click();
+  await expect(chips.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.theater-setting-card')).toHaveCount(6);
+
+  // Toggle setting updates immediately via single-setting PATCH
+  const musicToggle = page.getByRole('switch', { name: 'Generated music' });
+  await expect(musicToggle).not.toBeChecked();
+  await musicToggle.click();
+  await expect(musicToggle).toBeChecked();
+  await expect(
+    page.locator('.theater-setting-card[data-setting-path="music.use_generated_music"]'),
+  ).toContainText('✓ Saved');
+  expect(patchPayloads[0]).toEqual({
+    path: 'music.use_generated_music',
+    value: true,
+    previous_value: false,
+  });
+
+  // Choice setting updates immediately (and supports Automatic -> null)
+  const techniqueSelect = page.getByLabel('Animation technique selection');
+  await expect(techniqueSelect).toHaveValue('');
+  await techniqueSelect.selectOption('layered');
+  await expect(techniqueSelect).toHaveValue('layered');
+  await techniqueSelect.selectOption('');
+  await expect(techniqueSelect).toHaveValue('');
+  expect(patchPayloads[1]).toEqual({
+    path: 'animation.forced_technique',
+    value: 'layered',
+    previous_value: null,
+  });
+  expect(patchPayloads[2]).toEqual({
+    path: 'animation.forced_technique',
+    value: null,
+    previous_value: 'layered',
+  });
+
+  // Number setting validates invalid input client-side, then saves valid number
+  const cycleInput = page.getByLabel('Image display time', { exact: true });
+  const cycleSave = page.getByRole('button', { name: 'Save Image display time' });
+  await expect(cycleSave).toBeDisabled();
+  await cycleInput.fill('not-a-number');
+  await expect(cycleSave).toBeEnabled();
+  await cycleSave.click();
+  await expect(
+    page.locator('.theater-setting-card[data-setting-path="visuals.cycle_length"]'),
+  ).toContainText('Enter a number.');
+  expect(patchPayloads).toHaveLength(3);
+
+  await cycleInput.fill('12');
+  await cycleSave.click();
+  await expect(cycleSave).toBeDisabled();
+  await expect(
+    page.locator('.theater-setting-card[data-setting-path="visuals.cycle_length"]'),
+  ).toContainText('✓ Saved');
+  expect(patchPayloads[3]).toEqual({
+    path: 'visuals.cycle_length',
+    value: 12,
+    previous_value: 8,
+  });
+
+  // Text setting saves via Enter key and handles server error inline
+  const styleInput = page.getByLabel('Visual style', { exact: true });
+  patchError = { status: 409, detail: 'This setting changed. Reload settings and try again.' };
+  await styleInput.fill('watercolor');
+  await styleInput.press('Enter');
+  await expect(
+    page.locator('.theater-setting-card[data-setting-path="visuals.style"]'),
+  ).toContainText('This setting changed. Reload settings and try again.');
+
+  // Multiline setting saves via Save button
+  const instructionsInput = page.getByLabel('Agent instructions', { exact: true });
+  const instructionsSave = page.getByRole('button', { name: 'Save Agent instructions' });
+  await instructionsInput.fill('Keep scenes atmospheric and calm.');
+  await instructionsSave.click();
+  await expect(instructionsSave).toBeDisabled();
+  expect(patchPayloads[5]).toEqual({
+    path: 'live_agent.special_instructions',
+    value: 'Keep scenes atmospheric and calm.',
+    previous_value: 'Be quirky and playful.',
+  });
+
+  // Pending save disables Done/Close/Reload and blocks Escape dismissal
+  holdNextPatch = true;
+  await page.getByRole('switch', { name: 'AI image generation' }).click();
+  await expect(page.locator('#config-modal-done-btn')).toBeDisabled();
+  await expect(page.locator('#config-modal-close-btn')).toBeDisabled();
+  await expect(page.locator('#config-modal-reload-btn')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(modal).toHaveClass(/active/);
+
+  pendingPatch.release?.();
+  await expect(page.locator('#config-modal-done-btn')).toBeEnabled();
+
+  // Reload button re-fetches settings and clears saved badges
+  await page.locator('#config-modal-reload-btn').click();
+  await expect(
+    page.locator('.theater-setting-card[data-setting-path="visuals.style"]'),
+  ).not.toContainText('This setting changed.');
+
+  // Close via Done, reopen with GET 403 error, retry after fixing status, close via Escape
+  await page.locator('#config-modal-done-btn').click();
   await expect(modal).not.toHaveClass(/active/);
 
-  getConfigResponse = { status: 404, body: { detail: 'Missing' } };
+  getStatus = 403;
   await page.locator('#menu-left-toggle-btn').click();
   await page.locator('#menu-item-theater-config').click();
-  await expect(status).toContainText('HTTP 404: Failed to load theater.yaml');
-  await expect(editor).toBeEnabled();
+  await expect(page.getByText("Couldn't load settings")).toBeVisible();
+  await expect(page.getByText('Only the theater owner can edit settings.')).toBeVisible();
+
+  getStatus = 200;
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.locator('.theater-setting-card')).toHaveCount(6);
 
   await page.keyboard.press('Escape');
   await expect(modal).not.toHaveClass(/active/);
