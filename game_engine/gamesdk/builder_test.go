@@ -1,0 +1,287 @@
+package gamesdk
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func minimalCounterGame() *GameBuilder {
+	g := NewGame()
+	g.StateInt("count", 0, Min(0), Max(10))
+	g.Action("increment").
+		Permission("contributor").
+		Guard(`state.count < 10`).
+		PatchResult(map[string]string{
+			"count": `state.count + 1`,
+		})
+	g.View(
+		Column(
+			Text(`"Count: " + string(state.count)`),
+			Button(Lit("Add one")).
+				Prop("disabled", `state.count >= 10`).
+				OnAction(NewViewAction("increment", "{}")),
+		),
+	)
+	return g
+}
+
+func TestMinimalCounterCompilesToJSON(t *testing.T) {
+	compiled, err := minimalCounterGame().Compile()
+	if err != nil {
+		t.Fatalf("expected valid game, got error: %v", err)
+	}
+	if compiled.Definition.Version != 2 {
+		t.Fatalf("expected version 2, got %d", compiled.Definition.Version)
+	}
+	if len(compiled.JSON) == 0 {
+		t.Fatal("expected non-empty JSON output")
+	}
+
+	var parsed map[string]any
+	if err := json.Unmarshal(compiled.JSON, &parsed); err != nil {
+		t.Fatalf("invalid JSON output: %v", err)
+	}
+	transitions := parsed["transitions"].(map[string]any)
+	inc := transitions["increment"].(map[string]any)
+	if inc["result"] != `{"count": state.count + 1}` {
+		t.Fatalf("unexpected PatchResult output: %v", inc["result"])
+	}
+}
+
+func TestOrderedFunctionsPreservedInJSON(t *testing.T) {
+	g := minimalCounterGame()
+	g.Function("twice", []string{"x"}, `x * 2`)
+	g.Function("fourTimes", []string{"x"}, `twice(twice(x))`)
+
+	compiled, err := g.Compile()
+	if err != nil {
+		t.Fatalf("expected valid ordered functions, got error: %v", err)
+	}
+	jsonStr := string(compiled.JSON)
+	idxTwice := strings.Index(jsonStr, `"twice":`)
+	idxFour := strings.Index(jsonStr, `"fourTimes":`)
+	if idxTwice < 0 || idxFour < 0 || idxTwice >= idxFour {
+		t.Fatalf("expected 'twice' before 'fourTimes' in JSON, got: %s", jsonStr)
+	}
+}
+
+func TestPatchResultCopiesUnchangedFields(t *testing.T) {
+	g := NewGame()
+	g.StateInt("a", 1)
+	g.StateString("b", "hello", MaxLen(20))
+	g.StateBool("c", false)
+	g.Action("bump").PatchResult(map[string]string{"a": "state.a + 1"})
+	g.View(Text(`state.b`))
+
+	compiled, err := g.Compile()
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+	got := compiled.Definition.Transitions["bump"].Result
+	want := `{"a": state.a + 1, "b": state.b, "c": state.c}`
+	if got != want {
+		t.Fatalf("PatchResult mismatch:\n got: %s\nwant: %s", got, want)
+	}
+}
+
+func TestCompileCatchesErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		build   func() *GameBuilder
+		wantSub string
+	}{
+		{
+			name: "unknown state field in guard",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Action("bad").Guard(`state.cnt < 5`).PatchResult(map[string]string{"count": "state.count + 1"})
+				return g
+			},
+			wantSub: "unknown state variable state.cnt",
+		},
+		{
+			name: "unknown action parameter",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Action("add").
+					ParamInt("amount", Min(1), Max(5)).
+					PatchResult(map[string]string{"count": "state.count + action.amt"})
+				return g
+			},
+			wantSub: "unknown action parameter action.amt",
+		},
+		{
+			name: "unknown constant",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Const("limit", 10)
+				g.Action("bad").Guard(`state.count < constants.lim`).ResetToInitial()
+				return g
+			},
+			wantSub: "unknown constant constants.lim",
+		},
+		{
+			name: "unknown state field in PatchResult",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Action("bad").PatchResult(map[string]string{"nonexistent": "1"})
+				return g
+			},
+			wantSub: `unknown state variable "nonexistent"`,
+		},
+		{
+			name: "CEL syntax error",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Action("bad").Guard(`state.count <`).ResetToInitial()
+				return g
+			},
+			wantSub: "CEL compile error",
+		},
+		{
+			name: "non-bool guard",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Action("bad").Guard(`1 + 2`).ResetToInitial()
+				return g
+			},
+			wantSub: "expected bool expression",
+		},
+		{
+			name: "forward function reference rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Function("first", []string{"x"}, `second(x)`)
+				g.Function("second", []string{"x"}, `x + 1`)
+				return g
+			},
+			wantSub: "undeclared reference to 'second'",
+		},
+		{
+			name: "recursive function rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Function("fact", []string{"n"}, `n <= 1 ? 1 : n * fact(n - 1)`)
+				return g
+			},
+			wantSub: "undeclared reference to 'fact'",
+		},
+		{
+			name: "unsupported CEL method rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Action("bad").Guard(`"hello".startsWith("h")`).ResetToInitial()
+				return g
+			},
+			wantSub: `unsupported CEL method "startsWith"`,
+		},
+		{
+			name: "action in available rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Action("narr").Actor("narratron").Available(`action.x > 0`).ResetToInitial()
+				return g
+			},
+			wantSub: "undeclared reference to 'action'",
+		},
+		{
+			name: "canvas without canvas_api rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Action("bad").Guard(`canvas.page != null`).ResetToInitial()
+				return g
+			},
+			wantSub: "undeclared reference to 'canvas'",
+		},
+		{
+			name: "next_state outside canvas_effects rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame().CanvasAPI("put_stamp")
+				g.Action("bad").Guard(`next_state.count > 0`).ResetToInitial()
+				return g
+			},
+			wantSub: "undeclared reference to 'next_state'",
+		},
+		{
+			name: "function accessing state implicitly rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Function("bad", []string{"x"}, `state.count + x`)
+				return g
+			},
+			wantSub: "undeclared reference to 'state'",
+		},
+		{
+			name: "narratron action with contributor permission rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Action("bad").Actor("narratron").Permission("contributor").ResetToInitial()
+				return g
+			},
+			wantSub: "narratron actions cannot declare contributor permission",
+		},
+		{
+			name: "user field other than username rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Action("bad").Guard(`user.email != ""`).ResetToInitial()
+				return g
+			},
+			wantSub: "user only exposes user.username",
+		},
+		{
+			name: "schema $ref rejected",
+			build: func() *GameBuilder {
+				g := NewGame()
+				g.StateField("x", 0, Schema{"$ref": "#/defs/foo"})
+				g.Action("noop").ResetToInitial()
+				g.View(Text(`"hi"`))
+				return g
+			},
+			wantSub: `cannot contain "$ref" references`,
+		},
+		{
+			name: "multiple presentations rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Panel().Param("count", "state.count")
+				return g
+			},
+			wantSub: "specify exactly one of View, Panel, or RenderedCanvas",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tc.build().Compile()
+			if err == nil {
+				t.Fatalf("expected compile error containing %q, got nil", tc.wantSub)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("expected error containing %q, got:\n%v", tc.wantSub, err)
+			}
+		})
+	}
+}
+
+func TestRenderedCanvasAndRepeatBindings(t *testing.T) {
+	g := NewGame()
+	g.StateInt("column", 0, Min(0), Max(9))
+	g.ConstRange("tiles", 4)
+	g.Action("step").Guard(`state.column < 9`).PatchResult(map[string]string{"column": "state.column + 1"})
+	g.RenderedCanvas(
+		SVG("0 0 960 540",
+			Image("tile.svg").
+				RepeatOver(`constants.tiles`, "tile").
+				Prop("x", `tile * 96`).
+				Prop("y", `0`).
+				Prop("width", `96`).
+				Prop("height", `96`),
+		),
+	)
+
+	if _, err := g.Compile(); err != nil {
+		t.Fatalf("expected valid rendered_canvas game, got error: %v", err)
+	}
+}
