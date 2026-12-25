@@ -20,7 +20,7 @@ def make_example_canvas(tmp_path: Path) -> CanvasStateManager:
 
 def make_preview_checkers_game(tmp_path: Path) -> GameState:
     """Keep legacy local-preview coverage separate from the canvas-enabled example."""
-    source = Path("adventures/example_adventure/game/game.yaml")
+    source = Path("adventures/example_adventure/game/game.json")
     definition = GameDefinition.model_validate_json(game_source_json(source.read_bytes(), source.name))
     # Freeze the structured layout for legacy renderer/local-preview coverage.
     view_source = Path("testing/testdata/checkers_view.yaml")

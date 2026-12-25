@@ -768,8 +768,10 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 			allErrs = append(allErrs, checkViewAction("panel.actions."+id, act, pScope)...)
 		}
 		panelDef = &PanelDefinition{
-			Parameters: resolvedParams,
-			Actions:    g.panel.actions,
+			Parameters:  resolvedParams,
+			Actions:     g.panel.actions,
+			paramOrder:  append([]string(nil), g.panel.paramOrder...),
+			actionOrder: append([]string(nil), g.panel.actionOrder...),
 		}
 	}
 

@@ -142,7 +142,7 @@ async function setupGameLabRoutes(
         await route.fulfill({
           json: {
             games: [
-              'adventures/example_adventure/game/game.yaml',
+              'adventures/example_adventure/game/game.json',
               'games/example_game/game/game.yaml',
             ],
             providers: [

@@ -192,7 +192,7 @@ values. Duplicate keys, aliases, custom executable tags and non-finite numbers
 are rejected. Only lowercase `true` and `false` implicitly become booleans;
 words like `yes`, `no`, `on`, `off`, and dates remain strings. YAML goes through
 the same schemas, CEL validation and execution limits as JSON. The bundled
-`adventures/example_adventure/game/game.yaml` is a commented checkers example.
+`adventures/example_adventure/game/game.json` is a checkers example built from `adventures/example_adventure/game/main.go` using `game_engine/gamesdk`.
 
 ## State and transitions
 

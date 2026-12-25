@@ -4,7 +4,7 @@ Run with ``uv run python -m testlab.labs.game_harness --help``.
 """
 
 # Run the checkers scenario from the repository root with this command:
-# uv run python -m testlab.labs.game_harness --game adventures/example_adventure/game/game.yaml --scenario testlab/assets/scenarios/checkers.json --provider gemini-3 --output output/game-test/report.json
+# uv run python -m testlab.labs.game_harness --game adventures/example_adventure/game/game.json --scenario testlab/assets/scenarios/checkers.json --provider gemini-3 --output output/game-test/report.json
 # Live runs use provider configuration and credentials from .env. The default
 # model is gemini-3.5-flash-lite. Override it with --model. Exit status is 0 on
 # pass and 1 on failure.

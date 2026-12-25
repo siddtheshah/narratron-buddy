@@ -10,11 +10,16 @@ from unittest.mock import Mock
 import pytest
 
 from game_engine.game_runtime import GameAction
+from game_engine.game_source import find_game_file
 from game_engine.game_state import GameState
 from testing.game_fixtures import make_example_canvas
 
 
-ADVENTURES = sorted(Path("adventures").glob("*/game/game.yaml"))
+ADVENTURES = [
+    game_file
+    for adventure_dir in sorted(Path("adventures").iterdir())
+    if adventure_dir.is_dir() and (game_file := find_game_file(adventure_dir)) is not None
+]
 
 
 @pytest.mark.parametrize("source", ADVENTURES, ids=[path.parents[1].name for path in ADVENTURES])

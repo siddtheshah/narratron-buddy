@@ -187,7 +187,7 @@ def test_default_draft_matches_example_theater_and_preserves_assets_on_publish(t
 def test_game_format_replacement_is_atomic_and_multiple_declarations_are_rejected(tmp_path: Path) -> None:
     store = TheaterBuilderStore(tmp_path, database_manager=make_quota_database())
     info = store.create(7, "Game", "live_agent: {}\n", populate_default=False)
-    game = Path("adventures/example_adventure/game/game.yaml").read_bytes()
+    game = Path("adventures/example_adventure/game/game.json").read_bytes()
     store.write_files(info, {"game/game.yaml": game, "game/entity_schema.json": b'{"type": "object"}'})
     revision = info.revision
     with pytest.raises(ValueError, match="only one game declaration"):

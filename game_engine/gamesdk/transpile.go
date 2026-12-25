@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 
+	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/parser"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -205,15 +207,16 @@ type transpileResult struct {
 }
 
 type symEnv struct {
-	vars         map[string]string
-	structPatch  map[string]map[string]string
-	structOrder  map[string][]string
-	structTypes  map[string]*types.Struct
-	derivedIdent string
-	emitBindings bool
-	reassigned   map[string]bool
-	bindings     *[]Binding
-	usedNames    map[string]bool
+	vars          map[string]string
+	structPatch   map[string]map[string]string
+	structOrder   map[string][]string
+	structTypes   map[string]*types.Struct
+	structMutated map[string]bool
+	derivedIdent  string
+	emitBindings  bool
+	reassigned    map[string]bool
+	bindings      *[]Binding
+	usedNames     map[string]bool
 }
 
 func (e *symEnv) cloneForBranch() *symEnv {
@@ -237,16 +240,21 @@ func (e *symEnv) cloneForBranch() *symEnv {
 	for k, st := range e.structTypes {
 		stypes[k] = st
 	}
+	mutated := make(map[string]bool, len(e.structMutated))
+	for k, v := range e.structMutated {
+		mutated[k] = v
+	}
 	return &symEnv{
-		vars:         vars,
-		structPatch:  patches,
-		structOrder:  orders,
-		structTypes:  stypes,
-		derivedIdent: e.derivedIdent,
-		emitBindings: false, // Never emit transition bindings inside conditional branches.
-		reassigned:   e.reassigned,
-		bindings:     e.bindings,
-		usedNames:    e.usedNames,
+		vars:          vars,
+		structPatch:   patches,
+		structOrder:   orders,
+		structTypes:   stypes,
+		structMutated: mutated,
+		derivedIdent:  e.derivedIdent,
+		emitBindings:  false, // Never emit transition bindings inside conditional branches.
+		reassigned:    e.reassigned,
+		bindings:      e.bindings,
+		usedNames:     e.usedNames,
 	}
 }
 
@@ -293,14 +301,15 @@ func (t *transpiler) transpileLocated(loc *locatedFunc) (*transpileResult, error
 	}
 
 	env := &symEnv{
-		vars:         map[string]string{},
-		structPatch:  map[string]map[string]string{},
-		structOrder:  map[string][]string{},
-		structTypes:  map[string]*types.Struct{},
-		emitBindings: t.mode == modeTransitionResult,
-		reassigned:   findReassignedVars(loc.body),
-		bindings:     &bindings,
-		usedNames:    usedNames,
+		vars:          map[string]string{},
+		structPatch:   map[string]map[string]string{},
+		structOrder:   map[string][]string{},
+		structTypes:   map[string]*types.Struct{},
+		structMutated: map[string]bool{},
+		emitBindings:  t.mode == modeTransitionResult,
+		reassigned:    findReassignedVars(loc.body),
+		bindings:      &bindings,
+		usedNames:     usedNames,
 	}
 
 	var celParams []string
@@ -383,8 +392,11 @@ func (t *transpiler) transpileLocated(loc *locatedFunc) (*transpileResult, error
 		return nil, t.errAt(loc.body.End(), "function %s must return a value along all paths", loc.name)
 	}
 
+	for i := range bindings {
+		bindings[i].Expr = canonicalizeCEL(bindings[i].Expr)
+	}
 	return &transpileResult{
-		expr:       expr,
+		expr:       canonicalizeCEL(expr),
 		params:     celParams,
 		bindings:   bindings,
 		stripIndex: stripIdx,
@@ -719,6 +731,7 @@ func (t *transpiler) handleAssign(stmt *ast.AssignStmt, env *symEnv) error {
 				return t.errAt(target.Pos(), "%v", err)
 			}
 			patch[jName] = rhsCEL
+			env.structMutated[rootIdent.Name] = true
 
 		default:
 			return t.errAt(lhs.Pos(), "unsupported assignment target %T (slices/maps are immutable in CEL; use gamesdk.Map to construct updated slices)", lhs)
@@ -755,7 +768,11 @@ func mergeBranchEnvs(base *symEnv, condCEL string, thenEnv, elseEnv *symEnv) {
 			}
 			if tv != ev {
 				basePatch[field] = fmt.Sprintf("(%s ? %s : %s)", condCEL, tv, ev)
+				base.structMutated[varName] = true
 			}
+		}
+		if thenEnv.structMutated[varName] || elseEnv.structMutated[varName] {
+			base.structMutated[varName] = true
 		}
 	}
 }
@@ -786,6 +803,9 @@ func (t *transpiler) transpileExpr(expr ast.Expr, env *symEnv) (string, error) {
 
 	case *ast.Ident:
 		if patch, ok := env.structPatch[e.Name]; ok {
+			if !env.structMutated[e.Name] {
+				return env.vars[e.Name], nil
+			}
 			return formatStructMap(env.structOrder[e.Name], patch), nil
 		}
 		if v, ok := env.vars[e.Name]; ok {
@@ -1512,4 +1532,33 @@ func isGamesdkType(goType types.Type, name string) bool {
 	}
 	obj := named.Obj()
 	return obj.Name() == name && obj.Pkg() != nil && strings.TrimSuffix(obj.Pkg().Path(), "_test") == gamesdkPkgPath
+}
+
+var (
+	unparseEnvOnce sync.Once
+	unparseEnv     *cel.Env
+)
+
+// CanonicalizeCEL parses a CEL expression with macro call tracking and unparses it
+// into canonical form with minimal precedence-preserving parentheses.
+func CanonicalizeCEL(expr string) (string, error) {
+	unparseEnvOnce.Do(func() {
+		unparseEnv, _ = cel.NewEnv(cel.EnableMacroCallTracking())
+	})
+	if unparseEnv == nil {
+		return expr, nil
+	}
+	parsed, issues := unparseEnv.Parse(expr)
+	if issues != nil && issues.Err() != nil {
+		return "", issues.Err()
+	}
+	return parser.Unparse(parsed.NativeRep().Expr(), parsed.NativeRep().SourceInfo(), parser.WrapOnColumn(10000))
+}
+
+func canonicalizeCEL(expr string) string {
+	out, err := CanonicalizeCEL(expr)
+	if err != nil {
+		return expr
+	}
+	return out
 }

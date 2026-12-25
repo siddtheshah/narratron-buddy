@@ -71,8 +71,79 @@ type CanvasAPIDefinition struct {
 
 // PanelDefinition is the JSON representation of an authored panel.html contract.
 type PanelDefinition struct {
-	Parameters map[string]string     `json:"parameters,omitempty"`
-	Actions    map[string]ViewAction `json:"actions,omitempty"`
+	Parameters  map[string]string     `json:"parameters,omitempty"`
+	Actions     map[string]ViewAction `json:"actions,omitempty"`
+	paramOrder  []string
+	actionOrder []string
+}
+
+// MarshalJSON preserves panel parameter and action declaration order in game.json.
+func (p PanelDefinition) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	wrote := false
+	if len(p.Parameters) > 0 {
+		buf.WriteString(`"parameters":{`)
+		keys := p.paramOrder
+		if len(keys) != len(p.Parameters) {
+			keys = make([]string, 0, len(p.Parameters))
+			for k := range p.Parameters {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+		}
+		for i, k := range keys {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			kb, err := json.Marshal(k)
+			if err != nil {
+				return nil, err
+			}
+			vb, err := json.Marshal(p.Parameters[k])
+			if err != nil {
+				return nil, err
+			}
+			buf.Write(kb)
+			buf.WriteByte(':')
+			buf.Write(vb)
+		}
+		buf.WriteByte('}')
+		wrote = true
+	}
+	if len(p.Actions) > 0 {
+		if wrote {
+			buf.WriteByte(',')
+		}
+		buf.WriteString(`"actions":{`)
+		keys := p.actionOrder
+		if len(keys) != len(p.Actions) {
+			keys = make([]string, 0, len(p.Actions))
+			for k := range p.Actions {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+		}
+		for i, k := range keys {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			kb, err := json.Marshal(k)
+			if err != nil {
+				return nil, err
+			}
+			vb, err := json.Marshal(p.Actions[k])
+			if err != nil {
+				return nil, err
+			}
+			buf.Write(kb)
+			buf.WriteByte(':')
+			buf.Write(vb)
+		}
+		buf.WriteByte('}')
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
 }
 
 // TransitionDefinition is the JSON representation of a game transition/action.

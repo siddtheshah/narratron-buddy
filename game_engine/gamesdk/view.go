@@ -58,14 +58,11 @@ func WithActionPermission(perm string) ViewActionOpt {
 }
 
 // NewViewAction constructs a ViewAction with a literal action name and CEL arguments expression.
-// If argsExpr is empty, it defaults to "{}".
+// If argsExpr is empty, the arguments field is omitted (Narratron defaults it to "{}").
 func NewViewAction(actionName string, argsExpr string, opts ...ViewActionOpt) ViewAction {
-	if strings.TrimSpace(argsExpr) == "" {
-		argsExpr = "{}"
-	}
 	va := ViewAction{
 		Name:      Lit(actionName),
-		Arguments: argsExpr,
+		Arguments: strings.TrimSpace(argsExpr),
 	}
 	for _, opt := range opts {
 		opt(&va)
@@ -174,9 +171,11 @@ func (n ViewNode) WithChildren(children ...ViewNode) ViewNode {
 
 // PanelBuilder configures an authored game/panel.html presentation.
 type PanelBuilder struct {
-	parameters map[string]string
-	paramFns   map[string]any
-	actions    map[string]ViewAction
+	paramOrder  []string
+	parameters  map[string]string
+	paramFns    map[string]any
+	actionOrder []string
+	actions     map[string]ViewAction
 }
 
 func newPanelBuilder() *PanelBuilder {
@@ -187,8 +186,23 @@ func newPanelBuilder() *PanelBuilder {
 	}
 }
 
+func (p *PanelBuilder) recordParamOrder(name string) {
+	if _, ok := p.parameters[name]; !ok {
+		if _, ok2 := p.paramFns[name]; !ok2 {
+			p.paramOrder = append(p.paramOrder, name)
+		}
+	}
+}
+
+func (p *PanelBuilder) recordActionOrder(id string) {
+	if _, ok := p.actions[id]; !ok {
+		p.actionOrder = append(p.actionOrder, id)
+	}
+}
+
 // Param registers a CEL expression exposed to panel.html via data-panel-* bindings.
 func (p *PanelBuilder) Param(name, expr string) *PanelBuilder {
+	p.recordParamOrder(name)
 	p.parameters[name] = expr
 	delete(p.paramFns, name)
 	return p
@@ -197,6 +211,7 @@ func (p *PanelBuilder) Param(name, expr string) *PanelBuilder {
 // ParamFn registers a Go function whose body is transpiled to a CEL expression
 // exposed to panel.html via data-panel-* bindings.
 func (p *PanelBuilder) ParamFn(name string, fn any) *PanelBuilder {
+	p.recordParamOrder(name)
 	p.paramFns[name] = fn
 	delete(p.parameters, name)
 	return p
@@ -204,12 +219,14 @@ func (p *PanelBuilder) ParamFn(name string, fn any) *PanelBuilder {
 
 // Action registers a named action exposed to panel.html via data-panel-action="<id>".
 func (p *PanelBuilder) Action(id string, actionName string, argsExpr string, opts ...ViewActionOpt) *PanelBuilder {
+	p.recordActionOrder(id)
 	p.actions[id] = NewViewAction(actionName, argsExpr, opts...)
 	return p
 }
 
 // ActionExpr registers a named panel action with raw CEL expressions for both name and arguments.
 func (p *PanelBuilder) ActionExpr(id string, nameExpr string, argsExpr string, opts ...ViewActionOpt) *PanelBuilder {
+	p.recordActionOrder(id)
 	if strings.TrimSpace(argsExpr) == "" {
 		argsExpr = "{}"
 	}

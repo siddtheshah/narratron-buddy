@@ -18,7 +18,7 @@ In the bundled Tic-Tac-Toe, the rules track a nine-cell board, the current turn,
 ## Choose a package and reference
 
 - For a reusable game, work in `games/<slug>/` with `metadata.json` and `game/game.yaml`. For a game tied to a specific adventure or theater, work in that package's `game/` directory. Keep one declaration there (`game.yaml`, `game.yml`, or `game.json`).
-- Start with the [package contract](../../site_docs/game_packages.md) and [Tic-Tac-Toe](../../games/example_game/README.md). Use the [example adventure's Checkers](../../adventures/example_adventure/game/game.yaml) for piece selection and passing turns to Narratron.
+- Start with the [package contract](../../site_docs/game_packages.md) and [Tic-Tac-Toe](../../games/example_game/README.md). Use the [example adventure's Checkers](../../adventures/example_adventure/game/game.json) for piece selection and passing turns to Narratron.
 - Read the [HTML panel contract](../../site_docs/game_html_panels.md) for a custom `game/panel.html` and the [canvas interface](../../site_docs/game_canvas_interface.md) for actions that read or write the shared canvas. Use the declarative view for ordinary controls. Authored HTML uses the runtime's bindings and actions.
 
 ## Build a playable turn
@@ -42,7 +42,7 @@ For automated browser checks, install Chromium with `npx playwright install chro
 2. Turn off **Enable AI play** for a provider-free first pass, then click **Load fresh game**. Play a meaningful move, check the expected state and revision under **Game state & AI responses**, and try a rejected move or disabled control. Use the manual Narratron buttons where they supply the needed arguments. For other argument shapes, drive the action in a package test using the production `GameState`. Try the role buttons if the game allows contributors to act.
 3. Click **Load fresh game** after edits. The lab snapshots each package when it loads. Use **Download session transcript** for turn-by-turn evidence and **Close session** to release the temporary state.
 
-For a known-good first move, load `adventures/example_adventure/game/game.yaml` with AI play off. Move the leftmost red piece on the front occupied row from A3 to B4 (squares 40 and 33). The panel should show **Ivory to move** and the lab should report revision 2.
+For a known-good first move, load `adventures/example_adventure/game/game.json` with AI play off. Move the leftmost red piece on the front occupied row from A3 to B4 (squares 40 and 33). The panel should show **Ivory to move** and the lab should report revision 2.
 
 For a live opponent, enable AI play with a configured text provider. Use [scenario replay](../../testlab/labs/game_lab.py) when you need repeatable inputs and a JSON report. Game Lab uses an empty canvas and exercises model action selection directly. For shared stamps, real collaboration, or mobile Watch, attach the game with **＋ Game** in a disposable local theater, then open **Save & test →**. Start the app with `uv run main.py --testing_use_local` and open [Theater Builder](http://localhost:8000/theater-editor). Reattach after editing the source package because the editor copies its assets.
 
