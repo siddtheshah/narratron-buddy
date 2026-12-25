@@ -285,3 +285,13 @@ func TestRenderedCanvasAndRepeatBindings(t *testing.T) {
 		t.Fatalf("expected valid rendered_canvas game, got error: %v", err)
 	}
 }
+
+func TestCanvasAPIEmptyEffectsSerializesAsEmptyArray(t *testing.T) {
+	compiled, err := minimalCounterGame().CanvasAPI().Compile()
+	if err != nil {
+		t.Fatalf("expected valid game with empty CanvasAPI effects, got error: %v", err)
+	}
+	if !strings.Contains(string(compiled.JSON), `"effects":[]`) {
+		t.Fatalf("expected empty effects array in JSON, got:\n%s", string(compiled.JSON))
+	}
+}

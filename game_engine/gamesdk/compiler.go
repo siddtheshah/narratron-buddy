@@ -933,10 +933,20 @@ func checkCELExpr(location string, source string, scope compileScope, expected e
 	if len(scope.nativeTypes) > 0 {
 		ntArgs := make([]any, 0, len(scope.nativeTypes)+1)
 		ntArgs = append(ntArgs, ext.ParseStructTag("json"))
+		inOverloads := make([]cel.FunctionOpt, 0, len(scope.nativeTypes))
 		for _, rt := range scope.nativeTypes {
 			ntArgs = append(ntArgs, rt)
+			typeName := nativeObjectTypeName(rt)
+			safeName := strings.ReplaceAll(typeName, ".", "_")
+			inOverloads = append(inOverloads, cel.Overload(
+				"in_native_"+safeName,
+				[]*cel.Type{cel.StringType, cel.ObjectType(typeName)},
+				cel.BoolType,
+				cel.BinaryBinding(func(a, b ref.Val) ref.Val { return types.False }),
+			))
 		}
 		opts = append(opts, ext.NativeTypes(ntArgs...))
+		opts = append(opts, cel.Function(operators.In, inOverloads...))
 	}
 	for name, t := range scope.vars {
 		opts = append(opts, cel.Variable(name, t))
@@ -958,29 +968,41 @@ func checkCELExpr(location string, source string, scope compileScope, expected e
 	}
 
 	checkedAST, issues := env.Compile(source)
+	var navAST ast.Expr
 	if issues != nil && issues.Err() != nil {
-		return fmt.Errorf("%s: CEL compile error: %w\n  expr: %s", location, issues.Err(), source)
+		if !allIssuesAreNativeMapInterop(issues, scope.nativeTypes) {
+			return fmt.Errorf("%s: CEL compile error: %w\n  expr: %s", location, issues.Err(), source)
+		}
+		parsedAST, parseIssues := env.Parse(source)
+		if parseIssues != nil && parseIssues.Err() != nil {
+			return fmt.Errorf("%s: CEL parse error: %w\n  expr: %s", location, parseIssues.Err(), source)
+		}
+		navAST = parsedAST.NativeRep().Expr()
+	} else {
+		navAST = checkedAST.NativeRep().Expr()
 	}
 
 	// Check return type when constrained.
-	outType := checkedAST.OutputType()
-	if outType != cel.DynType {
-		switch expected {
-		case expectBool:
-			if outType != cel.BoolType {
-				return fmt.Errorf("%s: expected bool expression, got %s", location, outType)
-			}
-		case expectMap:
-			if outType.Kind() != cel.MapKind && outType.Kind() != cel.StructKind {
-				return fmt.Errorf("%s: expected map expression, got %s", location, outType)
-			}
-		case expectList:
-			if outType.Kind() != cel.ListKind {
-				return fmt.Errorf("%s: expected list expression, got %s", location, outType)
-			}
-		case expectString:
-			if outType != cel.StringType {
-				return fmt.Errorf("%s: expected string expression, got %s", location, outType)
+	if checkedAST != nil {
+		outType := checkedAST.OutputType()
+		if outType != cel.DynType {
+			switch expected {
+			case expectBool:
+				if outType != cel.BoolType {
+					return fmt.Errorf("%s: expected bool expression, got %s", location, outType)
+				}
+			case expectMap:
+				if outType.Kind() != cel.MapKind && outType.Kind() != cel.StructKind {
+					return fmt.Errorf("%s: expected map expression, got %s", location, outType)
+				}
+			case expectList:
+				if outType.Kind() != cel.ListKind {
+					return fmt.Errorf("%s: expected list expression, got %s", location, outType)
+				}
+			case expectString:
+				if outType != cel.StringType {
+					return fmt.Errorf("%s: expected string expression, got %s", location, outType)
+				}
 			}
 		}
 	}
@@ -1029,12 +1051,59 @@ func checkCELExpr(location string, source string, scope compileScope, expected e
 			}
 		}
 	})
-	ast.PostOrderVisit(checkedAST.NativeRep().Expr(), visitor)
+	ast.PostOrderVisit(navAST, visitor)
 
 	if len(astErrs) > 0 {
 		return errors.Join(astErrs...)
 	}
 	return nil
+}
+
+// allIssuesAreNativeMapInterop reports whether every CEL compile error is strictly a
+// mismatch between a registered ext.NativeTypes Go struct and a CEL map(string, dyn)
+// literal in a ternary (_?_:_) or list concatenation (_+_). In Narratron's runtime,
+// structs are CEL maps, so those expressions execute cleanly at runtime.
+func allIssuesAreNativeMapInterop(issues *cel.Issues, nativeTypes []reflect.Type) bool {
+	if issues == nil || len(nativeTypes) == 0 {
+		return false
+	}
+	errs := issues.Errors()
+	if len(errs) == 0 {
+		return false
+	}
+	known := make([]string, 0, len(nativeTypes))
+	for _, rt := range nativeTypes {
+		known = append(known, nativeObjectTypeName(rt))
+	}
+	for _, e := range errs {
+		msg := e.Message
+		isCond := strings.HasPrefix(msg, "found no matching overload for '_?_:_' applied to ")
+		isAdd := strings.HasPrefix(msg, "found no matching overload for '_+_' applied to ")
+		if !isCond && !isAdd {
+			return false
+		}
+		if !strings.Contains(msg, "map(string, dyn)") {
+			return false
+		}
+		if isAdd && !strings.Contains(msg, "list(map(string, dyn))") {
+			return false
+		}
+		matchedNative := false
+		for _, name := range known {
+			if isCond && strings.Contains(msg, name) {
+				matchedNative = true
+				break
+			}
+			if isAdd && strings.Contains(msg, "list("+name+")") {
+				matchedNative = true
+				break
+			}
+		}
+		if !matchedNative {
+			return false
+		}
+	}
+	return true
 }
 
 func cloneVarMap(src map[string]*cel.Type) map[string]*cel.Type {

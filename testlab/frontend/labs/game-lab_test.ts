@@ -143,7 +143,7 @@ async function setupGameLabRoutes(
           json: {
             games: [
               'adventures/example_adventure/game/game.json',
-              'games/example_game/game/game.yaml',
+              'games/example_game/game/game.json',
             ],
             providers: [
               { id: 'gemini-3', name: 'Gemini 3', status: 'ready' },

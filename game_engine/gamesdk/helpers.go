@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"math/big"
+	"reflect"
 )
 
 // Map applies fn to every element of xs, returning a new slice.
@@ -113,6 +114,47 @@ func In[T comparable](elem T, list []T) bool {
 func InMap[K comparable, V any](key K, m map[K]V) bool {
 	_, ok := m[key]
 	return ok
+}
+
+// HasField reports whether the named JSON field is present on struct or map obj.
+// On structs, pointer/interface fields with json:",omitempty" are considered absent when nil.
+// Transpiles to CEL: (field in obj).
+func HasField(obj any, field string) bool {
+	if obj == nil {
+		return false
+	}
+	v := reflect.ValueOf(obj)
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return false
+		}
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.Map:
+		if v.Type().Key().Kind() != reflect.String {
+			return false
+		}
+		return v.MapIndex(reflect.ValueOf(field)).IsValid()
+	case reflect.Struct:
+		t := v.Type()
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			if !f.IsExported() {
+				continue
+			}
+			name, include := jsonFieldName(f)
+			if !include || name != field {
+				continue
+			}
+			fv := v.Field(i)
+			if jsonOmitempty(f) && (fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface) && fv.IsNil() {
+				return false
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // Append returns a new slice with elem appended to list.

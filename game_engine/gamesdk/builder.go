@@ -498,9 +498,11 @@ func (g *GameBuilder) ModelStateFn(fn any) *GameBuilder {
 
 // CanvasAPI enables the version-1 canvas API with the listed effect operations.
 func (g *GameBuilder) CanvasAPI(effects ...string) *GameBuilder {
+	copied := make([]string, len(effects))
+	copy(copied, effects)
 	g.canvasAPI = &CanvasAPIDefinition{
 		Version: 1,
-		Effects: append([]string(nil), effects...),
+		Effects: copied,
 	}
 	return g
 }

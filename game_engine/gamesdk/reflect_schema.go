@@ -47,6 +47,23 @@ func jsonFieldName(f reflect.StructField) (string, bool) {
 	return name, true
 }
 
+func jsonOmitempty(f reflect.StructField) bool {
+	tag := f.Tag.Get("json")
+	if tag == "" || tag == "-" {
+		return false
+	}
+	_, rest, ok := strings.Cut(tag, ",")
+	if !ok {
+		return false
+	}
+	for _, opt := range strings.Split(rest, ",") {
+		if strings.TrimSpace(opt) == "omitempty" {
+			return true
+		}
+	}
+	return false
+}
+
 func parseTagOptions(tag string) map[string]string {
 	opts := map[string]string{}
 	if strings.TrimSpace(tag) == "" {
@@ -328,7 +345,11 @@ func normalizeGoValue(v reflect.Value) (any, error) {
 			if !include {
 				continue
 			}
-			val, err := normalizeGoValue(v.Field(i))
+			fv := v.Field(i)
+			if jsonOmitempty(f) && (fv.Kind() == reflect.Pointer || fv.Kind() == reflect.Interface) && fv.IsNil() {
+				continue
+			}
+			val, err := normalizeGoValue(fv)
 			if err != nil {
 				return nil, err
 			}

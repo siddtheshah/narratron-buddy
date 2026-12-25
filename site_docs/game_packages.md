@@ -60,8 +60,8 @@ or node-level actions. A template can repeat up to 256 times, the scene has a
 1,024 generated-node budget, and its output including expanded assets is
 limited to 128 KiB.
 
-Try [Beacon Relay](../games/canvas_scene_demo/game/game.yaml) in Game Lab.
-Turn off AI play, load `games/canvas_scene_demo/game/game.yaml`, and choose
+Try [Beacon Relay](../games/canvas_scene_demo/game/game.json) in Game Lab.
+Turn off AI play, load `games/canvas_scene_demo/game/game.json`, and choose
 **Advance rover**, **Charge relay**, then **Advance rover**.
 
 ## Interaction model: turn-based transactional games

@@ -193,3 +193,88 @@ func TestTranspilerRejectsForLoopWithHelpfulMessage(t *testing.T) {
 		t.Fatalf("expected helpful for-loop error, got:\n%v", err)
 	}
 }
+
+type optionalTrait struct {
+	Name  string `json:"name"`
+	Stars *int   `json:"stars,omitempty" schema:"min=0,max=3,optional"`
+}
+
+type optionalState struct {
+	Trait optionalTrait `json:"trait"`
+}
+
+func TestOmitemptyAndHasField(t *testing.T) {
+	if HasField(optionalTrait{Name: "a"}, "stars") {
+		t.Fatal("expected HasField to return false for nil omitempty pointer")
+	}
+	stars := 2
+	if !HasField(optionalTrait{Name: "a", Stars: &stars}, "stars") {
+		t.Fatal("expected HasField to return true for non-nil omitempty pointer")
+	}
+	g := NewGame().
+		StateStruct(optionalState{Trait: optionalTrait{Name: "none"}})
+	g.Action("check").
+		GuardFn(func(s optionalState) bool { return HasField(s.Trait, "stars") && *s.Trait.Stars > 0 }).
+		ResetToInitial()
+	g.View(Text(`state.trait.name`))
+
+	compiled, err := g.Compile()
+	if err != nil {
+		t.Fatalf("expected compile with HasField to succeed, got: %v", err)
+	}
+	jsonStr := string(compiled.JSON)
+	if strings.Contains(jsonStr, `"stars":null`) {
+		t.Fatalf("expected nil omitempty pointer to be omitted from initial JSON, got:\n%s", jsonStr)
+	}
+	if !strings.Contains(compiled.Definition.Transitions["check"].Guard, `"stars" in state.trait`) {
+		t.Fatalf("expected HasField to transpile to '\"stars\" in state.trait', got: %s", compiled.Definition.Transitions["check"].Guard)
+	}
+}
+
+type nativeListState struct {
+	Items []optionalTrait `json:"items"`
+}
+
+func TestNativeStructAndMapLiteralInteroperate(t *testing.T) {
+	g := NewGame().
+		StateStruct(nativeListState{Items: []optionalTrait{{Name: "a"}}})
+	g.Action("update").
+		ResultFn(func(s nativeListState) nativeListState {
+			s.Items = Map(s.Items, func(it optionalTrait) optionalTrait {
+				if it.Name == "a" {
+					return optionalTrait{Name: "b"}
+				}
+				return it
+			})
+			s.Items = append(s.Items, optionalTrait{Name: "c"})
+			return s
+		})
+	g.View(Text(`"ok"`))
+
+	if _, err := g.Compile(); err != nil {
+		t.Fatalf("expected native struct + map literal ternary and list concat to compile, got: %v", err)
+	}
+}
+
+func TestStripRedundantTernaryParens(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{`(k == "def") ? v : pl.defense`, `k == "def" ? v : pl.defense`},
+		{`viewer_seated ? ("Secret Ledger (" + viewer_player.username + ")") : ""`, `viewer_seated ? "Secret Ledger (" + viewer_player.username + ")" : ""`},
+		{`(a || b) ? (c + d) : (e * f)`, `a || b ? c + d : e * f`},
+		{`a + (b ? c : d)`, `a + (b ? c : d)`},
+		{`a ? (b ? c : d) : e`, `a ? (b ? c : d) : e`},
+		{`(a == 1) ? true : false`, `a == 1 ? true : false`},
+	}
+	for _, tc := range cases {
+		got, err := CanonicalizeCEL(tc.in)
+		if err != nil {
+			t.Fatalf("CanonicalizeCEL(%q) error: %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Fatalf("CanonicalizeCEL(%q):\n got: %s\nwant: %s", tc.in, got, tc.want)
+		}
+	}
+}

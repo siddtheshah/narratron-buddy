@@ -921,6 +921,10 @@ func (t *transpiler) transpileExpr(expr ast.Expr, env *symEnv) (string, error) {
 	case *ast.CompositeLit:
 		return t.transpileCompositeLit(e, env)
 
+	case *ast.StarExpr:
+		// Treat pointer dereference *x transparently (CEL has no pointers).
+		return t.transpileExpr(e.X, env)
+
 	case *ast.CallExpr:
 		return t.transpileCall(e, env)
 
@@ -1214,6 +1218,20 @@ func (t *transpiler) transpileGamesdkCall(name string, call *ast.CallExpr, env *
 			return "", err
 		}
 		return fmt.Sprintf("(%s in %s)", elem, col), nil
+
+	case "HasField":
+		if len(call.Args) != 2 {
+			return "", t.errAt(call.Pos(), "gamesdk.HasField requires 2 arguments (obj, field)")
+		}
+		obj, err := t.transpileExpr(call.Args[0], env)
+		if err != nil {
+			return "", err
+		}
+		field, err := t.transpileExpr(call.Args[1], env)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("(%s in %s)", field, obj), nil
 
 	case "Append":
 		if len(call.Args) != 2 {
@@ -1552,7 +1570,147 @@ func CanonicalizeCEL(expr string) (string, error) {
 	if issues != nil && issues.Err() != nil {
 		return "", issues.Err()
 	}
-	return parser.Unparse(parsed.NativeRep().Expr(), parsed.NativeRep().SourceInfo(), parser.WrapOnColumn(10000))
+	out, err := parser.Unparse(parsed.NativeRep().Expr(), parsed.NativeRep().SourceInfo(), parser.WrapOnColumn(10000))
+	if err != nil {
+		return "", err
+	}
+	return stripRedundantTernaryParens(out), nil
+}
+
+// stripRedundantTernaryParens removes parentheses emitted by cel-go's Unparse that
+// wrap a non-ternary expression in a standalone delimiter context (e.g., ternary
+// condition/branches like `(k == "def") ? v : x` or `c ? ("a" + b) : ""`), reducing
+// Lark subtree counts in Narratron's Python CEL runtime without altering precedence.
+func stripRedundantTernaryParens(src string) string {
+	// Loop to a fixed point in case stripping an outer pair exposes an inner one.
+	cur := src
+	for {
+		next := stripRedundantParensPass(cur)
+		if next == cur {
+			return cur
+		}
+		cur = next
+	}
+}
+
+func stripRedundantParensPass(src string) string {
+	// Compute matching parens while skipping string literals.
+	n := len(src)
+	match := make([]int, n)
+	for i := range match {
+		match[i] = -1
+	}
+	var stack []int
+	inStr := byte(0)
+	for i := 0; i < n; i++ {
+		c := src[i]
+		if inStr != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == inStr {
+				inStr = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inStr = c
+			continue
+		}
+		if c == '(' {
+			stack = append(stack, i)
+		} else if c == ')' && len(stack) > 0 {
+			open := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			match[open] = i
+		}
+	}
+
+	drop := make([]bool, n)
+	for open := 0; open < n; open++ {
+		closeIdx := match[open]
+		if closeIdx < 0 {
+			continue
+		}
+		if !isSafeStripBoundary(src, open, closeIdx) {
+			continue
+		}
+		if hasTopLevelTernaryOrSep(src[open+1 : closeIdx]) {
+			continue
+		}
+		drop[open] = true
+		drop[closeIdx] = true
+	}
+
+	var b strings.Builder
+	b.Grow(n)
+	for i := 0; i < n; i++ {
+		if !drop[i] {
+			b.WriteByte(src[i])
+		}
+	}
+	return b.String()
+}
+
+func isSafeStripBoundary(src string, open, closeIdx int) bool {
+	// Check non-whitespace char immediately before `(`.
+	prev := open - 1
+	for prev >= 0 && (src[prev] == ' ' || src[prev] == '\t' || src[prev] == '\n') {
+		prev--
+	}
+	prevOK := prev < 0 || strings.ContainsRune("([{,?:", rune(src[prev]))
+	// Check non-whitespace char immediately after `)`.
+	next := closeIdx + 1
+	for next < len(src) && (src[next] == ' ' || src[next] == '\t' || src[next] == '\n') {
+		next++
+	}
+	nextOK := next >= len(src) || strings.ContainsRune(")]},?:", rune(src[next]))
+	if !prevOK || !nextOK {
+		return false
+	}
+	// Require at least one side to be a ternary delimiter (`?` or `:`) or start/end/comma/brace.
+	if prev >= 0 && src[prev] == '(' && next < len(src) && src[next] == ')' {
+		return true
+	}
+	return prev < 0 || next >= len(src) ||
+		strings.ContainsRune("?,:[]{}", rune(src[prev])) ||
+		strings.ContainsRune("?,:[]{}", rune(src[next]))
+}
+
+func hasTopLevelTernaryOrSep(inner string) bool {
+	depth := 0
+	inStr := byte(0)
+	for i := 0; i < len(inner); i++ {
+		c := inner[i]
+		if inStr != 0 {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == inStr {
+				inStr = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inStr = c
+			continue
+		}
+		switch c {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth > 0 {
+				depth--
+			}
+		case '?', ':', ',':
+			if depth == 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func canonicalizeCEL(expr string) string {

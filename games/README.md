@@ -21,7 +21,7 @@ games/<slug>/
 
 ## Example Game Package
 
-See [`example_game/`](./example_game/) for a complete reference game package (Tic-Tac-Toe) including `game/game.yaml`, `game/panel.html`, `game/crest.svg`, `stamps/crown.png`, and `game/game_test.py`.
+See [`example_game/`](./example_game/) for a complete reference game package (Tic-Tac-Toe) including `game/main.go`, `game/game.json`, `game/panel.html`, `game/crest.svg`, `stamps/crown.png`, and `game/game_test.py`.
 
 ## Versioning and Publishing Games
 
