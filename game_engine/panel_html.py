@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 MAX_PANEL_BYTES = 131_072
 MAX_EXPANDED_PANEL_BYTES = 1_048_576
 TAGS = frozenset("html head body title style div span p section article header footer main aside nav h1 h2 h3 h4 h5 h6 strong em b i small code pre br hr ul ol li dl dt dd table thead tbody tfoot tr th td caption button label input details summary progress meter img".split())
-ATTRIBUTES = frozenset("id class style title role aria-label aria-live aria-hidden colspan rowspan open min max value data-panel-text data-panel-action data-panel-hidden data-panel-disabled".split())
+ATTRIBUTES = frozenset("id class style title role aria-label aria-live aria-hidden colspan rowspan open min max value data-panel-text data-panel-action data-panel-hidden data-panel-disabled data-panel-form data-panel-int".split())
 
 
 class PanelParser(HTMLParser):
@@ -56,12 +56,12 @@ class PanelParser(HTMLParser):
                 continue
             if tag == "input" and name == "type":
                 normalized_type = (value or "").lower()
-                if input_type or normalized_type not in {"radio", "checkbox"}:
+                if input_type or normalized_type not in {"radio", "checkbox", "text"}:
                     raise ValueError(f"Unsupported panel input type: {value}")
                 input_type = True
                 attributes.append(f' type="{escape(normalized_type, quote=True)}"')
                 continue
-            if tag == "input" and name in {"name", "checked"}:
+            if tag == "input" and name in {"name", "checked", "placeholder", "maxlength", "required"}:
                 attributes.append(f" {name}" if value is None else f' {name}="{escape(value, quote=True)}"')
                 continue
             if tag == "label" and name == "for":

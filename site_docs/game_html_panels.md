@@ -46,7 +46,11 @@ The matching `panel.html` could be:
 - `data-panel-hidden="finished"` hides an element when the parameter is truthy.
 - `data-panel-action="add_point"` invokes a named, server-resolved action. Use a
   `<button>` for keyboard accessibility. Missing actions and unauthorized actions
-  are disabled. Action arguments come from CEL, never from frame messages.
+  are disabled. Action arguments come from CEL, optionally merged with bounded
+  `<input type="text">`, `radio`, or `checkbox` fields inside a matching
+  `data-panel-form="<action_id>"` container (add `data-panel-int="true"` on a
+  radio input to parse integer values). Server schema validation and guards
+  always validate the merged arguments.
 - `data-panel-disabled="finished"` additionally disables an action button when
   the parameter is truthy.
 

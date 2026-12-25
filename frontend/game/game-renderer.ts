@@ -385,7 +385,42 @@ export function createGameRenderer({
     if (!isRecord(data)) return;
     if (data.type === 'game-panel-action' && typeof data.id === 'string') {
       const action = panelActions.get(data.id);
-      if (action) void send(action);
+      if (action) {
+        if (isRecord(data.fields)) {
+          const mergedArgs: GameRecord = { ...action.arguments };
+          let count = 0;
+          for (const [key, raw] of Object.entries(data.fields)) {
+            if (count >= 16) break;
+            if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+            if (typeof raw === 'string') {
+              if (raw.length > 1000) return;
+              Object.defineProperty(mergedArgs, key, {
+                value: raw,
+                enumerable: true,
+                configurable: true,
+              });
+              count += 1;
+            } else if (typeof raw === 'number' && Number.isFinite(raw)) {
+              Object.defineProperty(mergedArgs, key, {
+                value: raw,
+                enumerable: true,
+                configurable: true,
+              });
+              count += 1;
+            } else if (typeof raw === 'boolean') {
+              Object.defineProperty(mergedArgs, key, {
+                value: raw,
+                enumerable: true,
+                configurable: true,
+              });
+              count += 1;
+            }
+          }
+          void send({ ...action, arguments: mergedArgs });
+        } else {
+          void send(action);
+        }
+      }
     } else if (data.type === 'game-panel-ready') {
       panelFrameReady = true;
       if (panelPendingUpdate !== null) {

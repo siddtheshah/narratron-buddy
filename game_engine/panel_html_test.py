@@ -191,18 +191,25 @@ def test_panel_accepts_passive_toggle_inputs_and_labels() -> None:
     html = (
         '<input type="radio" name="tabs" id="t1" checked>'
         '<input type="checkbox" name="opt" id="opt1" />'
+        '<div data-panel-form="whisper">'
+        '<input type="radio" name="recipient" value="1" data-panel-int="true" required>'
+        '<input type="text" name="body" maxlength="280" placeholder="Whisper..." required>'
+        '<button data-panel-action="whisper">Send</button>'
+        '</div>'
         '<label for="t1">First</label>'
     )
     validated = validate_panel_html(html.encode())
     assert 'type="radio"' in validated
     assert 'type="checkbox"' in validated
+    assert 'type="text"' in validated
+    assert 'data-panel-form="whisper"' in validated
     assert 'for="t1"' in validated
     assert "</input>" not in validated
 
 
 @pytest.mark.parametrize("html", [
     '<input>',
-    '<input type="text">',
+    '<input type="password">',
     '<input type="file">',
     '<input type="submit">',
     '<input type="image">',

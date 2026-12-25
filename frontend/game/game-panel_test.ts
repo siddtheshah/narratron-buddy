@@ -501,3 +501,90 @@ test('html panel reuses iframe across updates so pure CSS radio tabs and details
   await expect(frame.locator('#reserve-details')).not.toHaveAttribute('open', '');
   expect(canvas.pageErrors.filter((err) => !err.message.includes('serviceWorker'))).toEqual([]);
 });
+
+test('data-panel-form merges radio integer and text fields into panel action arguments', async ({
+  canvas,
+  page,
+}) => {
+  canvas.allowPageErrors();
+  const receivedBodies: Array<Record<string, unknown>> = [];
+
+  const formHtml = `<!doctype html><html><body>
+    <div data-panel-form="increment">
+      <label><input type="radio" name="recipient" value="2" data-panel-int="true" required>Bob</label>
+      <input type="text" name="body" maxlength="280" placeholder="Whisper..." required data-panel-disabled="full">
+      <button data-panel-action="increment" data-panel-disabled="full">Send Whisper</button>
+    </div>
+  </body></html>`;
+
+  const rev0: GamePayload = {
+    ...snapshots.panel_0,
+    definition_hash: 'form-panel-v1',
+    panel_html: formHtml,
+  };
+  const rev1View = snapshots.panel_1.view ?? [];
+  const rev1: GamePayload = {
+    ...snapshots.panel_1,
+    definition_hash: 'form-panel-v1',
+    panel_html: formHtml,
+    view: [
+      {
+        ...rev1View[0],
+        props: { ...rev1View[0].props, full: true },
+      },
+    ],
+  };
+
+  await canvas.serveRoute(
+    (url) => url.origin === canvas.origin && url.pathname === '/action',
+    async (route) => {
+      receivedBodies.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({ json: rev1 });
+    },
+  );
+
+  await canvas.mount({
+    html: '<button id="toggle"></button><div id="root"></div>',
+  });
+
+  await page.evaluate(
+    async ({ moduleUrl, initialJson }) => {
+      const { createGameRenderer } = await window.__importModule<GameRendererModule>(moduleUrl);
+      const win = window as unknown as PanelTestWindow;
+      win.editable = true;
+      win.renderer = createGameRenderer({
+        container: document.querySelector('#root') as HTMLElement,
+        toggleButton: document.querySelector('#toggle') as HTMLElement,
+        actionUrl: () => '/action',
+        canEdit: () => win.editable,
+        refresh: async () => {},
+      });
+      win.renderer.render(JSON.parse(initialJson) as GamePayload);
+    },
+    {
+      moduleUrl: RENDERER_MODULE_URL,
+      initialJson: JSON.stringify(rev0),
+    },
+  );
+
+  await page.locator('#toggle').click();
+  const frame = page.frameLocator('iframe.game-html-panel');
+  const textInput = frame.locator('input[name="body"]');
+  const radioInput = frame.locator('input[name="recipient"][value="2"]');
+  const sendBtn = frame.getByRole('button', { name: 'Send Whisper' });
+
+  await radioInput.check();
+  await textInput.fill('  Meet me before Subterfuge  ');
+  await sendBtn.click();
+
+  await expect.poll(() => receivedBodies.length).toBe(1);
+  expect(receivedBodies[0].arguments).toEqual({
+    amount: 1,
+    recipient: 2,
+    body: 'Meet me before Subterfuge',
+  });
+  await expect(textInput).toHaveValue('');
+  await expect(textInput).toBeDisabled();
+  await expect(sendBtn).toBeDisabled();
+  expect(canvas.pageErrors.filter((err) => !err.message.includes('serviceWorker'))).toEqual([]);
+});
