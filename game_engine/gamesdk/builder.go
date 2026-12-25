@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 )
@@ -13,6 +14,7 @@ import (
 type Binding struct {
 	Name string `json:"name"`
 	Expr string `json:"expr"`
+	fn   any
 }
 
 // FunctionDefinition is a reusable, ordered CEL helper function.
@@ -20,6 +22,7 @@ type FunctionDefinition struct {
 	Name       string   `json:"-"`
 	Parameters []string `json:"parameters"`
 	Expr       string   `json:"expr"`
+	fn         any
 }
 
 type orderedFunctions []FunctionDefinition
@@ -130,25 +133,37 @@ type stateVar struct {
 	schema  Schema
 }
 
+type invariantEntry struct {
+	expr string
+	fn   any
+}
+
 // ActionBuilder configures a single game transition/action on a GameBuilder.
 type ActionBuilder struct {
-	name          string
-	actor         string
-	permission    string
-	description   string
-	available     string
-	paramOrder    []string
-	paramSchemas  map[string]Schema
-	paramRequired []string
-	guard         string
-	bindings      []Binding
-	result        string
-	patchUpdates  map[string]string
-	canvasEffects *string
-	triggering    *bool
-	preview       bool
-	onError       *GameErrorRecovery
-	errs          []error
+	name            string
+	actor           string
+	permission      string
+	description     string
+	available       string
+	availableFn     any
+	paramsType      reflect.Type
+	paramOrder      []string
+	paramSchemas    map[string]Schema
+	paramRequired   []string
+	guard           string
+	guardFn         any
+	bindings        []Binding
+	result          string
+	resultFn        any
+	patchUpdates    map[string]string
+	canvasEffects   *string
+	canvasEffectsFn any
+	triggering      *bool
+	preview         bool
+	onError         *GameErrorRecovery
+	onErrorGuardFn  any
+	onErrorResultFn any
+	errs            []error
 }
 
 // Actor sets the transition actor: "player" (default), "contributor", or "narratron".
@@ -172,6 +187,50 @@ func (a *ActionBuilder) Description(desc string) *ActionBuilder {
 // Available sets the state-only CEL expression controlling whether Narratron sees this action.
 func (a *ActionBuilder) Available(expr string) *ActionBuilder {
 	a.available = expr
+	a.availableFn = nil
+	return a
+}
+
+// AvailableFn sets a Go function transpiled to the action's `available` CEL expression.
+func (a *ActionBuilder) AvailableFn(fn any) *ActionBuilder {
+	a.availableFn = fn
+	a.available = ""
+	return a
+}
+
+// ParamsStruct derives this action's parameter JSON Schema from a Go struct type
+// and enables deep static type checking & Go-to-CEL transpilation for `action`.
+func (a *ActionBuilder) ParamsStruct(sample any) *ActionBuilder {
+	t := reflect.TypeOf(sample)
+	if t == nil {
+		a.errs = append(a.errs, fmt.Errorf("action %q: ParamsStruct sample cannot be nil", a.name))
+		return a
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		a.errs = append(a.errs, fmt.Errorf("action %q: ParamsStruct expects a struct, got %s", a.name, t.Kind()))
+		return a
+	}
+	a.paramsType = t
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		jName, inc := jsonFieldName(f)
+		if !inc {
+			continue
+		}
+		fSchema, err := schemaFromType(f.Type, f.Tag.Get("schema"), map[reflect.Type]bool{})
+		if err != nil {
+			a.errs = append(a.errs, fmt.Errorf("action %q: param %s: %w", a.name, f.Name, err))
+			continue
+		}
+		opts := parseTagOptions(f.Tag.Get("schema"))
+		a.Param(jName, fSchema, opts["optional"] != "true")
+	}
 	return a
 }
 
@@ -207,6 +266,14 @@ func (a *ActionBuilder) ParamBool(name string) *ActionBuilder {
 // Guard sets the CEL boolean guard expression for this action.
 func (a *ActionBuilder) Guard(expr string) *ActionBuilder {
 	a.guard = expr
+	a.guardFn = nil
+	return a
+}
+
+// GuardFn sets a Go function transpiled to the action's boolean CEL guard expression.
+func (a *ActionBuilder) GuardFn(fn any) *ActionBuilder {
+	a.guardFn = fn
+	a.guard = ""
 	return a
 }
 
@@ -219,6 +286,15 @@ func (a *ActionBuilder) Bind(name, expr string) *ActionBuilder {
 // Result sets the raw CEL expression returning the complete next state map.
 func (a *ActionBuilder) Result(expr string) *ActionBuilder {
 	a.result = expr
+	a.resultFn = nil
+	a.patchUpdates = nil
+	return a
+}
+
+// ResultFn sets a Go function transpiled to the action's transition bindings and result expression.
+func (a *ActionBuilder) ResultFn(fn any) *ActionBuilder {
+	a.resultFn = fn
+	a.result = ""
 	a.patchUpdates = nil
 	return a
 }
@@ -232,6 +308,7 @@ func (a *ActionBuilder) PatchResult(updates map[string]string) *ActionBuilder {
 	}
 	a.patchUpdates = copied
 	a.result = ""
+	a.resultFn = nil
 	return a
 }
 
@@ -244,6 +321,14 @@ func (a *ActionBuilder) ResetToInitial() *ActionBuilder {
 func (a *ActionBuilder) CanvasEffects(expr string) *ActionBuilder {
 	e := expr
 	a.canvasEffects = &e
+	a.canvasEffectsFn = nil
+	return a
+}
+
+// CanvasEffectsFn sets a Go function transpiled to the action's `canvas_effects` CEL expression.
+func (a *ActionBuilder) CanvasEffectsFn(fn any) *ActionBuilder {
+	a.canvasEffectsFn = fn
+	a.canvasEffects = nil
 	return a
 }
 
@@ -263,6 +348,16 @@ func (a *ActionBuilder) Preview(v bool) *ActionBuilder {
 // OnError configures server-side recovery expressions for this action.
 func (a *ActionBuilder) OnError(guard, result string) *ActionBuilder {
 	a.onError = &GameErrorRecovery{Guard: guard, Result: result}
+	a.onErrorGuardFn = nil
+	a.onErrorResultFn = nil
+	return a
+}
+
+// OnErrorFn configures server-side recovery using Go functions transpiled to CEL.
+func (a *ActionBuilder) OnErrorFn(guardFn, resultFn any) *ActionBuilder {
+	a.onErrorGuardFn = guardFn
+	a.onErrorResultFn = resultFn
+	a.onError = nil
 	return a
 }
 
@@ -274,13 +369,17 @@ type GameBuilder struct {
 	keyboard       *KeyboardDefinition
 	instructions   string
 	modelState     *string
+	modelStateFn   any
+	stateType      reflect.Type
+	constantsType  reflect.Type
+	derivedType    reflect.Type
 	stateVars      []stateVar
 	stateIndex     map[string]int
 	constants      map[string]any
 	functions      []FunctionDefinition
 	functionIndex  map[string]int
 	derived        []Binding
-	invariants     []string
+	invariants     []invariantEntry
 	actionOrder    []string
 	actions        map[string]*ActionBuilder
 	view           *ViewNode
@@ -315,6 +414,14 @@ func (g *GameBuilder) Instructions(text string) *GameBuilder {
 func (g *GameBuilder) ModelState(expr string) *GameBuilder {
 	e := expr
 	g.modelState = &e
+	g.modelStateFn = nil
+	return g
+}
+
+// ModelStateFn sets a Go function transpiled to the `model_state` CEL projection.
+func (g *GameBuilder) ModelStateFn(fn any) *GameBuilder {
+	g.modelStateFn = fn
+	g.modelState = nil
 	return g
 }
 
@@ -333,6 +440,110 @@ func (g *GameBuilder) Keyboard(enabled string, bindings ...KeyboardBinding) *Gam
 		Enabled:  enabled,
 		Bindings: append([]KeyboardBinding(nil), bindings...),
 	}
+	return g
+}
+
+// StateStruct defines all state variables (both initial values and state_schema) from a Go struct,
+// enabling deep cel-go static type checking via ext.NativeTypes and Go-to-CEL transpilation.
+func (g *GameBuilder) StateStruct(initial any) *GameBuilder {
+	rv := reflect.ValueOf(initial)
+	if !rv.IsValid() {
+		g.errs = append(g.errs, fmt.Errorf("StateStruct: initial value cannot be nil"))
+		return g
+	}
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			g.errs = append(g.errs, fmt.Errorf("StateStruct: initial pointer cannot be nil"))
+			return g
+		}
+		rv = rv.Elem()
+	}
+	if rv.Kind() != reflect.Struct {
+		g.errs = append(g.errs, fmt.Errorf("StateStruct: expected struct, got %s", rv.Kind()))
+		return g
+	}
+	t := rv.Type()
+	g.stateType = t
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		jName, inc := jsonFieldName(f)
+		if !inc {
+			continue
+		}
+		fSchema, err := schemaFromType(f.Type, f.Tag.Get("schema"), map[reflect.Type]bool{})
+		if err != nil {
+			g.errs = append(g.errs, fmt.Errorf("StateStruct field %s: %w", f.Name, err))
+			continue
+		}
+		val, err := normalizeGoValue(rv.Field(i))
+		if err != nil {
+			g.errs = append(g.errs, fmt.Errorf("StateStruct field %s value: %w", f.Name, err))
+			continue
+		}
+		g.StateField(jName, val, fSchema)
+	}
+	return g
+}
+
+// ConstantsStruct defines immutable constants from a Go struct, enabling deep cel-go
+// static type checking via ext.NativeTypes and Go-to-CEL transpilation.
+func (g *GameBuilder) ConstantsStruct(constants any) *GameBuilder {
+	rv := reflect.ValueOf(constants)
+	if !rv.IsValid() {
+		g.errs = append(g.errs, fmt.Errorf("ConstantsStruct: value cannot be nil"))
+		return g
+	}
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			g.errs = append(g.errs, fmt.Errorf("ConstantsStruct: pointer cannot be nil"))
+			return g
+		}
+		rv = rv.Elem()
+	}
+	if rv.Kind() != reflect.Struct {
+		g.errs = append(g.errs, fmt.Errorf("ConstantsStruct: expected struct, got %s", rv.Kind()))
+		return g
+	}
+	t := rv.Type()
+	g.constantsType = t
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		jName, inc := jsonFieldName(f)
+		if !inc {
+			continue
+		}
+		val, err := normalizeGoValue(rv.Field(i))
+		if err != nil {
+			g.errs = append(g.errs, fmt.Errorf("ConstantsStruct field %s value: %w", f.Name, err))
+			continue
+		}
+		g.Const(jName, val)
+	}
+	return g
+}
+
+// DerivedStruct registers a Go struct type representing derived bindings so transpiled
+// Go functions can accept a typed Derived parameter (e.g., d.AvailableCells -> availableCells).
+func (g *GameBuilder) DerivedStruct(sample any) *GameBuilder {
+	t := reflect.TypeOf(sample)
+	if t == nil {
+		g.errs = append(g.errs, fmt.Errorf("DerivedStruct: sample cannot be nil"))
+		return g
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		g.errs = append(g.errs, fmt.Errorf("DerivedStruct: expected struct, got %s", t.Kind()))
+		return g
+	}
+	g.derivedType = t
 	return g
 }
 
@@ -388,11 +599,7 @@ func (g *GameBuilder) ConstRange(name string, n int) *GameBuilder {
 		g.errs = append(g.errs, fmt.Errorf("constant range %q: length %d must be non-negative", name, n))
 		return g
 	}
-	vals := make([]int, n)
-	for i := 0; i < n; i++ {
-		vals[i] = i
-	}
-	return g.Const(name, vals)
+	return g.Const(name, Range(n))
 }
 
 // Function registers an ordered reusable CEL helper function.
@@ -411,15 +618,43 @@ func (g *GameBuilder) Function(name string, params []string, expr string) *GameB
 	return g
 }
 
+// FunctionFn registers a Go helper function to be transpiled to an ordered CEL function.
+// Parameters of the game's Constants struct type or gamesdk.User are automatically bound
+// to CEL's implicit `constants`/`user` variables and stripped from the CEL parameter list.
+func (g *GameBuilder) FunctionFn(name string, fn any) *GameBuilder {
+	if _, exists := g.functionIndex[name]; exists {
+		g.errs = append(g.errs, fmt.Errorf("duplicate function %q", name))
+		return g
+	}
+	g.functionIndex[name] = len(g.functions)
+	g.functions = append(g.functions, FunctionDefinition{
+		Name: name,
+		fn:   fn,
+	})
+	return g
+}
+
 // Derived registers an ordered derived CEL binding evaluated from state, initial, and constants.
 func (g *GameBuilder) Derived(name, expr string) *GameBuilder {
 	g.derived = append(g.derived, Binding{Name: name, Expr: expr})
 	return g
 }
 
+// DerivedFn registers an ordered derived binding transpiled from a Go function.
+func (g *GameBuilder) DerivedFn(name string, fn any) *GameBuilder {
+	g.derived = append(g.derived, Binding{Name: name, fn: fn})
+	return g
+}
+
 // Invariant registers a CEL boolean invariant checked against every committed state.
 func (g *GameBuilder) Invariant(expr string) *GameBuilder {
-	g.invariants = append(g.invariants, expr)
+	g.invariants = append(g.invariants, invariantEntry{expr: expr})
+	return g
+}
+
+// InvariantFn registers a boolean invariant transpiled from a Go function.
+func (g *GameBuilder) InvariantFn(fn any) *GameBuilder {
+	g.invariants = append(g.invariants, invariantEntry{fn: fn})
 	return g
 }
 

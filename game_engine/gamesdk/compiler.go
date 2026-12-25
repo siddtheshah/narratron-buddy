@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"cel.dev/cel-go/common/operators"
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/common/types/ref"
+	"cel.dev/cel-go/ext"
 )
 
 const (
@@ -113,14 +115,34 @@ const (
 
 type compileScope struct {
 	vars           map[string]*cel.Type
+	nativeTypes    []reflect.Type
 	allowedFuncs   map[string]int // func name -> arity (-1 for builtin)
 	stateFields    map[string]bool
 	constantFields map[string]bool
 	actionParams   map[string]bool // non-nil only when `action` is in scope
 }
 
-// Compile validates all schemas, structural limits, and CEL expressions with cel-go,
-// returning a CompiledGame containing the validated GameDefinition and compact game.json bytes.
+func (g *GameBuilder) celTypeFor(rt reflect.Type) *cel.Type {
+	if rt == nil {
+		return cel.MapType(cel.StringType, cel.DynType)
+	}
+	return cel.ObjectType(nativeObjectTypeName(rt))
+}
+
+func collectAllNativeTypes(roots ...reflect.Type) []reflect.Type {
+	seen := map[reflect.Type]bool{}
+	for _, r := range roots {
+		collectNativeTypes(r, seen)
+	}
+	out := make([]reflect.Type, 0, len(seen))
+	for t := range seen {
+		out = append(out, t)
+	}
+	return out
+}
+
+// Compile transpiles any registered Go functions to CEL, validates all schemas,
+// structural limits, and CEL expressions with cel-go, and returns a CompiledGame.
 func (g *GameBuilder) Compile() (*CompiledGame, error) {
 	var allErrs []error
 	allErrs = append(allErrs, g.errs...)
@@ -216,6 +238,17 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 	}
 
 	hasCanvas := g.canvasAPI != nil
+	baseNativeTypes := collectAllNativeTypes(g.stateType, g.constantsType)
+
+	// Prepare transpiler context.
+	tctx := transpileContext{
+		stateType:     g.stateType,
+		constantsType: g.constantsType,
+		derivedType:   g.derivedType,
+		derivedNames:  map[string]bool{},
+		authorFuncs:   map[string]authorFuncMeta{},
+	}
+
 	allowedFuncs := map[string]int{
 		"size":       -1,
 		"string":     -1,
@@ -224,21 +257,46 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		"random_int": 2,
 	}
 
-	// Compile author functions in declaration order.
+	// Resolve and compile author functions in declaration order.
+	resolvedFunctions := make([]FunctionDefinition, 0, len(g.functions))
 	for _, fn := range g.functions {
 		if !identRE.MatchString(fn.Name) || builtinFunctions[fn.Name] {
 			allErrs = append(allErrs, fmt.Errorf("function %q: invalid or reserved name", fn.Name))
 			continue
 		}
-		if len(fn.Parameters) > MaxFunctionParams {
-			allErrs = append(allErrs, fmt.Errorf("function %q: too many parameters (%d, max %d)", fn.Name, len(fn.Parameters), MaxFunctionParams))
+		resolved := FunctionDefinition{
+			Name:       fn.Name,
+			Parameters: append([]string(nil), fn.Parameters...),
+			Expr:       fn.Expr,
+		}
+		if fn.fn != nil {
+			loc, err := locateFunc(fn.fn)
+			if err != nil {
+				allErrs = append(allErrs, fmt.Errorf("function %q: %w", fn.Name, err))
+				continue
+			}
+			tr, err := (&transpiler{pkg: loc.pkg, ctx: tctx, mode: modeHelperFunc}).transpileLocated(loc)
+			if err != nil {
+				allErrs = append(allErrs, fmt.Errorf("function %q: %w", fn.Name, err))
+				continue
+			}
+			resolved.Parameters = tr.params
+			resolved.Expr = tr.expr
+			meta := authorFuncMeta{celName: fn.Name, stripParams: tr.stripIndex}
+			tctx.authorFuncs[loc.name] = meta
+			if loc.pkg.Types != nil {
+				tctx.authorFuncs[strings.TrimSuffix(loc.pkg.Types.Path(), "_test")+"."+loc.name] = meta
+			}
+		}
+		if len(resolved.Parameters) > MaxFunctionParams {
+			allErrs = append(allErrs, fmt.Errorf("function %q: too many parameters (%d, max %d)", fn.Name, len(resolved.Parameters), MaxFunctionParams))
 		}
 		paramSet := map[string]bool{}
 		vars := map[string]*cel.Type{
-			"constants": cel.MapType(cel.StringType, cel.DynType),
+			"constants": g.celTypeFor(g.constantsType),
 			"user":      cel.MapType(cel.StringType, cel.DynType),
 		}
-		for _, p := range fn.Parameters {
+		for _, p := range resolved.Parameters {
 			if !identRE.MatchString(p) {
 				allErrs = append(allErrs, fmt.Errorf("function %q: invalid parameter name %q", fn.Name, p))
 			}
@@ -250,26 +308,29 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		}
 		scope := compileScope{
 			vars:           vars,
+			nativeTypes:    baseNativeTypes,
 			allowedFuncs:   allowedFuncs,
 			stateFields:    stateFields,
 			constantFields: constantFields,
 		}
-		if err := checkCELExpr("function "+fn.Name, fn.Expr, scope, expectAny); err != nil {
+		if err := checkCELExpr("function "+fn.Name, resolved.Expr, scope, expectAny); err != nil {
 			allErrs = append(allErrs, err)
 		}
-		allowedFuncs[fn.Name] = len(fn.Parameters)
+		allowedFuncs[fn.Name] = len(resolved.Parameters)
+		resolvedFunctions = append(resolvedFunctions, resolved)
 	}
 
 	// Base scope for derived, invariants, model_state, transitions, and views.
 	baseVars := map[string]*cel.Type{
-		"state":     cel.MapType(cel.StringType, cel.DynType),
-		"initial":   cel.MapType(cel.StringType, cel.DynType),
-		"constants": cel.MapType(cel.StringType, cel.DynType),
+		"state":     g.celTypeFor(g.stateType),
+		"initial":   g.celTypeFor(g.stateType),
+		"constants": g.celTypeFor(g.constantsType),
 		"user":      cel.MapType(cel.StringType, cel.DynType),
 	}
 
-	// Compile derived bindings in order.
+	// Resolve and compile derived bindings in order.
 	derivedScopeVars := cloneVarMap(baseVars)
+	resolvedDerived := make([]Binding, 0, len(g.derived))
 	for _, d := range g.derived {
 		if !identRE.MatchString(d.Name) {
 			allErrs = append(allErrs, fmt.Errorf("derived %q: invalid binding name", d.Name))
@@ -280,39 +341,76 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		if _, exists := derivedScopeVars[d.Name]; exists {
 			allErrs = append(allErrs, fmt.Errorf("derived %q: shadows an existing name in scope", d.Name))
 		}
+		expr := d.Expr
+		if d.fn != nil {
+			tr, err := transpileGoFunc(d.fn, tctx, modeExpr)
+			if err != nil {
+				allErrs = append(allErrs, fmt.Errorf("derived %q: %w", d.Name, err))
+				continue
+			}
+			expr = tr.expr
+		}
 		scope := compileScope{
 			vars:           derivedScopeVars,
+			nativeTypes:    baseNativeTypes,
 			allowedFuncs:   allowedFuncs,
 			stateFields:    stateFields,
 			constantFields: constantFields,
 		}
-		if err := checkCELExpr("derived "+d.Name, d.Expr, scope, expectAny); err != nil {
+		if err := checkCELExpr("derived "+d.Name, expr, scope, expectAny); err != nil {
 			allErrs = append(allErrs, err)
 		}
 		derivedScopeVars[d.Name] = cel.DynType
+		tctx.derivedNames[d.Name] = true
+		resolvedDerived = append(resolvedDerived, Binding{Name: d.Name, Expr: expr})
 	}
 
-	// Compile invariants.
+	// Resolve and compile invariants.
 	invScope := compileScope{
 		vars:           derivedScopeVars,
+		nativeTypes:    baseNativeTypes,
 		allowedFuncs:   allowedFuncs,
 		stateFields:    stateFields,
 		constantFields: constantFields,
 	}
+	resolvedInvariants := make([]string, 0, len(g.invariants))
 	for i, inv := range g.invariants {
-		if err := checkCELExpr(fmt.Sprintf("invariant[%d]", i), inv, invScope, expectBool); err != nil {
+		expr := inv.expr
+		if inv.fn != nil {
+			tr, err := transpileGoFunc(inv.fn, tctx, modeExpr)
+			if err != nil {
+				allErrs = append(allErrs, fmt.Errorf("invariant[%d]: %w", i, err))
+				continue
+			}
+			expr = tr.expr
+		}
+		if err := checkCELExpr(fmt.Sprintf("invariant[%d]", i), expr, invScope, expectBool); err != nil {
 			allErrs = append(allErrs, err)
 		}
+		resolvedInvariants = append(resolvedInvariants, expr)
 	}
 
-	// Compile model_state.
+	// Resolve and compile model_state.
+	var resolvedModelState *string
 	if g.modelState != nil {
-		if err := checkCELExpr("model_state", *g.modelState, invScope, expectAny); err != nil {
+		ms := *g.modelState
+		resolvedModelState = &ms
+	} else if g.modelStateFn != nil {
+		tr, err := transpileGoFunc(g.modelStateFn, tctx, modeExpr)
+		if err != nil {
+			allErrs = append(allErrs, fmt.Errorf("model_state: %w", err))
+		} else {
+			ms := tr.expr
+			resolvedModelState = &ms
+		}
+	}
+	if resolvedModelState != nil {
+		if err := checkCELExpr("model_state", *resolvedModelState, invScope, expectAny); err != nil {
 			allErrs = append(allErrs, err)
 		}
 	}
 
-	// Build and compile transitions.
+	// Build, transpile, and compile transitions.
 	transitions := make(map[string]TransitionDefinition, len(g.actionOrder))
 	for _, name := range g.actionOrder {
 		ab := g.actions[name]
@@ -338,9 +436,6 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		if len(ab.description) > 500 {
 			allErrs = append(allErrs, fmt.Errorf("action %q: description exceeds 500 characters", name))
 		}
-		if len(ab.bindings) > MaxBindings {
-			allErrs = append(allErrs, fmt.Errorf("action %q: too many bindings (%d, max %d)", name, len(ab.bindings), MaxBindings))
-		}
 
 		paramSchema := ab.buildParamSchema()
 		if err := validateSchemaNode("action "+name+".parameters", paramSchema); err != nil {
@@ -351,8 +446,41 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 			paramFields[p] = true
 		}
 
+		actionTctx := tctx
+		actionTctx.paramsType = ab.paramsType
+		actionNativeTypes := collectAllNativeTypes(g.stateType, g.constantsType, ab.paramsType)
+
+		availableExpr := ab.available
+		if ab.availableFn != nil {
+			tr, err := transpileGoFunc(ab.availableFn, actionTctx, modeExpr)
+			if err != nil {
+				allErrs = append(allErrs, fmt.Errorf("action %q.available: %w", name, err))
+			} else {
+				availableExpr = tr.expr
+			}
+		}
+
+		guardExpr := ab.guard
+		if ab.guardFn != nil {
+			tr, err := transpileGoFunc(ab.guardFn, actionTctx, modeExpr)
+			if err != nil {
+				allErrs = append(allErrs, fmt.Errorf("action %q.guard: %w", name, err))
+			} else {
+				guardExpr = tr.expr
+			}
+		}
+
+		resolvedBindings := append([]Binding(nil), ab.bindings...)
 		resultExpr := ab.result
-		if ab.patchUpdates != nil {
+		if ab.resultFn != nil {
+			tr, err := transpileGoFunc(ab.resultFn, actionTctx, modeTransitionResult)
+			if err != nil {
+				allErrs = append(allErrs, fmt.Errorf("action %q.result: %w", name, err))
+			} else {
+				resolvedBindings = append(resolvedBindings, tr.bindings...)
+				resultExpr = tr.expr
+			}
+		} else if ab.patchUpdates != nil {
 			built, err := g.buildPatchExpr(name, ab.patchUpdates)
 			if err != nil {
 				allErrs = append(allErrs, err)
@@ -360,8 +488,51 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 				resultExpr = built
 			}
 		}
-		if strings.TrimSpace(resultExpr) == "" {
-			allErrs = append(allErrs, fmt.Errorf("action %q: must specify Result, PatchResult, or ResetToInitial", name))
+
+		if len(resolvedBindings) > MaxBindings {
+			allErrs = append(allErrs, fmt.Errorf("action %q: too many bindings (%d, max %d)", name, len(resolvedBindings), MaxBindings))
+		}
+		if strings.TrimSpace(resultExpr) == "" && ab.resultFn == nil {
+			allErrs = append(allErrs, fmt.Errorf("action %q: must specify Result, ResultFn, PatchResult, or ResetToInitial", name))
+		}
+
+		var canvasEffectsExpr *string
+		if ab.canvasEffects != nil {
+			ce := *ab.canvasEffects
+			canvasEffectsExpr = &ce
+		} else if ab.canvasEffectsFn != nil {
+			tr, err := transpileGoFunc(ab.canvasEffectsFn, actionTctx, modeCanvasEffects)
+			if err != nil {
+				allErrs = append(allErrs, fmt.Errorf("action %q.canvas_effects: %w", name, err))
+			} else {
+				ce := tr.expr
+				canvasEffectsExpr = &ce
+			}
+		}
+
+		var resolvedOnError *GameErrorRecovery
+		if ab.onError != nil {
+			cp := *ab.onError
+			resolvedOnError = &cp
+		} else if ab.onErrorGuardFn != nil || ab.onErrorResultFn != nil {
+			rec := &GameErrorRecovery{}
+			if ab.onErrorGuardFn != nil {
+				tr, err := transpileGoFunc(ab.onErrorGuardFn, actionTctx, modeExpr)
+				if err != nil {
+					allErrs = append(allErrs, fmt.Errorf("action %q.on_error.guard: %w", name, err))
+				} else {
+					rec.Guard = tr.expr
+				}
+			}
+			if ab.onErrorResultFn != nil {
+				tr, err := transpileGoFunc(ab.onErrorResultFn, actionTctx, modeExpr)
+				if err != nil {
+					allErrs = append(allErrs, fmt.Errorf("action %q.on_error.result: %w", name, err))
+				} else {
+					rec.Result = tr.expr
+				}
+			}
+			resolvedOnError = rec
 		}
 
 		// Transition scopes.
@@ -369,35 +540,37 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		if hasCanvas {
 			availVars["canvas"] = cel.MapType(cel.StringType, cel.DynType)
 		}
-		if ab.available != "" {
+		if availableExpr != "" {
 			availScope := compileScope{
 				vars:           availVars,
+				nativeTypes:    baseNativeTypes,
 				allowedFuncs:   allowedFuncs,
 				stateFields:    stateFields,
 				constantFields: constantFields,
 			}
-			if err := checkCELExpr("action "+name+".available", ab.available, availScope, expectBool); err != nil {
+			if err := checkCELExpr("action "+name+".available", availableExpr, availScope, expectBool); err != nil {
 				allErrs = append(allErrs, err)
 			}
 		}
 
 		transVars := cloneVarMap(availVars)
-		transVars["action"] = cel.MapType(cel.StringType, cel.DynType)
+		transVars["action"] = g.celTypeFor(ab.paramsType)
 		guardScope := compileScope{
 			vars:           transVars,
+			nativeTypes:    actionNativeTypes,
 			allowedFuncs:   allowedFuncs,
 			stateFields:    stateFields,
 			constantFields: constantFields,
 			actionParams:   paramFields,
 		}
-		if ab.guard != "" {
-			if err := checkCELExpr("action "+name+".guard", ab.guard, guardScope, expectBool); err != nil {
+		if guardExpr != "" {
+			if err := checkCELExpr("action "+name+".guard", guardExpr, guardScope, expectBool); err != nil {
 				allErrs = append(allErrs, err)
 			}
 		}
 
 		bindVars := cloneVarMap(transVars)
-		for _, b := range ab.bindings {
+		for _, b := range resolvedBindings {
 			if !identRE.MatchString(b.Name) {
 				allErrs = append(allErrs, fmt.Errorf("action %q: invalid binding name %q", name, b.Name))
 			}
@@ -409,6 +582,7 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 			}
 			bScope := compileScope{
 				vars:           bindVars,
+				nativeTypes:    actionNativeTypes,
 				allowedFuncs:   allowedFuncs,
 				stateFields:    stateFields,
 				constantFields: constantFields,
@@ -423,6 +597,7 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		if strings.TrimSpace(resultExpr) != "" {
 			resScope := compileScope{
 				vars:           bindVars,
+				nativeTypes:    actionNativeTypes,
 				allowedFuncs:   allowedFuncs,
 				stateFields:    stateFields,
 				constantFields: constantFields,
@@ -433,58 +608,60 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 			}
 		}
 
-		if ab.canvasEffects != nil {
+		if canvasEffectsExpr != nil {
 			if !hasCanvas {
 				allErrs = append(allErrs, fmt.Errorf("action %q: canvas_effects requires CanvasAPI", name))
 			} else {
 				ceVars := cloneVarMap(bindVars)
-				ceVars["next_state"] = cel.MapType(cel.StringType, cel.DynType)
+				ceVars["next_state"] = g.celTypeFor(g.stateType)
 				ceScope := compileScope{
 					vars:           ceVars,
+					nativeTypes:    actionNativeTypes,
 					allowedFuncs:   allowedFuncs,
 					stateFields:    stateFields,
 					constantFields: constantFields,
 					actionParams:   paramFields,
 				}
-				if err := checkCELExpr("action "+name+".canvas_effects", *ab.canvasEffects, ceScope, expectList); err != nil {
+				if err := checkCELExpr("action "+name+".canvas_effects", *canvasEffectsExpr, ceScope, expectList); err != nil {
 					allErrs = append(allErrs, err)
 				}
 			}
 		}
 
-		if ab.onError != nil {
+		if resolvedOnError != nil {
 			recVars := map[string]*cel.Type{
-				"state":     cel.MapType(cel.StringType, cel.DynType),
-				"initial":   cel.MapType(cel.StringType, cel.DynType),
-				"constants": cel.MapType(cel.StringType, cel.DynType),
+				"state":     g.celTypeFor(g.stateType),
+				"initial":   g.celTypeFor(g.stateType),
+				"constants": g.celTypeFor(g.constantsType),
 			}
 			recScope := compileScope{
 				vars:           recVars,
+				nativeTypes:    baseNativeTypes,
 				allowedFuncs:   allowedFuncs,
 				stateFields:    stateFields,
 				constantFields: constantFields,
 			}
-			if ab.onError.Guard != "" {
-				if err := checkCELExpr("action "+name+".on_error.guard", ab.onError.Guard, recScope, expectBool); err != nil {
+			if resolvedOnError.Guard != "" {
+				if err := checkCELExpr("action "+name+".on_error.guard", resolvedOnError.Guard, recScope, expectBool); err != nil {
 					allErrs = append(allErrs, err)
 				}
 			}
-			if err := checkCELExpr("action "+name+".on_error.result", ab.onError.Result, recScope, expectMap); err != nil {
+			if err := checkCELExpr("action "+name+".on_error.result", resolvedOnError.Result, recScope, expectMap); err != nil {
 				allErrs = append(allErrs, err)
 			}
 		}
 
 		td := TransitionDefinition{
 			Description:   ab.description,
-			Available:     ab.available,
+			Available:     availableExpr,
 			Parameters:    paramSchema,
-			Guard:         ab.guard,
-			Bindings:      ab.bindings,
+			Guard:         guardExpr,
+			Bindings:      resolvedBindings,
 			Result:        resultExpr,
-			CanvasEffects: ab.canvasEffects,
+			CanvasEffects: canvasEffectsExpr,
 			Triggering:    ab.triggering,
 			Preview:       ab.preview,
-			OnError:       ab.onError,
+			OnError:       resolvedOnError,
 		}
 		if ab.actor != "" && ab.actor != "player" {
 			td.Actor = ab.actor
@@ -511,6 +688,7 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		}
 		kbScope := compileScope{
 			vars:           viewVars,
+			nativeTypes:    baseNativeTypes,
 			allowedFuncs:   allowedFuncs,
 			stateFields:    stateFields,
 			constantFields: constantFields,
@@ -547,28 +725,41 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 	// Compile presentation.
 	var panelDef *PanelDefinition
 	if g.view != nil {
-		allErrs = append(allErrs, checkViewNode("view", *g.view, viewVars, allowedFuncs, stateFields, constantFields, hasCanvas, false, 0)...)
+		allErrs = append(allErrs, checkViewNode("view", *g.view, viewVars, baseNativeTypes, allowedFuncs, stateFields, constantFields, hasCanvas, false, 0)...)
 	}
 	if g.renderedCanvas != nil {
 		if g.renderedCanvas.Kind != "svg" || g.renderedCanvas.Repeat != nil {
 			allErrs = append(allErrs, errors.New("rendered_canvas requires a single, non-repeating svg root"))
 		}
-		allErrs = append(allErrs, checkViewNode("rendered_canvas", *g.renderedCanvas, viewVars, allowedFuncs, stateFields, constantFields, hasCanvas, true, 0)...)
+		allErrs = append(allErrs, checkViewNode("rendered_canvas", *g.renderedCanvas, viewVars, baseNativeTypes, allowedFuncs, stateFields, constantFields, hasCanvas, true, 0)...)
 	}
 	if g.panel != nil {
-		if len(g.panel.parameters) > MaxPanelParams {
-			allErrs = append(allErrs, fmt.Errorf("panel: too many parameters (%d, max %d)", len(g.panel.parameters), MaxPanelParams))
+		resolvedParams := make(map[string]string, len(g.panel.parameters)+len(g.panel.paramFns))
+		for k, expr := range g.panel.parameters {
+			resolvedParams[k] = expr
+		}
+		for k, fn := range g.panel.paramFns {
+			tr, err := transpileGoFunc(fn, tctx, modeExpr)
+			if err != nil {
+				allErrs = append(allErrs, fmt.Errorf("panel.parameters.%s: %w", k, err))
+				continue
+			}
+			resolvedParams[k] = tr.expr
+		}
+		if len(resolvedParams) > MaxPanelParams {
+			allErrs = append(allErrs, fmt.Errorf("panel: too many parameters (%d, max %d)", len(resolvedParams), MaxPanelParams))
 		}
 		if len(g.panel.actions) > MaxPanelActions {
 			allErrs = append(allErrs, fmt.Errorf("panel: too many actions (%d, max %d)", len(g.panel.actions), MaxPanelActions))
 		}
 		pScope := compileScope{
 			vars:           viewVars,
+			nativeTypes:    baseNativeTypes,
 			allowedFuncs:   allowedFuncs,
 			stateFields:    stateFields,
 			constantFields: constantFields,
 		}
-		for k, expr := range g.panel.parameters {
+		for k, expr := range resolvedParams {
 			if err := checkCELExpr("panel.parameters."+k, expr, pScope, expectAny); err != nil {
 				allErrs = append(allErrs, err)
 			}
@@ -577,7 +768,7 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 			allErrs = append(allErrs, checkViewAction("panel.actions."+id, act, pScope)...)
 		}
 		panelDef = &PanelDefinition{
-			Parameters: g.panel.parameters,
+			Parameters: resolvedParams,
 			Actions:    g.panel.actions,
 		}
 	}
@@ -592,13 +783,13 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		CanvasAPI:      g.canvasAPI,
 		Keyboard:       g.keyboard,
 		Instructions:   g.instructions,
-		ModelState:     g.modelState,
+		ModelState:     resolvedModelState,
 		Initial:        initial,
 		StateSchema:    stateSchema,
 		Constants:      g.constants,
-		Functions:      orderedFunctions(g.functions),
-		Derived:        g.derived,
-		Invariants:     g.invariants,
+		Functions:      orderedFunctions(resolvedFunctions),
+		Derived:        resolvedDerived,
+		Invariants:     resolvedInvariants,
 		Transitions:    transitions,
 		View:           g.view,
 		Panel:          panelDef,
@@ -644,6 +835,7 @@ func checkViewNode(
 	path string,
 	node ViewNode,
 	vars map[string]*cel.Type,
+	nativeTypes []reflect.Type,
 	allowedFuncs map[string]int,
 	stateFields map[string]bool,
 	constantFields map[string]bool,
@@ -676,6 +868,7 @@ func checkViewNode(
 	if node.Repeat != nil {
 		scope := compileScope{
 			vars:           vars,
+			nativeTypes:    nativeTypes,
 			allowedFuncs:   allowedFuncs,
 			stateFields:    stateFields,
 			constantFields: constantFields,
@@ -699,6 +892,7 @@ func checkViewNode(
 
 	nodeScope := compileScope{
 		vars:           nodeVars,
+		nativeTypes:    nativeTypes,
 		allowedFuncs:   allowedFuncs,
 		stateFields:    stateFields,
 		constantFields: constantFields,
@@ -713,7 +907,7 @@ func checkViewNode(
 	}
 	for i, child := range node.Children {
 		childPath := fmt.Sprintf("%s.children[%d]", path, i)
-		errs = append(errs, checkViewNode(childPath, child, nodeVars, allowedFuncs, stateFields, constantFields, hasCanvas, canvasScene, depth+1)...)
+		errs = append(errs, checkViewNode(childPath, child, nodeVars, nativeTypes, allowedFuncs, stateFields, constantFields, hasCanvas, canvasScene, depth+1)...)
 	}
 	return errs
 }
@@ -733,6 +927,14 @@ func checkCELExpr(location string, source string, scope compileScope, expected e
 			cel.UnaryBinding(func(v ref.Val) ref.Val { return types.Int(0) }))),
 		cel.Function("random_int", cel.Overload("game_random_int", []*cel.Type{cel.IntType, cel.IntType}, cel.IntType,
 			cel.BinaryBinding(func(a, b ref.Val) ref.Val { return types.Int(0) }))),
+	}
+	if len(scope.nativeTypes) > 0 {
+		ntArgs := make([]any, 0, len(scope.nativeTypes)+1)
+		ntArgs = append(ntArgs, ext.ParseStructTag("json"))
+		for _, rt := range scope.nativeTypes {
+			ntArgs = append(ntArgs, rt)
+		}
+		opts = append(opts, ext.NativeTypes(ntArgs...))
 	}
 	for name, t := range scope.vars {
 		opts = append(opts, cel.Variable(name, t))
@@ -755,7 +957,7 @@ func checkCELExpr(location string, source string, scope compileScope, expected e
 
 	checkedAST, issues := env.Compile(source)
 	if issues != nil && issues.Err() != nil {
-		return fmt.Errorf("%s: CEL compile error: %w", location, issues.Err())
+		return fmt.Errorf("%s: CEL compile error: %w\n  expr: %s", location, issues.Err(), source)
 	}
 
 	// Check return type when constrained.
@@ -767,7 +969,7 @@ func checkCELExpr(location string, source string, scope compileScope, expected e
 				return fmt.Errorf("%s: expected bool expression, got %s", location, outType)
 			}
 		case expectMap:
-			if outType.Kind() != cel.MapKind {
+			if outType.Kind() != cel.MapKind && outType.Kind() != cel.StructKind {
 				return fmt.Errorf("%s: expected map expression, got %s", location, outType)
 			}
 		case expectList:

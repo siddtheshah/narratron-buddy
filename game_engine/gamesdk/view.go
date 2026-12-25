@@ -175,12 +175,14 @@ func (n ViewNode) WithChildren(children ...ViewNode) ViewNode {
 // PanelBuilder configures an authored game/panel.html presentation.
 type PanelBuilder struct {
 	parameters map[string]string
+	paramFns   map[string]any
 	actions    map[string]ViewAction
 }
 
 func newPanelBuilder() *PanelBuilder {
 	return &PanelBuilder{
 		parameters: make(map[string]string),
+		paramFns:   make(map[string]any),
 		actions:    make(map[string]ViewAction),
 	}
 }
@@ -188,6 +190,15 @@ func newPanelBuilder() *PanelBuilder {
 // Param registers a CEL expression exposed to panel.html via data-panel-* bindings.
 func (p *PanelBuilder) Param(name, expr string) *PanelBuilder {
 	p.parameters[name] = expr
+	delete(p.paramFns, name)
+	return p
+}
+
+// ParamFn registers a Go function whose body is transpiled to a CEL expression
+// exposed to panel.html via data-panel-* bindings.
+func (p *PanelBuilder) ParamFn(name string, fn any) *PanelBuilder {
+	p.paramFns[name] = fn
+	delete(p.parameters, name)
 	return p
 }
 

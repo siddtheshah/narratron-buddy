@@ -8,9 +8,307 @@ import (
 	"narratron/game_engine/gamesdk"
 )
 
+const (
+	Empty   = 0
+	PlayerX = 1
+	PlayerO = -1
+)
+
+// State is the single source of truth for initial state, state_schema,
+// Go type-checking, unit testing, and transpiled CEL field names.
+type State struct {
+	Board   []int  `json:"board" schema:"fixedLen=9,itemEnum=-1|0|1"`
+	Turn    int    `json:"turn" schema:"enum=-1|1"`
+	Winner  int    `json:"winner" schema:"enum=-1|0|1"`
+	Draw    bool   `json:"draw"`
+	Receipt string `json:"receipt" schema:"maxLen=300"`
+}
+
+type Line struct {
+	A int `json:"a"`
+	B int `json:"b"`
+	C int `json:"c"`
+}
+
+type Constants struct {
+	Indices      []int  `json:"indices"`
+	WinningLines []Line `json:"winning_lines"`
+}
+
+type MoveParams struct {
+	Index int `json:"index" schema:"min=0,max=8"`
+}
+
+type CellView struct {
+	Label    string `json:"label"`
+	Symbol   string `json:"symbol"`
+	Disabled bool   `json:"disabled"`
+	NotX     bool   `json:"not_x"`
+	NotO     bool   `json:"not_o"`
+	Empty    bool   `json:"empty"`
+}
+
+type ModelProjection struct {
+	Board          []int  `json:"board"`
+	Turn           int    `json:"turn"`
+	TurnSymbol     string `json:"turn_symbol"`
+	Winner         int    `json:"winner"`
+	Draw           bool   `json:"draw"`
+	Receipt        string `json:"receipt"`
+	AvailableCells []int  `json:"available_cells"`
+}
+
+func initialState() State {
+	return State{
+		Board:   []int{0, 0, 0, 0, 0, 0, 0, 0, 0},
+		Turn:    PlayerX,
+		Winner:  Empty,
+		Draw:    false,
+		Receipt: "Select an empty square to place X.",
+	}
+}
+
+func gameConstants() Constants {
+	return Constants{
+		Indices: gamesdk.Range(9),
+		WinningLines: []Line{
+			{0, 1, 2}, {3, 4, 5}, {6, 7, 8},
+			{0, 3, 6}, {1, 4, 7}, {2, 5, 8},
+			{0, 4, 8}, {2, 4, 6},
+		},
+	}
+}
+
+// --- Pure Go helper functions (transpiled to CEL `functions`) ---
+
+func checkWin(c Constants, board []int, side int) bool {
+	return gamesdk.Exists(c.WinningLines, func(line Line) bool {
+		return board[line.A] == side && board[line.B] == side && board[line.C] == side
+	})
+}
+
+func isFull(c Constants, board []int) bool {
+	return gamesdk.All(c.Indices, func(i int) bool {
+		return board[i] != Empty
+	})
+}
+
+func coordinate(index int) string {
+	return "(" + gamesdk.String(index/3) + ", " + gamesdk.String(index%3) + ")"
+}
+
+// --- Derived & Invariants ---
+
+func availableCells(s State, c Constants) []int {
+	if s.Winner != Empty || s.Draw {
+		return []int{}
+	}
+	return gamesdk.Filter(c.Indices, func(i int) bool {
+		return s.Board[i] == Empty
+	})
+}
+
+func invBoardSize(s State) bool {
+	return len(s.Board) == 9
+}
+
+func invDrawNoWinner(s State) bool {
+	return !s.Draw || s.Winner == Empty
+}
+
+// --- Transitions ---
+
+func moveGuard(s State, a MoveParams) bool {
+	return s.Turn == PlayerX && s.Winner == Empty && !s.Draw && s.Board[a.Index] == Empty
+}
+
+func move(s State, c Constants, a MoveParams) State {
+	nextBoard := gamesdk.Map(c.Indices, func(i int) int {
+		if i == a.Index {
+			return PlayerX
+		}
+		return s.Board[i]
+	})
+	won := checkWin(c, nextBoard, PlayerX)
+	full := isFull(c, nextBoard)
+	isDraw := !won && full
+
+	s.Board = nextBoard
+	s.Draw = isDraw
+	if won || isDraw {
+		s.Turn = PlayerX
+	} else {
+		s.Turn = PlayerO
+	}
+	if won {
+		s.Winner = PlayerX
+		s.Receipt = "X played at " + coordinate(a.Index) + " · X wins!"
+	} else if isDraw {
+		s.Winner = Empty
+		s.Receipt = "X played at " + coordinate(a.Index) + " · Draw game"
+	} else {
+		s.Winner = Empty
+		s.Receipt = "X played at " + coordinate(a.Index) + " · O's turn"
+	}
+	return s
+}
+
+func moveCanvasEffects(next State, canvas gamesdk.Canvas) []gamesdk.PutStampEffect {
+	if canvas.Page != nil && next.Winner == PlayerX {
+		return []gamesdk.PutStampEffect{
+			{
+				Op:        "put_stamp",
+				Target:    gamesdk.PageTarget{PageID: canvas.Page.ID},
+				Key:       "tictactoe-victory-crown",
+				AssetID:   "stamp:crown",
+				Center:    gamesdk.CanvasPoint{X: 8500, Y: 1800},
+				Width:     1600,
+				Rotation:  0,
+				Draggable: true,
+			},
+		}
+	}
+	return []gamesdk.PutStampEffect{}
+}
+
+func narratronAvailable(s State) bool {
+	return s.Turn == PlayerO && s.Winner == Empty && !s.Draw
+}
+
+func narratronMoveGuard(s State, a MoveParams) bool {
+	return s.Turn == PlayerO && s.Winner == Empty && !s.Draw && s.Board[a.Index] == Empty
+}
+
+func narratronMove(s State, c Constants, a MoveParams) State {
+	nextBoard := gamesdk.Map(c.Indices, func(i int) int {
+		if i == a.Index {
+			return PlayerO
+		}
+		return s.Board[i]
+	})
+	won := checkWin(c, nextBoard, PlayerO)
+	full := isFull(c, nextBoard)
+	isDraw := !won && full
+
+	s.Board = nextBoard
+	s.Draw = isDraw
+	if won || isDraw {
+		s.Turn = PlayerO
+	} else {
+		s.Turn = PlayerX
+	}
+	if won {
+		s.Winner = PlayerO
+		s.Receipt = "O played at " + coordinate(a.Index) + " · O wins!"
+	} else if isDraw {
+		s.Winner = Empty
+		s.Receipt = "O played at " + coordinate(a.Index) + " · Draw game"
+	} else {
+		s.Winner = Empty
+		s.Receipt = "O played at " + coordinate(a.Index) + " · X's turn"
+	}
+	return s
+}
+
+func narratronConcede(s State) State {
+	s.Winner = PlayerX
+	s.Draw = false
+	s.Receipt = "O concedes · X wins!"
+	return s
+}
+
+func concedeCanvasEffects(canvas gamesdk.Canvas) []gamesdk.PutStampEffect {
+	if canvas.Page != nil {
+		return []gamesdk.PutStampEffect{
+			{
+				Op:        "put_stamp",
+				Target:    gamesdk.PageTarget{PageID: canvas.Page.ID},
+				Key:       "tictactoe-victory-crown",
+				AssetID:   "stamp:crown",
+				Center:    gamesdk.CanvasPoint{X: 8500, Y: 1800},
+				Width:     1600,
+				Rotation:  0,
+				Draggable: true,
+			},
+		}
+	}
+	return []gamesdk.PutStampEffect{}
+}
+
+func resetCanvasEffects(canvas gamesdk.Canvas) []gamesdk.RemoveStampEffect {
+	if canvas.Page != nil {
+		return []gamesdk.RemoveStampEffect{
+			{
+				Op:     "remove_stamp",
+				Target: gamesdk.PageTarget{PageID: canvas.Page.ID},
+				Key:    "tictactoe-victory-crown",
+			},
+		}
+	}
+	return []gamesdk.RemoveStampEffect{}
+}
+
+// --- Panel & Model State Projections ---
+
+func statusParam(s State) string {
+	switch {
+	case s.Winner == PlayerX:
+		return "X wins!"
+	case s.Winner == PlayerO:
+		return "O wins!"
+	case s.Draw:
+		return "Draw — game over"
+	case s.Turn == PlayerX:
+		return "Your turn (X)"
+	default:
+		return "Narratron's turn (O)"
+	}
+}
+
+func receiptParam(s State) string {
+	return s.Receipt
+}
+
+func cellsParam(s State, c Constants) []CellView {
+	return gamesdk.Map(c.Indices, func(i int) CellView {
+		cell := s.Board[i]
+		suffix := " empty"
+		symbol := ""
+		if cell == PlayerX {
+			suffix = " X"
+			symbol = "X"
+		} else if cell == PlayerO {
+			suffix = " O"
+			symbol = "O"
+		}
+		return CellView{
+			Label:    "Square " + coordinate(i) + suffix,
+			Symbol:   symbol,
+			Disabled: cell != Empty || s.Turn != PlayerX || s.Winner != Empty || s.Draw,
+			NotX:     cell != PlayerX,
+			NotO:     cell != PlayerO,
+			Empty:    cell == Empty,
+		}
+	})
+}
+
+func projectModelState(s State, c Constants) ModelProjection {
+	return ModelProjection{
+		Board:          s.Board,
+		Turn:           s.Turn,
+		TurnSymbol:     gamesdk.If(s.Turn == PlayerX, "X", "O"),
+		Winner:         s.Winner,
+		Draw:           s.Draw,
+		Receipt:        s.Receipt,
+		AvailableCells: gamesdk.Filter(c.Indices, func(i int) bool { return s.Board[i] == Empty }),
+	}
+}
+
 func buildTicTacToe() *gamesdk.GameBuilder {
 	g := gamesdk.NewGame().
 		CanvasAPI("put_stamp", "remove_stamp").
+		StateStruct(initialState()).
+		ConstantsStruct(gameConstants()).
 		Instructions(
 			"Tic-Tac-Toe game. You play as O (turn == -1) against the player's X (turn == 1). " +
 				"When turn == -1 and an empty square is available, use 'narratron_move' with the chosen square index (0 to 8).\n" +
@@ -18,120 +316,49 @@ func buildTicTacToe() *gamesdk.GameBuilder {
 				"Commit the action before describing the concession as completed.",
 		)
 
-	// State variables: initial values + JSON Schema in one place.
-	g.StateList("board", []int{0, 0, 0, 0, 0, 0, 0, 0, 0}, gamesdk.IntSchema(gamesdk.IntEnum(-1, 0, 1)), gamesdk.FixedLen(9))
-	g.StateInt("turn", 1, gamesdk.IntEnum(-1, 1))
-	g.StateInt("winner", 0, gamesdk.IntEnum(-1, 0, 1))
-	g.StateBool("draw", false)
-	g.StateString("receipt", "Select an empty square to place X.", gamesdk.MaxLen(300))
+	g.FunctionFn("checkWin", checkWin).
+		FunctionFn("isFull", isFull).
+		FunctionFn("coordinate", coordinate)
 
-	// Constants.
-	g.ConstRange("indices", 9)
-	g.Const("winning_lines", []map[string]int{
-		{"a": 0, "b": 1, "c": 2},
-		{"a": 3, "b": 4, "c": 5},
-		{"a": 6, "b": 7, "c": 8},
-		{"a": 0, "b": 3, "c": 6},
-		{"a": 1, "b": 4, "c": 7},
-		{"a": 2, "b": 5, "c": 8},
-		{"a": 0, "b": 4, "c": 8},
-		{"a": 2, "b": 4, "c": 6},
-	})
+	g.DerivedFn("availableCells", availableCells).
+		InvariantFn(invBoardSize).
+		InvariantFn(invDrawNoWinner).
+		ModelStateFn(projectModelState)
 
-	// Reusable CEL helper functions.
-	g.Function("checkWin", []string{"board", "side"},
-		`constants.winning_lines.exists(line, board[line.a] == side && board[line.b] == side && board[line.c] == side)`)
-	g.Function("isFull", []string{"board"},
-		`constants.indices.all(i, board[i] != 0)`)
-	g.Function("coordinate", []string{"index"},
-		`"(" + string(index / 3) + ", " + string(index % 3) + ")"`)
-
-	// Derived values & invariants.
-	g.Derived("availableCells", `state.winner != 0 || state.draw ? [] : constants.indices.filter(i, state.board[i] == 0)`)
-	g.Invariant(`size(state.board) == 9`)
-	g.Invariant(`!state.draw || state.winner == 0`)
-
-	const crownStamp = `[{
-		"op": "put_stamp", "target": {"page_id": canvas.page.id},
-		"key": "tictactoe-victory-crown", "asset_id": "stamp:crown",
-		"center": {"x": 8500, "y": 1800}, "width": 1600,
-		"rotation": 0, "draggable": true
-	}]`
-
-	// Player move.
 	g.Action("move").
 		Permission("contributor").
 		Description("Place an X in an empty square on the board (indices 0 to 8).").
-		ParamInt("index", gamesdk.Min(0), gamesdk.Max(8)).
-		Guard(`state.turn == 1 && state.winner == 0 && !state.draw && state.board[action.index] == 0`).
-		Bind("nextBoard", `constants.indices.map(i, i == action.index ? 1 : state.board[i])`).
-		Bind("won", `checkWin(nextBoard, 1)`).
-		Bind("full", `isFull(nextBoard)`).
-		Bind("isDraw", `!won && full`).
-		Bind("nextTurn", `won || isDraw ? 1 : -1`).
-		Bind("nextWinner", `won ? 1 : 0`).
-		PatchResult(map[string]string{
-			"board":   `nextBoard`,
-			"turn":    `nextTurn`,
-			"winner":  `nextWinner`,
-			"draw":    `isDraw`,
-			"receipt": `won ? "X played at " + coordinate(action.index) + " · X wins!" : isDraw ? "X played at " + coordinate(action.index) + " · Draw game" : "X played at " + coordinate(action.index) + " · O's turn"`,
-		}).
+		ParamsStruct(MoveParams{}).
+		GuardFn(moveGuard).
+		ResultFn(move).
 		Triggering(true).
-		CanvasEffects(`canvas.page != null && won ? ` + crownStamp + ` : []`)
+		CanvasEffectsFn(moveCanvasEffects)
 
-	// Narratron move.
 	g.Action("narratron_move").
 		Actor("narratron").
 		Description("Place an O in an empty square on Narratron's turn (turn == -1).").
-		Available(`state.turn == -1 && state.winner == 0 && !state.draw`).
-		ParamInt("index", gamesdk.Min(0), gamesdk.Max(8)).
-		Guard(`state.turn == -1 && state.winner == 0 && !state.draw && state.board[action.index] == 0`).
-		Bind("nextBoard", `constants.indices.map(i, i == action.index ? -1 : state.board[i])`).
-		Bind("won", `checkWin(nextBoard, -1)`).
-		Bind("full", `isFull(nextBoard)`).
-		Bind("isDraw", `!won && full`).
-		Bind("nextTurn", `won || isDraw ? -1 : 1`).
-		Bind("nextWinner", `won ? -1 : 0`).
-		PatchResult(map[string]string{
-			"board":   `nextBoard`,
-			"turn":    `nextTurn`,
-			"winner":  `nextWinner`,
-			"draw":    `isDraw`,
-			"receipt": `won ? "O played at " + coordinate(action.index) + " · O wins!" : isDraw ? "O played at " + coordinate(action.index) + " · Draw game" : "O played at " + coordinate(action.index) + " · X's turn"`,
-		})
+		AvailableFn(narratronAvailable).
+		ParamsStruct(MoveParams{}).
+		GuardFn(narratronMoveGuard).
+		ResultFn(narratronMove)
 
-	// Narratron concede — PatchResult copies board & turn automatically!
 	g.Action("narratron_concede").
 		Actor("narratron").
 		Description("Concede as O on Narratron's turn, awarding X the win and the victory crown.").
-		Available(`state.turn == -1 && state.winner == 0 && !state.draw`).
-		Guard(`state.turn == -1 && state.winner == 0 && !state.draw`).
-		PatchResult(map[string]string{
-			"winner":  `1`,
-			"draw":    `false`,
-			"receipt": `"O concedes · X wins!"`,
-		}).
-		CanvasEffects(`canvas.page != null ? ` + crownStamp + ` : []`)
+		AvailableFn(narratronAvailable).
+		GuardFn(narratronAvailable).
+		ResultFn(narratronConcede).
+		CanvasEffectsFn(concedeCanvasEffects)
 
-	// Reset.
 	g.Action("reset").
 		ResetToInitial().
 		Triggering(true).
-		CanvasEffects(`canvas.page != null ? [{"op": "remove_stamp", "target": {"page_id": canvas.page.id}, "key": "tictactoe-victory-crown"}] : []`)
+		CanvasEffectsFn(resetCanvasEffects)
 
-	// Panel parameters & actions (loop generates square_0..square_8).
 	panel := g.Panel().
-		Param("status", `state.winner == 1 ? "X wins!" : state.winner == -1 ? "O wins!" : state.draw ? "Draw — game over" : (state.turn == 1 ? "Your turn (X)" : "Narratron's turn (O)")`).
-		Param("receipt", `state.receipt`).
-		Param("cells", `constants.indices.map(i, {
-			"label": "Square " + coordinate(i) + (state.board[i] == 1 ? " X" : state.board[i] == -1 ? " O" : " empty"),
-			"symbol": state.board[i] == 1 ? "X" : state.board[i] == -1 ? "O" : "",
-			"disabled": state.board[i] != 0 || state.turn != 1 || state.winner != 0 || state.draw,
-			"not_x": state.board[i] != 1,
-			"not_o": state.board[i] != -1,
-			"empty": state.board[i] == 0
-		})`).
+		ParamFn("status", statusParam).
+		ParamFn("receipt", receiptParam).
+		ParamFn("cells", cellsParam).
 		Action("reset", "reset", "{}", gamesdk.WithConfirmation("Start a new game? This clears the board."))
 
 	for i := 0; i < 9; i++ {
@@ -143,7 +370,6 @@ func buildTicTacToe() *gamesdk.GameBuilder {
 		)
 	}
 
-	g.ModelState(`{"board": state.board, "turn": state.turn, "turn_symbol": state.turn == 1 ? "X" : "O", "winner": state.winner, "draw": state.draw, "receipt": state.receipt, "available_cells": constants.indices.filter(i, state.board[i] == 0)}`)
 	return g
 }
 
