@@ -185,8 +185,9 @@ animation adapter described below.
 ### Evaluation scope
 
 For an opted-in package, `canvas` is available in transition `available`, `guard`,
-`bindings`, and `result`, the new `canvas_effects` expression, and view expressions.
-It is reserved and cannot be shadowed by package bindings or view repeat bindings.
+`bindings`, and `result`, the `canvas_effects` expression, `panel` parameter/action
+expressions, and `rendered_canvas` expressions.
+It is reserved and cannot be shadowed by package bindings or `rendered_canvas` repeat bindings.
 Author functions retain explicit parameters: pass `canvas` or a subset as an
 argument instead of giving functions implicit host access.
 
@@ -268,8 +269,8 @@ turning it or moving through the door.
 exports resolved shortcuts and synthesizes `key_pressed` events on validated
 `binding_id` submissions; the desktop canvas routes focus and keyboard events).*
 
-An opted-in game may declare `keyboard` next to `transitions` and `view` in its
-package. This is an input declaration, independent of `canvas_api.effects`.
+An opted-in game may declare `keyboard` next to `transitions` and `panel` (or
+`rendered_canvas`) in its package. This is an input declaration, independent of `canvas_api.effects`.
 Keys dispatch existing named transitions; packages do not supply keyboard
 handlers or JavaScript. Arrow-key movement remains a sequence of discrete,
 validated moves under the game's turn rules.
@@ -299,8 +300,9 @@ keyboard:
 `keyboard.enabled` is an optional CEL boolean expression, defaulting to `true`.
 Each binding has required literal `id`, `key`, and player-visible `label`, an
 optional CEL boolean `enabled` expression defaulting to `true`, and an `action`
-using the existing view-action contract. Its `name` and `arguments` are CEL
-expressions; its permission and confirmation behavior match a panel button.
+using the standard action contract (`name`, `arguments`, optional `confirmation`
+and `permission`). Its `name` and `arguments` are CEL
+expressions; its permission and confirmation behavior match a panel action.
 Keyboard bindings can reference only player/contributor transitions, never
 Narratron-only transitions. Binding IDs and keys must be unique in the package.
 

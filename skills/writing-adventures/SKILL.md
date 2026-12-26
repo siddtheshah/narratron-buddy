@@ -21,7 +21,9 @@ adventures/<adventure-slug>/
 ├── theater.yaml            # Story planning rules, agent persona, and tool settings
 ├── planning.yaml           # Story planning schema, sticky definitions, fields, owners, and initial values
 ├── game/                   # (Optional) Declarative turn-based game; see site_docs/game_packages.md
-│   ├── game.yaml           # State, CEL rules, actions, and view (game.yml or game.json also supported)
+│   ├── main.go             # (Recommended) Go gamesdk source compiled to game.json
+│   ├── game.json           # State, CEL rules, actions, and panel/rendered_canvas (game.yaml or game.yml also supported)
+│   ├── panel.html          # Passive HTML panel (required when using `panel` presentation)
 │   └── *.svg               # (Optional) Board layouts, card graphics, or token SVGs
 ├── README.md               # (Optional) Creator notes or developer documentation
 ├── lore/                   # Worldbuilding, DM screen, character dossiers, locations, and rules
@@ -62,7 +64,7 @@ adventures/<adventure-slug>/
 
 ## 2. Quickstart: The Adventure Authoring Workflow
 
-For adventures with a board or structured game mechanics, prefer `game/game.yaml` for human editing. Use comments and `|-` for multiline CEL expressions, and keep CEL literal quotes in view props (`text: '"Play"'`). Keep exactly one declaration (`game.yaml`, `game.yml`, or `game.json`) in `game/`. Follow `site_docs/game_packages.md` for contracts and validation; the example adventure includes commented checkers.
+For adventures with a board or structured game mechanics, prefer authoring in Go with `game_engine/gamesdk` (`game/main.go` compiled to `game/game.json`) paired with a passive `game/panel.html` (or `rendered_canvas`). Hand-authored `game/game.yaml` / `game/game.yml` also works; keep exactly one declaration (`game.json`, `game.yaml`, or `game.yml`) in `game/`. Follow `site_docs/game_packages.md` and `site_docs/game_html_panels.md` for contracts and validation; the example adventure includes a Go `gamesdk` checkers implementation.
 
 When creating a new adventure, follow this sequence:
 

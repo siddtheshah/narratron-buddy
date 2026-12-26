@@ -1,20 +1,20 @@
 # Theater game packages
 
-`game/game.yaml` declares a game's state, transitions and view. Narratron has no
-built-in game rules or game-specific renderer. The example adventure contains a
-checkers implementation; a simple counter can use the same runtime and renderer.
+A game declaration (`game/game.json`, `game/game.yaml`, or `game/game.yml`)
+defines a game's state, transitions, and presentation. Narratron has no built-in
+game rules or game-specific renderer. The example adventure contains a checkers
+implementation; a simple counter can use the same runtime and renderer.
 
-The entry point is mounted by adventure selection, folder import and ZIP import.
-Each declaration must choose one of three presentations.
+The entry point is mounted by adventure selection, folder import, and ZIP import.
+Each declaration must choose exactly one of two presentations:
 
-- `view` opens the legacy structured game panel.
-- `panel` opens the authored [`game/panel.html`](game_html_panels.md).
+- `panel` opens the authored [`game/panel.html`](game_html_panels.md) in a sandboxed iframe.
 - `rendered_canvas` opens the game-owned SVG on the main canvas.
 
 The canvas game button opens and closes the selected presentation.
 The active orator can submit actions; when the active orator enables collaboration
 mode, viewers with contributor permission can also submit actions annotated with
-`"permission": "contributor"`. Other viewers see the committed view.
+`"permission": "contributor"`. Other viewers see the committed presentation.
 A live story agent is not required.
 
 ## Game-owned canvas scenes
@@ -24,11 +24,17 @@ game. The scene is fitted to the canvas viewport using the root SVG's
 `viewBox` and appears below stamps, drawings, and game controls. It also works
 on a theater with no generated artwork.
 
-Use the same CEL expressions and structured SVG nodes as the panel. The root
-must be a single, non-repeating `svg`. Use `repeat` on child nodes to lay out
-pieces or tiles, and use `image` to place an SVG from the `game/` directory.
-Set `x`, `y`, `width`, and `height` in the parent SVG's coordinate system.
-The root can use `src` to supply static artwork and its `viewBox`.
+The root must be a single, non-repeating `svg` node. Supported scene node kinds
+are `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`,
+`polygon`, `svg_text`, `image`, `tspan`, `defs`, `linearGradient`,
+`radialGradient`, `stop`, `clipPath`, `mask`, and `symbol`. Use `repeat` (a CEL
+expression yielding a list) and `binding` (loop variable name, default `item`)
+on child nodes to lay out pieces or tiles, and use `image` with `src` to place
+a static `.svg` asset from the `game/` directory. Set `x`, `y`, `width`, and
+`height` in the parent SVG's coordinate system. The root can also use `src` to
+supply static artwork and its `viewBox`. External `.svg` files loaded from
+`game/` are validated against the same tag and attribute allowlist (no scripts,
+`foreignObject`, event handlers, or external URLs).
 
 ```yaml
 rendered_canvas:
@@ -107,20 +113,43 @@ response. They must stay within the current turn's constraints. For example, a
 player can adjust an offer privately before submitting it, but cannot use those
 adjustments to transfer goods before the other side accepts.
 
-## Minimal package
+## Authoring with Go `gamesdk` or YAML/JSON
 
-Use YAML for human-authored packages: comments explain intent, and `|-` lets CEL
-expressions span lines without escaping their quotes. `game/game.yml` and the
-existing `game/game.json` format are also supported everywhere, including imports,
-the theater editor, Adventure Runner and Game Testing Lab. Keep exactly one game
-declaration in the `game/` folder; multiple declarations are rejected.
+For non-trivial games, prefer authoring rules in Go with `game_engine/gamesdk`
+(`game/main.go` + `game/main_test.go`) and exporting `game/game.json`:
+
+- Define `State`, `Constants`, `Derived`, and action parameter structs with
+  `json:"..."` and `schema:"..."` tags; `StateStruct` and `ParamsStruct` (or
+  explicit `StateSchema` / `ParametersSchema`) generate JSON Schema automatically.
+- Write pure Go functions for helpers (`FunctionFn`), derived bindings
+  (`DerivedFn`), invariants (`InvariantFn`), `ModelStateFn`, guards (`GuardFn`),
+  availability (`AvailableFn`), transitions (`ResultFn`), and canvas effects
+  (`CanvasEffectsFn`) using `gamesdk` helpers (`If`, `Map`, `Filter`, `Exists`,
+  `All`, `Range`, `String`, `Int`, `RandomInt`, etc.).
+- Declare the panel contract with `g.Panel()` using `ParamFn`, `ActionFn`, and
+  `ActionExprFn` (or `g.RenderedCanvas(...)` with `SVG`, `Node`, `Image`, and
+  `RepeatOver` for canvas scenes).
+- `BuildJSON()` / `BuildPrettyJSON()` transpiles Go functions to CEL, runs
+  compile-time CEL type-checking, and writes `game/game.json`. Unit-test the Go
+  mechanics with `go test ./...` and the exported package with `uv run pytest`.
+
+See [Tic-Tac-Toe](../games/example_game/game/main.go),
+[Beacon Relay](../games/canvas_scene_demo/game/main.go), and the
+[example adventure's Checkers](../adventures/example_adventure/game/main.go) for
+complete `gamesdk` examples.
+
+Hand-authored YAML (`game/game.yaml` or `game/game.yml`) and JSON
+(`game/game.json`) are also supported everywhere, including imports, the theater
+editor, Adventure Runner, and Game Lab. In YAML, comments explain intent and
+`|-` lets CEL expressions span lines without escaping quotes. Keep exactly one
+game declaration in the `game/` folder; multiple declarations are rejected.
 
 ### Live-agent play outside Adventure Mode
 
 Live-agent game play is an advanced feature and is **off by default**, including
-when a game package is present. Build the game's rules, state, actions, and view
-in the theater editor or an IDE, then explicitly enable it in `theater.yaml`
-alongside the valid `game/game.yaml` package:
+when a game package is present. Build the game's rules, state, actions, and
+presentation in the theater editor or an IDE, then explicitly enable it in
+`theater.yaml` alongside the valid game package:
 
 ```yaml
 story_planning:
@@ -145,6 +174,8 @@ starts. Narratron's own moves return their results directly without triggering
 another input turn. Adventure Mode uses its dedicated game module
 (`lore/GAME.md`) game flow instead.
 
+### Minimal YAML package
+
 ```yaml
 version: 2
 initial:
@@ -165,27 +196,27 @@ transitions:
     result: |-
       {"count": state.count + 1}
 
-view:
-  kind: column
-  children:
-    - kind: text
-      props:
-        text: '"Count: " + string(state.count)'
-    - kind: button
-      props:
-        text: '"Add one"'
-        disabled: state.count >= 10
-      action:
-        name: '"increment"'
-        arguments: '{}'
+panel:
+  parameters:
+    count_label: '"Count: " + string(state.count)'
+    at_max: state.count >= 10
+  actions:
+    increment:
+      name: '"increment"'
+      arguments: '{}'
+      permission: contributor
 ```
 
-All values in `props`, and the `name` and `arguments` of a view action, are CEL
-expression **strings**. Literal text therefore keeps its CEL quotes, as in
-`text: '"Add one"'`. Quote numeric and boolean CEL expressions too: `columns: '8'`
-or `disabled: 'false'`. State data uses ordinary YAML values such as `count: 0`
-and `draw: false`. For expressions containing `: `, `#`, or leading punctuation,
-use a quoted string or `|-` to avoid YAML syntax ambiguity.
+Pair this with a minimal [`game/panel.html`](game_html_panels.md) binding
+`data-panel-text="count_label"`, `data-panel-action="increment"`, and
+`data-panel-disabled="at_max"`.
+
+All values in `panel.parameters`, `rendered_canvas` `props`, and the `name` and
+`arguments` of an action are CEL expression **strings**. Literal text therefore
+keeps its CEL quotes, as in `name: '"increment"'`. State data uses ordinary
+YAML/JSON values such as `count: 0` and `draw: false`. For expressions
+containing `: `, `#`, or leading punctuation in YAML, use a quoted string or
+`|-` to avoid YAML syntax ambiguity.
 
 The YAML loader accepts one document with string mapping keys and JSON-compatible
 values. Duplicate keys, aliases, custom executable tags and non-finite numbers
@@ -205,7 +236,7 @@ the same schemas, CEL validation and execution limits as JSON. The bundled
 - `derived`: ordered `{ "name": "...", "expr": "..." }` bindings, evaluated from `state`, `initial` and `constants`. These values are not persisted.
 - `invariants`: CEL boolean expressions checked against state and derived values.
 - `transitions`: author-named actions. Each declares a `parameters` JSON Schema, optional boolean `guard`, optional ordered `bindings`, and a `result` expression returning the **complete next state object**. Action arguments are available as `action`. Bindings cannot overwrite names already in scope.
-- Each transition can set `actor` to `"player"`, `"contributor"`, or `"narratron"`, `permission` to `"orator"` (default) or `"contributor"`, and include a short `description`. Setting `permission: "contributor"` (or `actor: "contributor"`) allows viewers with contributor permission to invoke the action on the canvas whenever the active orator has Collaboration Mode enabled. A button's `action` in `view` can also set `permission: "contributor"` to annotate a specific view action. An optional state-only `available` CEL expression controls whether a Narratron action appears in the current Narratron action list. The transition's `guard` remains the authoritative check when an action is submitted. In Adventure Mode, Narratron's game controller can execute Narratron actions in response to either a completed story response or a committed player game action (the recorder reconciles factual sticky notes and cannot mutate game state). Encode prerequisites such as required player input, consent and turn order in transition guards; the source of an event does not bypass them. Response-triggered game control cannot request another narration pass, and Narratron receipts cannot trigger further actions. View buttons may reference only player/contributor actions. The canvas action endpoint likewise accepts only player/contributor actions. The game controller (or the live agent when `game_tool.enabled: true`) sees the current state, revision, package instructions, and Narratron action contracts, and can submit only those actions. The story responder sees the current game state in its turn prompt, without action contracts or package instructions, and cannot mutate it. An optional `triggering` boolean (default `true`) controls whether a player or contributor action notifies Narratron; set `triggering: false` for exploratory UI interactions like selection. With `local_preview: true` at the package root (for structured `view` packages without `canvas_api` or `user` references), these interactions run privately in the browser until a triggering action submits the draft. A successful triggering player or contributor game action notifies Narratron (the game controller in Adventure Mode, or the live agent when `game_tool.enabled: true`) with both the submitted action and an independent snapshot of the newly committed state, so the Narratron side can react and narrate without waiting for a separate spoken turn.
+- Each transition can set `actor` to `"player"`, `"contributor"`, or `"narratron"`, `permission` to `"orator"` (default) or `"contributor"`, and include a short `description`. Setting `permission: "contributor"` (or `actor: "contributor"`) allows viewers with contributor permission to invoke the action on the canvas whenever the active orator has Collaboration Mode enabled. A panel or keyboard action can also set `permission: "contributor"` to annotate a specific action. An optional state-only `available` CEL expression controls whether a Narratron action appears in the current Narratron action list. The transition's `guard` remains the authoritative check when an action is submitted. In Adventure Mode, Narratron's game controller can execute Narratron actions in response to either a completed story response or a committed player game action (the recorder reconciles factual sticky notes and cannot mutate game state). Encode prerequisites such as required player input, consent and turn order in transition guards; the source of an event does not bypass them. Response-triggered game control cannot request another narration pass, and Narratron receipts cannot trigger further actions. Panel and keyboard actions may reference only player/contributor transitions. The canvas action endpoint likewise accepts only player/contributor actions. The game controller (or the live agent when `game_tool.enabled: true`) sees the current state, revision, package instructions, and Narratron action contracts, and can submit only those actions. The story responder sees the current game state in its turn prompt, without action contracts or package instructions, and cannot mutate it. An optional `triggering` boolean (default `true`) controls whether a player or contributor action notifies Narratron; set `triggering: false` for exploratory UI interactions like selection. With `local_preview: true` at the package root (for `panel` packages without `canvas_api` or `user` references), these interactions run privately in the browser until a triggering action submits the draft. A successful triggering player or contributor game action notifies Narratron (the game controller in Adventure Mode, or the live agent when `game_tool.enabled: true`) with both the submitted action and an independent snapshot of the newly committed state, so the Narratron side can react and narrate without waiting for a separate spoken turn.
 
 The host validates arguments, computes derived values, checks the guard, evaluates
 transition bindings and result, validates the candidate state and invariants, and
@@ -243,7 +274,7 @@ persisting shared state, or notifying Narratron. The UI offers Undo and Discard
 changes. A triggering transition such as Trader's Propose trade sends the draft
 and final action in one request. Set `preview: true` on a triggering transition
 to preview it first and display an explicit Submit button (when `local_preview: true`
-is active on a structured `view` without `canvas_api` or `user` references).
+is active on a `panel` package without `canvas_api` or `user` references).
 After that preview, use Undo to try a different move or Submit to commit it.
 Submit is orange when a move is ready to commit; selecting a piece alone leaves
 it disabled. Multi-step sequences such as continued checkers jumps retain their
@@ -263,120 +294,31 @@ package, or permission change discards it with a visible explanation. Rejected
 submissions discard the draft and refresh the authoritative view. Reloading also
 discards private exploration; other viewers see only committed state.
 
-## Rendering language
+## Presentation & security model
 
-Structured `view` declarations support `column`, `row`, `grid`, `tabs`, `text`,
-`button`, `form`, `input`, `svg`, `g`, `path`, `rect`, `circle`, `ellipse`,
-`line`, `polyline`, `polygon`, `svg_text`, and `image`. Each node has CEL-valued
-`props` and optional `children`. External `.svg` files loaded from `game/` via
-`src` additionally support `tspan`, `defs`, `linearGradient`, `radialGradient`,
-`stop`, `clipPath`, `mask`, and `symbol` when materialized into the rendered
-view tree.
+Games present their UI through either:
 
-An `svg` node can also reference a static `.svg` asset placed in the adventure's
-`game/` folder using the `src` (or `href` / `asset`) prop (for example,
-`"src": "\"knight.svg\""` or `"src": "\"game/pieces/knight.svg\""`). SVG files in
-`game/` are validated against the same tag and attribute allowlist (no scripts,
-`foreignObject`, event handlers, or external URLs) and materialized into the
-rendered view tree.
+- **Authored HTML panels (`panel` + `game/panel.html`)**: Passive HTML with
+  inline CSS rendered in a sandboxed iframe with an opaque origin and strict
+  CSP. The host-generated bridge binds `panel.parameters` and `panel.actions`
+  via declarative `data-panel-*` attributes, including bounded `<template>`
+  repeats, dynamic argument bindings, form inputs, safe dynamic classes/styles,
+  dynamic SVG assets, and inline SVG. Authored JavaScript is never executed.
+  See [Authored game panels](game_html_panels.md) for the full contract.
+- **Game-owned canvas scenes (`rendered_canvas`)**: A declarative SVG tree
+  evaluated from CEL and mounted directly on the canvas viewport, driven by
+  [canvas events or keyboard shortcuts](game_canvas_interface.md).
 
-`repeat` is a CEL expression yielding a list; `binding` names the current item in
-each copy's scope (default `item`). For example, a grid can repeat a cell template
-over a package-defined list of coordinates. There is no host board size, cell
-coordinate system, piece type or player color.
+Disabled buttons and form constraints are UI aids; the server always validates
+the submitted action, actor permissions, argument schemas (including the
+1,000-character limit on action argument strings), guards, and invariants
+independently.
 
-Supported properties:
-
-- Content/accessibility: `text`, `label`, `id`, `disabled`, `pressed`.
-- Layout/style: `columns` (grid), `gap`, `padding`, `color`, `background` (color only), `fontSize`, `fontWeight`, `borderRadius`, `outline`, `aspectRatio`, `textAlign`.
-- A row with `layout: '"sidebar"'` places its first child on the left and its second child on the right in a wider panel. It stacks the children on narrow screens.
-- A `tabs` node displays its children as panels, using each child's `label` prop
-  as the tab title. Panels share a fixed-height scroll area so switching tabs
-  does not resize the game panel. The first tab opens by default. Selection stays local to the
-  viewer, survives game updates, and works for read-only viewers. Arrow keys,
-  Home and End navigate tabs. Give the tabs node a stable `id` if its position
-  in the view can change; changing the game package resets the selection.
-  Optional numeric `panelHeight` sets the shared panel height in pixels (clamped
-  to 160–560px and 55vh); omitted values keep the default height. This allows
-  dense tables to show more rows while keeping tab switching stable.
-- SVG: `src` (relative `.svg` file in `game/`), `viewBox`, `preserveAspectRatio`, `x`, `y`, `x1`, `y1`, `x2`, `y2`, `dx`, `dy`, `width`, `height`, `cx`, `cy`, `r`, `rx`, `ry`, `d`, `points`, `fill`, `fill-opacity`, `fill-rule`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-miterlimit`, `opacity`, `transform`, `text-anchor`, `dominant-baseline`, `font-size`, `font-weight`, `font-family`, `letter-spacing`, and gradient/stop attributes.
-
-A button's `action` declares CEL expressions for its `name` and JSON-object
-`arguments`. Optional `confirmation` is literal confirmation-dialog text, and
-optional `permission` (`"orator"` or `"contributor"`) annotates whether
-collaborating contributors may invoke the action.
-Disabled buttons are a UI aid; the server always validates the submitted action
-and guard independently. The structured view renderer uses text nodes and an
-allowlist of tags, attributes and styles; it never evaluates theater JavaScript,
-inserts raw theater HTML, or loads theater CSS (optional `local_preview` runs
-only a bounded, data-only CEL expression tree in the browser, and authored
-[`game/panel.html`](game_html_panels.md) panels render in a sandboxed iframe).
-
-### Text and number entry
-
-Structured views can submit typed values through a `form` node's action. Put
-`input` nodes inside it with a `name` prop matching a transition parameter. A
-button without its own action submits the enclosing form, as does Enter in an
-input. Buttons with their own actions retain their usual behavior. For example:
-
-```yaml
-view:
-  kind: form
-  props: {label: '"Add combatant"'}
-  action: {name: '"add_combatant"', arguments: '{"team": "party"}'}
-  children:
-    - kind: input
-      props:
-        name: '"name"'
-        label: '"Combatant name"'
-        required: 'true'
-        maxLength: '60'
-    - kind: input
-      props:
-        name: '"initiative"'
-        type: '"number"'
-        label: '"Initiative total"'
-        value: '10'
-        required: 'true'
-        min: '-100'
-        max: '100'
-        step: '1'
-    - kind: button
-      props: {text: '"Add combatant"'}
-```
-
-Inputs support `type` (`text`, the default, or `number`), `name`, `label`, `value`,
-`placeholder`, `required`, `disabled`, `maxLength`, `min`, `max`, and `step`.
-Labels are displayed and exposed to assistive technology. Set `labelHidden: 'true'`
-to retain an accessible label without a visible caption, such as in a compact
-table with column headings. Number fields submit
-JSON numbers; text fields submit strings. Named enabled inputs override matching
-keys in the form action's static arguments. The action name and permissions come
-from the rendered form. Inputs are local until submission; they do not mutate
-shared state, and new committed revisions discard unsaved values. All normal
-permission, revision, schema, guard, and invariant checks still apply.
-
-A form button without an action can declare a `clearInputs` prop evaluating to
-a map of input names to replacement strings or numbers, for example
-`clearInputs: '{"name0": "", "initiative0": 0}'`. It updates only those inputs
-in the enclosing form, preserves other draft entries, and makes no server call.
-The button remains disabled for read-only viewers. This is useful for a small
-per-row clear control alongside one shared batch-submit button.
-
-The browser caps text fields at **1,000 characters**, even if an authored
-`maxLength` is larger or omitted. The server independently rejects action
-argument strings longer than 1,000 characters, including nested values, mapping
-keys, and draft steps. Authors should set tighter JSON Schema `maxLength` limits
-where appropriate (for example, 60-character names). Browser validation is a
-usability aid; the transition's parameter schema must enforce its field types,
-required fields, and bounds. Text renders as text, never HTML or CEL source.
-This input contract applies to structured views; passive HTML panels retain
-their existing restrictions.
-
-CEL view expressions execute on the server when state changes. The browser gets
-the materialized view, not raw state or rules (unless `local_preview: true` is
-active), and can render it repeatedly without recomputing mechanics. Views are
-the same for every viewer unless expressions reference `user.username` (the
+CEL presentation expressions execute on the server when state changes. The
+browser gets the materialized panel parameters/actions or SVG scene, not raw
+state or rules (unless `local_preview: true` is active on a compatible `panel`
+package), and can render it repeatedly without recomputing mechanics. Outputs
+are the same for every viewer unless expressions reference `user.username` (the
 signed-in viewer's username, or `""` when unauthenticated or for Narratron).
 Packages that reference `user` render per-viewer on the server and suppress
 `local_preview` client export and raw state delivery; packages that do not

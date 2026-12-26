@@ -11,17 +11,19 @@ games/<slug>/
 ├── metadata.json          # Catalog card metadata (id, title, description, author, genre, tags, cover_image)
 ├── README.md              # Optional documentation and rules summary
 ├── game/
-│   ├── game.yaml          # Required game declaration (or game.yml / game.json)
-│   ├── panel.html         # Optional passive HTML panel
+│   ├── main.go            # Recommended Go gamesdk source that compiles to game.json
+│   ├── main_test.go       # Optional Go unit tests for gamesdk mechanics
+│   ├── go.mod             # Go module referencing game_engine/gamesdk
+│   ├── game.json          # Required game declaration (or game.yaml / game.yml)
+│   ├── panel.html         # Required passive HTML panel when using `panel` presentation
 │   ├── *.svg              # Optional SVG vector assets
-│   ├── *.json             # Optional companion JSON schema or data files
-│   └── game_test.py       # Optional pytest unit test for the game logic
+│   └── game_test.py       # Optional pytest unit test for the exported game package
 └── stamps/                # Optional stamp token images used by the game (e.g. stamps/crown.png)
 ```
 
 ## Example Game Package
 
-See [`example_game/`](./example_game/) for a complete reference game package (Tic-Tac-Toe) including `game/main.go`, `game/game.json`, `game/panel.html`, `game/crest.svg`, `stamps/crown.png`, and `game/game_test.py`.
+See [`example_game/`](./example_game/) for a complete reference game package (Tic-Tac-Toe) including `game/main.go`, `game/main_test.go`, `game/game.json`, `game/panel.html`, `game/crest.svg`, `stamps/crown.png`, and `game/game_test.py`. See [`canvas_scene_demo/`](./canvas_scene_demo/) for a `rendered_canvas` SVG scene example.
 
 ## Versioning and Publishing Games
 
