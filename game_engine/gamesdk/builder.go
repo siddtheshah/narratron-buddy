@@ -218,9 +218,10 @@ type ActionBuilder struct {
 	available       string
 	availableFn     any
 	paramsType      reflect.Type
-	paramOrder      []string
-	paramSchemas    map[string]Schema
-	paramRequired   []string
+	paramOrder           []string
+	paramSchemas         map[string]Schema
+	paramRequired        []string
+	paramsSchemaOverride Schema
 	guard           string
 	guardFn         any
 	bindings        []Binding
@@ -316,6 +317,13 @@ func (a *ActionBuilder) Param(name string, schema Schema, required bool) *Action
 	if required {
 		a.paramRequired = append(a.paramRequired, name)
 	}
+	return a
+}
+
+// ParametersSchema overrides the emitted JSON `parameters` schema for this action
+// while keeping ParamsStruct intact for typed Go transpilation and action.<field> checking.
+func (a *ActionBuilder) ParametersSchema(schema Schema) *ActionBuilder {
+	a.paramsSchemaOverride = schema
 	return a
 }
 
@@ -441,11 +449,12 @@ type GameBuilder struct {
 	instructions   string
 	modelState     *string
 	modelStateFn   any
-	stateType      reflect.Type
-	constantsType  reflect.Type
-	derivedType    reflect.Type
-	stateVars      []stateVar
-	stateIndex     map[string]int
+	stateType           reflect.Type
+	constantsType       reflect.Type
+	derivedType         reflect.Type
+	stateVars           []stateVar
+	stateIndex          map[string]int
+	stateSchemaOverride Schema
 	constants      map[string]any
 	functions      []FunctionDefinition
 	functionIndex  map[string]int
@@ -513,6 +522,13 @@ func (g *GameBuilder) Keyboard(enabled string, bindings ...KeyboardBinding) *Gam
 		Enabled:  enabled,
 		Bindings: append([]KeyboardBinding(nil), bindings...),
 	}
+	return g
+}
+
+// StateSchema overrides the emitted JSON `state_schema` while keeping StateStruct intact
+// for typed Go transpilation and CEL field checking.
+func (g *GameBuilder) StateSchema(schema Schema) *GameBuilder {
+	g.stateSchemaOverride = schema
 	return g
 }
 

@@ -227,6 +227,12 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		"required":             required,
 		"additionalProperties": false,
 	}
+	if g.stateSchemaOverride != nil {
+		stateSchema = g.stateSchemaOverride
+		if err := validateSchemaNode("state_schema", stateSchema); err != nil {
+			allErrs = append(allErrs, err)
+		}
+	}
 
 	// Validate constants.
 	constantFields := make(map[string]bool, len(g.constants))
@@ -438,6 +444,9 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		}
 
 		paramSchema := ab.buildParamSchema()
+		if ab.paramsSchemaOverride != nil {
+			paramSchema = ab.paramsSchemaOverride
+		}
 		if err := validateSchemaNode("action "+name+".parameters", paramSchema); err != nil {
 			allErrs = append(allErrs, err)
 		}
@@ -1060,9 +1069,11 @@ func checkCELExpr(location string, source string, scope compileScope, expected e
 }
 
 // allIssuesAreNativeMapInterop reports whether every CEL compile error is strictly a
-// mismatch between a registered ext.NativeTypes Go struct and a CEL map(string, dyn)
-// literal in a ternary (_?_:_) or list concatenation (_+_). In Narratron's runtime,
-// structs are CEL maps, so those expressions execute cleanly at runtime.
+// mismatch between a registered ext.NativeTypes Go struct and a CEL map(string, ...)
+// literal in a ternary (_?_:_) or list concatenation (_+_), or a null equality check
+// against a scalar kind for which a registered struct exposes a nullable pointer field
+// (*int, *string, *bool). In Narratron's runtime, structs are CEL maps and pointer
+// fields may be null, so those expressions execute cleanly at runtime.
 func allIssuesAreNativeMapInterop(issues *cel.Issues, nativeTypes []reflect.Type) bool {
 	if issues == nil || len(nativeTypes) == 0 {
 		return false
@@ -1075,17 +1086,55 @@ func allIssuesAreNativeMapInterop(issues *cel.Issues, nativeTypes []reflect.Type
 	for _, rt := range nativeTypes {
 		known = append(known, nativeObjectTypeName(rt))
 	}
+	nullableScalars := collectNullableScalarKinds(nativeTypes)
 	for _, e := range errs {
 		msg := e.Message
+		isEq := strings.HasPrefix(msg, "found no matching overload for '_==_' applied to ") ||
+			strings.HasPrefix(msg, "found no matching overload for '_!=_' applied to ")
+		if isEq && strings.Contains(msg, "null") {
+			matchedScalar := false
+			for kind := range nullableScalars {
+				if strings.Contains(msg, "("+kind+", null)") || strings.Contains(msg, "(null, "+kind+")") {
+					matchedScalar = true
+					break
+				}
+			}
+			if matchedScalar {
+				continue
+			}
+		}
 		isCond := strings.HasPrefix(msg, "found no matching overload for '_?_:_' applied to ")
 		isAdd := strings.HasPrefix(msg, "found no matching overload for '_+_' applied to ")
 		if !isCond && !isAdd {
 			return false
 		}
-		if !strings.Contains(msg, "map(string, dyn)") {
+		if isCond && (strings.Contains(msg, ", null)") || strings.Contains(msg, ", null, ")) {
+			if strings.Contains(msg, "map(string, ") {
+				continue
+			}
+			matchedNullBranch := false
+			for kind := range nullableScalars {
+				if strings.Contains(msg, ", "+kind+", null)") || strings.Contains(msg, ", null, "+kind+")") {
+					matchedNullBranch = true
+					break
+				}
+			}
+			if !matchedNullBranch {
+				for _, name := range known {
+					if strings.Contains(msg, name) {
+						matchedNullBranch = true
+						break
+					}
+				}
+			}
+			if matchedNullBranch {
+				continue
+			}
+		}
+		if !strings.Contains(msg, "map(string, ") {
 			return false
 		}
-		if isAdd && !strings.Contains(msg, "list(map(string, dyn))") {
+		if isAdd && !strings.Contains(msg, "list(map(string, ") {
 			return false
 		}
 		matchedNative := false
@@ -1104,6 +1153,34 @@ func allIssuesAreNativeMapInterop(issues *cel.Issues, nativeTypes []reflect.Type
 		}
 	}
 	return true
+}
+
+func collectNullableScalarKinds(nativeTypes []reflect.Type) map[string]bool {
+	out := map[string]bool{}
+	for _, rt := range nativeTypes {
+		if rt.Kind() == reflect.Pointer {
+			rt = rt.Elem()
+		}
+		if rt.Kind() != reflect.Struct {
+			continue
+		}
+		for i := 0; i < rt.NumField(); i++ {
+			f := rt.Field(i)
+			if !f.IsExported() || f.Type.Kind() != reflect.Pointer {
+				continue
+			}
+			switch f.Type.Elem().Kind() {
+			case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+				reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+				out["int"] = true
+			case reflect.String:
+				out["string"] = true
+			case reflect.Bool:
+				out["bool"] = true
+			}
+		}
+	}
+	return out
 }
 
 func cloneVarMap(src map[string]*cel.Type) map[string]*cel.Type {

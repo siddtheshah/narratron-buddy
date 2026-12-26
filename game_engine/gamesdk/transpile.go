@@ -977,7 +977,8 @@ func (t *transpiler) transpileCompositeLit(lit *ast.CompositeLit, env *symEnv) (
 		return "{" + strings.Join(parts, ", ") + "}", nil
 
 	case *types.Struct:
-		// Populate all exported fields with zero values first, then overwrite explicit fields.
+		// Populate exported non-omitempty fields with zero values first, then apply explicit fields.
+		// Fields tagged json:",omitempty" are emitted only when explicitly provided in the literal.
 		values := map[string]string{}
 		order := make([]string, 0, ut.NumFields())
 		goToJSON := map[string]string{}
@@ -990,13 +991,16 @@ func (t *transpiler) transpileCompositeLit(lit *ast.CompositeLit, env *symEnv) (
 			if !ok {
 				continue
 			}
+			order = append(order, jName)
+			goToJSON[f.Name()] = jName
+			if jsonOmitemptyFromTag(ut.Tag(i)) {
+				continue
+			}
 			zv, err := zeroValueCEL(f.Type())
 			if err != nil {
 				return "", t.errAt(lit.Pos(), "field %s: %v", f.Name(), err)
 			}
 			values[jName] = zv
-			order = append(order, jName)
-			goToJSON[f.Name()] = jName
 		}
 		for i, elt := range lit.Elts {
 			if kve, ok := elt.(*ast.KeyValueExpr); ok {
@@ -1024,7 +1028,13 @@ func (t *transpiler) transpileCompositeLit(lit *ast.CompositeLit, env *symEnv) (
 				values[order[i]] = vCEL
 			}
 		}
-		return formatStructMap(order, values), nil
+		presentOrder := make([]string, 0, len(values))
+		for _, k := range order {
+			if _, ok := values[k]; ok {
+				presentOrder = append(presentOrder, k)
+			}
+		}
+		return formatStructMap(presentOrder, values), nil
 
 	default:
 		return "", t.errAt(lit.Pos(), "unsupported composite literal type %s", litType)
@@ -1478,6 +1488,23 @@ func jsonFieldNameFromTag(goName, rawTag string) (string, bool) {
 		return goName, true
 	}
 	return name, true
+}
+
+func jsonOmitemptyFromTag(rawTag string) bool {
+	tag := reflect.StructTag(rawTag).Get("json")
+	if tag == "" || tag == "-" {
+		return false
+	}
+	_, rest, ok := strings.Cut(tag, ",")
+	if !ok {
+		return false
+	}
+	for _, opt := range strings.Split(rest, ",") {
+		if strings.TrimSpace(opt) == "omitempty" {
+			return true
+		}
+	}
+	return false
 }
 
 func structJSONField(st *types.Struct, goFieldName string) (string, error) {

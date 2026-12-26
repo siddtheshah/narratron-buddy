@@ -278,3 +278,75 @@ func TestStripRedundantTernaryParens(t *testing.T) {
 		}
 	}
 }
+
+type unionPayload struct {
+	Square *int    `json:"square,omitempty"`
+	Label  *string `json:"label,omitempty"`
+}
+
+type unionState struct {
+	Payload unionPayload `json:"payload"`
+}
+
+type unionParams struct {
+	Op string `json:"op"`
+}
+
+func clearUnionPayload(s unionState, a unionParams) unionState {
+	s.Payload = unionPayload{}
+	return s
+}
+
+func setUnionPayload(s unionState, a unionParams) unionState {
+	sq := 4
+	s.Payload = unionPayload{Square: &sq}
+	return s
+}
+
+func TestSchemaOverridesAndCompositeLitOmitempty(t *testing.T) {
+	customState := Schema{
+		"type":                 "object",
+		"title":                "CustomState",
+		"properties":           map[string]any{"payload": map[string]any{"type": "object"}},
+		"required":             []string{"payload"},
+		"additionalProperties": false,
+	}
+	customParams := Schema{
+		"oneOf": []any{
+			map[string]any{"type": "object", "properties": map[string]any{"op": map[string]any{"const": "a"}}, "required": []string{"op"}, "additionalProperties": false},
+			map[string]any{"type": "object", "properties": map[string]any{"op": map[string]any{"const": "b"}}, "required": []string{"op"}, "additionalProperties": false},
+		},
+	}
+
+	g := NewGame().
+		StateStruct(unionState{Payload: unionPayload{}}).
+		StateSchema(customState)
+	g.Action("clear").
+		ParamsStruct(unionParams{}).
+		ParametersSchema(customParams).
+		ResultFn(clearUnionPayload)
+	g.Action("set").
+		ParamsStruct(unionParams{}).
+		ResultFn(setUnionPayload)
+	g.Action("has_square").
+		GuardFn(func(s unionState) bool { return s.Payload.Square != nil }).
+		ResetToInitial()
+	g.View(Text(`"ok"`))
+
+	compiled, err := g.Compile()
+	if err != nil {
+		t.Fatalf("expected compile with schema overrides + omitempty struct literals to succeed, got: %v", err)
+	}
+	if compiled.Definition.StateSchema["title"] != "CustomState" {
+		t.Fatalf("expected custom state_schema title, got: %v", compiled.Definition.StateSchema)
+	}
+	if _, ok := compiled.Definition.Transitions["clear"].Parameters["oneOf"]; !ok {
+		t.Fatalf("expected custom oneOf parameters schema, got: %v", compiled.Definition.Transitions["clear"].Parameters)
+	}
+	if got := compiled.Definition.Transitions["clear"].Result; got != `{"payload": {}}` {
+		t.Fatalf("expected empty omitempty struct literal, got: %s", got)
+	}
+	if got := compiled.Definition.Transitions["set"].Result; got != `{"payload": {"square": 4}}` {
+		t.Fatalf("expected partial omitempty struct literal, got: %s", got)
+	}
+}
