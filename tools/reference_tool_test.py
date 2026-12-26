@@ -272,6 +272,10 @@ def test_reference_tool_returns_reconciled_character_and_scene_names(tmp_path: P
 
     theater = TheaterManager(base_theaters_dir=str(tmp_path)).theater("reconcile-tool")
     theater.directory().mkdir(parents=True)
+    (theater.directory() / "theater.yaml").write_text(
+        "reference_generation_enabled: true\n",
+        encoding="utf-8",
+    )
     img_provider = MagicMock(spec=ImageProvider)
     img_provider.generate.return_value = ImageGenerationResult(
         image_bytes=png_bytes(), mime_type="image/png", provider="test", model="test",

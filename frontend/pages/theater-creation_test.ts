@@ -637,17 +637,22 @@ test('pricing modal uses rate card grid with hover info tooltips and inline calc
   await expect(page.locator('.pricing-calculator')).toHaveCount(0);
   await expect(page.locator('.pricing-rate-row')).toHaveCount(0);
 
+  // Wait for initial pricing rates/estimate to settle before measuring layout.
+  await expect(page.locator('#calcTotalCredits')).toHaveText('⚡ 57.0 Cr');
+
   // All 9 rate cards render in a 3-column grid on desktop.
   const cards = page.locator('#pricingCardGrid .pricing-rate-card');
   await expect(cards).toHaveCount(9);
-  const box0 = await cards.nth(0).boundingBox();
-  const box1 = await cards.nth(1).boundingBox();
-  const box2 = await cards.nth(2).boundingBox();
-  const box3 = await cards.nth(3).boundingBox();
-  expect(box0).not.toBeNull();
-  expect(box1).not.toBeNull();
-  expect(box2).not.toBeNull();
-  expect(box3).not.toBeNull();
+  const [box0, box1, box2, box3] = await cards.evaluateAll((els) =>
+    els.slice(0, 4).map((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    }),
+  );
+  expect(box0).toBeDefined();
+  expect(box1).toBeDefined();
+  expect(box2).toBeDefined();
+  expect(box3).toBeDefined();
   if (box0 && box1 && box2 && box3) {
     expect(Math.abs(box0.y - box1.y)).toBeLessThanOrEqual(4);
     expect(Math.abs(box1.y - box2.y)).toBeLessThanOrEqual(4);

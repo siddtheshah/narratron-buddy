@@ -55,6 +55,15 @@ class TestNormalizeVoiceTags(unittest.TestCase):
 
 
 class TestReferenceManager(unittest.TestCase):
+    def _make_theater(self, directory: str, *, reference_generation_enabled: bool = True) -> Theater:
+        theater = Theater(TheaterManager(directory), "stage")
+        theater.directory().mkdir(parents=True, exist_ok=True)
+        (theater.directory() / "theater.yaml").write_text(
+            f"reference_generation_enabled: {'true' if reference_generation_enabled else 'false'}\n",
+            encoding="utf-8",
+        )
+        return theater
+
     def test_disabled_reference_generation_persists_records_without_images(self) -> None:
         self.theater.config.return_value = {"reference_generation_enabled": False}
         manager = ReferenceManager(self.theater, story_state=StoryState(), image_provider=self.image_provider)
@@ -289,7 +298,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_scene_updates_preserve_authored_images_and_survive_restart(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored = theater.scenes_dir() / "Old Harbor" / "1.png"
             authored.parent.mkdir(parents=True)
             Image.new("RGB", (8, 8), "blue").save(authored)
@@ -334,7 +343,7 @@ class TestReferenceManager(unittest.TestCase):
     def test_scene_creation_chains_iterations_across_supported_formats(self) -> None:
         for mime, image_format, extension in (("image/png", "PNG", ".png"), ("image/jpeg", "JPEG", ".jpg"), ("image/webp", "WEBP", ".webp")):
             with self.subTest(mime=mime), tempfile.TemporaryDirectory() as directory:
-                theater = Theater(TheaterManager(directory), "stage")
+                theater = self._make_theater(directory)
                 payload = BytesIO()
                 Image.new("RGB", (8, 8), "blue").save(payload, image_format)
                 self.image_provider.reset_mock()
@@ -356,7 +365,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_scene_image_imports_use_session_copies(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             source = theater.references_dir() / "harbor.webp"
             source.parent.mkdir(parents=True)
             Image.new("RGB", (8, 8), "blue").save(source)
@@ -374,7 +383,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_scene_generation_failure_preserves_previous_iteration_and_allows_retry(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored = theater.scenes_dir() / "Forest" / "1.png"
             authored.parent.mkdir(parents=True)
             Image.new("RGB", (8, 8), "blue").save(authored)
@@ -390,7 +399,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_initialization_registers_authored_and_session_scenes_without_generation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored = theater.scenes_dir() / "Ancient Library" / "1.png"
             authored.parent.mkdir(parents=True)
             Image.new("RGB", (8, 8), "blue").save(authored)
@@ -414,7 +423,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_scene_yaml_initializes_without_copying_and_persists_updates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored = theater.scenes_dir() / "Old Harbor"
             authored.mkdir(parents=True)
             portrait = authored / "1.png"
@@ -450,7 +459,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_yaml_only_scene_registers_description_without_creating_session_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             profile = theater.scenes_dir() / "Old Harbor" / "scene.yaml"
             profile.parent.mkdir(parents=True)
             profile.write_text("description: A harbor at dawn\n", encoding="utf-8")
@@ -460,7 +469,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_scene_library_ignores_loose_images_and_rejects_invalid_names(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             theater.scenes_dir().mkdir(parents=True)
             Image.new("RGB", (8, 8), "blue").save(theater.scenes_dir() / "Forest.png")
             manager = ReferenceManager(theater, text_response_provider=self.provider, story_state=StoryState())
@@ -1415,7 +1424,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_adventure_characters_are_loaded_only_when_introduced(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored = theater.characters_dir() / "Arthur Modella"
             authored.mkdir(parents=True)
             portrait = authored / "1.png"
@@ -1471,7 +1480,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_authored_characters_are_registered_at_initialization_and_tags_resolve(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             base = theater.characters_dir()
             (base / "Grim Vallos").mkdir(parents=True)
             (base / "Arthur Modella").mkdir()
@@ -1503,7 +1512,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_character_yaml_initializes_traits_and_persists_session_updates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored = theater.characters_dir() / "Arthur Modella"
             authored.mkdir(parents=True)
             Image.new("RGB", (8, 8), "blue").save(authored / "1.png")
@@ -1533,7 +1542,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_character_yaml_without_portrait_registers_character(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored = theater.characters_dir() / "Arthur Modella"
             authored.mkdir(parents=True)
             (authored / "character.yaml").write_text("personality: Patient\ngender: male\n", encoding="utf-8")
@@ -1544,7 +1553,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_invalid_character_yaml_falls_back_to_normal_registration(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored = theater.characters_dir() / "Arthur Modella"
             authored.mkdir(parents=True)
             Image.new("RGB", (8, 8), "blue").save(authored / "1.png")
@@ -1556,7 +1565,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_character_yaml_loads_gender_with_case_insensitivity_and_aliases(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored_f = theater.characters_dir() / "Elena Vance"
             authored_f.mkdir(parents=True)
             (authored_f / "character.yaml").write_text("gender: Female\nvoice_tags: [accent=British]\n", encoding="utf-8")
@@ -1576,7 +1585,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_character_yaml_extracts_gender_from_voice_tags_if_gender_omitted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored = theater.characters_dir() / "Soran"
             authored.mkdir(parents=True)
             (authored / "character.yaml").write_text("voice_tags: [gender=male, accent=French]\n", encoding="utf-8")
@@ -1588,7 +1597,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_character_yaml_gender_prioritized_over_decision_guesses(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             theater.directory().mkdir(parents=True, exist_ok=True)
             (theater.directory() / "theater.yaml").write_text("story_planning:\n  adventure_mode: true\n", encoding="utf-8")
             authored = theater.characters_dir() / "The Caretaker"
@@ -1606,7 +1615,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_initialization_registers_entire_catalog_beyond_active_limit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             for index in range(7):
                 folder = theater.characters_dir() / f"Character {index}"
                 folder.mkdir(parents=True)
@@ -1619,7 +1628,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_character_updates_and_reinitialization_preserve_authored_images(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             authored = theater.characters_dir() / "Arthur Modella" / "1.png"
             authored.parent.mkdir(parents=True)
             Image.new("RGB", (8, 8), "blue").save(authored)
@@ -1649,7 +1658,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_loose_authored_portraits_are_not_discovered_or_bound(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             theater.characters_dir().mkdir(parents=True)
             portrait = theater.characters_dir() / "Arthur Modella.png"
             Image.new("RGB", (8, 8), "blue").save(portrait)
@@ -1667,7 +1676,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_prompt_tags_do_not_match_partial_names_or_unmarked_characters(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             theater.characters_dir().mkdir(parents=True)
             for name in ("Ann", "Anna"):
                 (theater.characters_dir() / name).mkdir()
@@ -1683,7 +1692,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_reference_manager_is_character_reference(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             manager = ReferenceManager(theater, text_response_provider=self.provider, story_state=StoryState())
             self.assertFalse(manager.is_character_reference(""))
             self.assertFalse(manager.is_character_reference("   "))
@@ -1693,7 +1702,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_generate_references_from_context_uses_single_text_provider_call(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             payload = BytesIO()
             Image.new("RGB", (8, 8), "green").save(payload, "PNG")
             image_provider = MagicMock(spec=ImageProvider)
@@ -1725,7 +1734,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_generate_references_from_context_heuristic_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             payload = BytesIO()
             Image.new("RGB", (8, 8), "blue").save(payload, "PNG")
             image_provider = MagicMock(spec=ImageProvider)
@@ -1743,7 +1752,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_generate_references_from_context_parallelized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             payload = BytesIO()
             Image.new("RGB", (8, 8), "purple").save(payload, "PNG")
             image_provider = MagicMock(spec=ImageProvider)
@@ -1768,7 +1777,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_generate_references_from_context_skips_existing_references(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             char_dir = theater.characters_dir() / "Arthur"
             char_dir.mkdir(parents=True)
             Image.new("RGB", (8, 8), "red").save(char_dir / "1.png")
@@ -1789,14 +1798,14 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_generate_references_from_context_invalid_input_raises_value_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             manager = ReferenceManager(theater, text_response_provider=None, story_state=StoryState())
             with self.assertRaises(ValueError):
                 manager.generate_references_from_context(123)  # type: ignore[arg-type]
 
     def test_generate_references_from_context_routes_to_decision_provider(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             payload = BytesIO()
             Image.new("RGB", (8, 8), "green").save(payload, "PNG")
             image_provider = MagicMock(spec=ImageProvider)
@@ -1862,7 +1871,7 @@ class TestReferenceManager(unittest.TestCase):
 
     def test_generate_references_from_context_fallback_when_decision_provider_is_none(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             text_provider = MagicMock(spec=TextResponseProvider)
             text_provider.generate.return_value = TextResponseResult(
                 text=json.dumps({
@@ -1891,7 +1900,7 @@ class TestReferenceManager(unittest.TestCase):
         decision_provider = MagicMock(spec=DecisionProvider)
 
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             manager = ReferenceManager(
                 theater,
                 story_state=StoryState(),
@@ -1977,7 +1986,7 @@ class TestReferenceManager(unittest.TestCase):
         decision_provider = MagicMock(spec=DecisionProvider)
 
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             manager = ReferenceManager(
                 theater,
                 text_response_provider=self.provider,
@@ -2061,7 +2070,7 @@ class TestReferenceManager(unittest.TestCase):
         decision_provider = MagicMock(spec=DecisionProvider)
 
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             manager = ReferenceManager(
                 theater,
                 text_response_provider=self.provider,
@@ -2125,7 +2134,7 @@ class TestReferenceManager(unittest.TestCase):
         decision_provider = MagicMock(spec=DecisionProvider)
 
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             # Without an image provider, decision provider must not be called.
             no_img_mgr = ReferenceManager(
                 theater,
@@ -2152,7 +2161,7 @@ class TestReferenceManager(unittest.TestCase):
     def test_character_update_reconciles_close_name_to_existing_character(self) -> None:
         decision_provider = MagicMock(spec=DecisionProvider)
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             manager = ReferenceManager(
                 theater,
                 story_state=StoryState(),
@@ -2197,7 +2206,7 @@ class TestReferenceManager(unittest.TestCase):
         )
         decision_provider = MagicMock(spec=DecisionProvider)
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             manager = ReferenceManager(
                 theater,
                 story_state=StoryState(),
@@ -2242,7 +2251,7 @@ class TestReferenceManager(unittest.TestCase):
         )
         decision_provider = MagicMock(spec=DecisionProvider)
         with tempfile.TemporaryDirectory() as directory:
-            theater = Theater(TheaterManager(directory), "stage")
+            theater = self._make_theater(directory)
             manager = ReferenceManager(
                 theater,
                 story_state=StoryState(),

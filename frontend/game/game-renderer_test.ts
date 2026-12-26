@@ -857,7 +857,7 @@ for (const change of ['revision', 'permission', 'package'] as const) {
     const frame = page.frameLocator('iframe.game-html-panel');
     await frame.locator('#square-40').click();
     await frame.locator('#square-33').click();
-    await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeEnabled();
 
     if (change === 'revision') {
       await page.evaluate(() => {

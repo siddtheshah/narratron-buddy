@@ -46,6 +46,14 @@ def test_game_action_without_agent_and_stale_conflict(game_route: GameState) -> 
 def test_generated_canvas_button_uses_game_dispatch_and_rejects_stale_moves(tmp_path: Path) -> None:
     theater = TheaterManager(tmp_path).theater("board")
     copytree(Path("games/example_game"), theater.directory(), dirs_exist_ok=True)
+    game_json_path = theater.directory() / "game" / "game.json"
+    game_data = json.loads(game_json_path.read_text(encoding="utf-8"))
+    game_data["panel"]["actions"]["play_center"] = {
+        "name": '"move"',
+        "arguments": '{"index": 4}',
+        "permission": "contributor",
+    }
+    game_json_path.write_text(json.dumps(game_data), encoding="utf-8")
     state = CanvasStateManager(theater)
     on_player_action = Mock()
     state.game.on_player_action = on_player_action

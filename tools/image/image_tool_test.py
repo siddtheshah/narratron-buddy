@@ -1623,6 +1623,11 @@ class TestImageTools(BaseTestCase):
         mock_get_provider.return_value.generate.return_value = self._provider_result()
         theater_id = "image_reconcile_tags"
         theater = self.manager.theater(theater_id)
+        theater.directory().mkdir(parents=True, exist_ok=True)
+        (theater.directory() / "theater.yaml").write_text(
+            "reference_generation_enabled: true\n",
+            encoding="utf-8",
+        )
         canvas = CanvasStateService(self.manager).get(theater_id)
         decision_provider = MagicMock(spec=DecisionProvider)
         ref_manager = ReferenceManager(
