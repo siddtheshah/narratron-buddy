@@ -8,7 +8,7 @@
 
 Keep `panel.html` 100% passive (zero authored JavaScript, sandboxed iframe, strict CSP, no `innerHTML`) and extend the trusted bridge with small, statically inspectable declarative directives so all games can migrate off `view` and eliminate raw CEL strings in Go game definitions.
 
-- [ ] Extend `game_engine/panel_html.py` and `frontend/game/game-panel-bridge.ts` with bounded declarative directives (no `innerHTML`, no authored scripts):
+- [ ] [Claimed: Antigravity | Deadline: 2026-12-26T18:26:59Z] Extend `game_engine/panel_html.py` and `frontend/game/game-panel-bridge.ts` with bounded declarative directives (no `innerHTML`, no authored scripts):
   - `<template data-panel-repeat="...">` (with optional `data-panel-key` and a hard item-count cap) using `cloneNode` and in-place DOM updates (`textContent`, `hidden`, `disabled`, `appendChild`/`remove`) so focus, inputs, and CSS transitions survive updates.
   - Item-bound / parameterized action arguments (validated server-side against transition schema, permission, and guard) so repeated controls do not hit `MaxPanelActions = 64`.
   - Safe dynamic visuals: `data-panel-src` restricted to pre-inlined `svg_assets` keys, plus `data-panel-class` and either allowlisted `data-panel-style-*` properties (no `url()`) or a geometry-only SVG subset for dynamic diagrams/meters.
