@@ -40,7 +40,7 @@ def _run_go_game_build(module_dir: Path, pkg: str, out_path: Path) -> None:
 def test_gamesdk_tictactoe_runs_in_production_game_state(tmp_path: Path) -> None:
     theater = TheaterManager(tmp_path).theater("tictactoe-sdk")
     copytree(Path("games/example_game"), theater.directory(), dirs_exist_ok=True)
-    (theater.directory() / "game" / "game.yaml").unlink()
+    (theater.directory() / "game" / "game.yaml").unlink(missing_ok=True)
     _run_go_game_build(Path("game_engine/gamesdk"), "./examples/tictactoe", theater.directory() / "game" / "game.json")
 
     canvas = CanvasStateManager(theater)

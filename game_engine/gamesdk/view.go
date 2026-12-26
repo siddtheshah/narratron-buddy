@@ -169,6 +169,14 @@ func (n ViewNode) WithChildren(children ...ViewNode) ViewNode {
 	return n
 }
 
+type panelActionFn struct {
+	literalName string
+	hasNameFn   bool
+	nameFn      any
+	argsFn      any
+	opts        []ViewActionOpt
+}
+
 // PanelBuilder configures an authored game/panel.html presentation.
 type PanelBuilder struct {
 	paramOrder  []string
@@ -176,6 +184,7 @@ type PanelBuilder struct {
 	paramFns    map[string]any
 	actionOrder []string
 	actions     map[string]ViewAction
+	actionFns   map[string]panelActionFn
 }
 
 func newPanelBuilder() *PanelBuilder {
@@ -183,6 +192,7 @@ func newPanelBuilder() *PanelBuilder {
 		parameters: make(map[string]string),
 		paramFns:   make(map[string]any),
 		actions:    make(map[string]ViewAction),
+		actionFns:  make(map[string]panelActionFn),
 	}
 }
 
@@ -196,7 +206,9 @@ func (p *PanelBuilder) recordParamOrder(name string) {
 
 func (p *PanelBuilder) recordActionOrder(id string) {
 	if _, ok := p.actions[id]; !ok {
-		p.actionOrder = append(p.actionOrder, id)
+		if _, ok2 := p.actionFns[id]; !ok2 {
+			p.actionOrder = append(p.actionOrder, id)
+		}
 	}
 }
 
@@ -221,6 +233,7 @@ func (p *PanelBuilder) ParamFn(name string, fn any) *PanelBuilder {
 func (p *PanelBuilder) Action(id string, actionName string, argsExpr string, opts ...ViewActionOpt) *PanelBuilder {
 	p.recordActionOrder(id)
 	p.actions[id] = NewViewAction(actionName, argsExpr, opts...)
+	delete(p.actionFns, id)
 	return p
 }
 
@@ -235,6 +248,34 @@ func (p *PanelBuilder) ActionExpr(id string, nameExpr string, argsExpr string, o
 		opt(&va)
 	}
 	p.actions[id] = va
+	delete(p.actionFns, id)
+	return p
+}
+
+// ActionFn registers a named panel action with a literal transition name and a Go function
+// transpiled to a CEL map expression for arguments (or nil for no arguments).
+func (p *PanelBuilder) ActionFn(id string, actionName string, argsFn any, opts ...ViewActionOpt) *PanelBuilder {
+	p.recordActionOrder(id)
+	p.actionFns[id] = panelActionFn{
+		literalName: actionName,
+		argsFn:      argsFn,
+		opts:        append([]ViewActionOpt(nil), opts...),
+	}
+	delete(p.actions, id)
+	return p
+}
+
+// ActionExprFn registers a named panel action with Go functions transpiled to CEL expressions
+// for the transition name (string) and optional arguments (map, or nil for no arguments).
+func (p *PanelBuilder) ActionExprFn(id string, nameFn any, argsFn any, opts ...ViewActionOpt) *PanelBuilder {
+	p.recordActionOrder(id)
+	p.actionFns[id] = panelActionFn{
+		hasNameFn: true,
+		nameFn:    nameFn,
+		argsFn:    argsFn,
+		opts:      append([]ViewActionOpt(nil), opts...),
+	}
+	delete(p.actions, id)
 	return p
 }
 

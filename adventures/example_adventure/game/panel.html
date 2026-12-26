@@ -36,7 +36,7 @@
   <!-- Static squares bind to the cells parameter by array index. No authored scripts. -->
   <div class="board" role="group" aria-label="Checkers board">
     <div class="light" aria-hidden="true"></div>
-    <button id="square-1" class="square" data-panel-action="square_1" data-panel-disabled="cells.1.disabled">
+    <button id="square-1" class="square" data-panel-action-bind="cells.1.action" data-panel-args="cells.1.args" data-panel-disabled="cells.1.disabled">
       <span class="sr-only" data-panel-text="cells.1.label"></span>
       <span class="selection" data-panel-hidden="cells.1.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.1.not_red" data-panel-text="cells.1.symbol" aria-hidden="true"></span>
@@ -44,7 +44,7 @@
       <span class="target" data-panel-hidden="cells.1.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-3" class="square" data-panel-action="square_3" data-panel-disabled="cells.3.disabled">
+    <button id="square-3" class="square" data-panel-action-bind="cells.3.action" data-panel-args="cells.3.args" data-panel-disabled="cells.3.disabled">
       <span class="sr-only" data-panel-text="cells.3.label"></span>
       <span class="selection" data-panel-hidden="cells.3.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.3.not_red" data-panel-text="cells.3.symbol" aria-hidden="true"></span>
@@ -52,7 +52,7 @@
       <span class="target" data-panel-hidden="cells.3.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-5" class="square" data-panel-action="square_5" data-panel-disabled="cells.5.disabled">
+    <button id="square-5" class="square" data-panel-action-bind="cells.5.action" data-panel-args="cells.5.args" data-panel-disabled="cells.5.disabled">
       <span class="sr-only" data-panel-text="cells.5.label"></span>
       <span class="selection" data-panel-hidden="cells.5.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.5.not_red" data-panel-text="cells.5.symbol" aria-hidden="true"></span>
@@ -60,14 +60,14 @@
       <span class="target" data-panel-hidden="cells.5.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-7" class="square" data-panel-action="square_7" data-panel-disabled="cells.7.disabled">
+    <button id="square-7" class="square" data-panel-action-bind="cells.7.action" data-panel-args="cells.7.args" data-panel-disabled="cells.7.disabled">
       <span class="sr-only" data-panel-text="cells.7.label"></span>
       <span class="selection" data-panel-hidden="cells.7.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.7.not_red" data-panel-text="cells.7.symbol" aria-hidden="true"></span>
       <span class="piece ivory" data-panel-hidden="cells.7.not_ivory" data-panel-text="cells.7.symbol" aria-hidden="true"></span>
       <span class="target" data-panel-hidden="cells.7.not_target" aria-hidden="true">●</span>
     </button>
-    <button id="square-8" class="square" data-panel-action="square_8" data-panel-disabled="cells.8.disabled">
+    <button id="square-8" class="square" data-panel-action-bind="cells.8.action" data-panel-args="cells.8.args" data-panel-disabled="cells.8.disabled">
       <span class="sr-only" data-panel-text="cells.8.label"></span>
       <span class="selection" data-panel-hidden="cells.8.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.8.not_red" data-panel-text="cells.8.symbol" aria-hidden="true"></span>
@@ -75,7 +75,7 @@
       <span class="target" data-panel-hidden="cells.8.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-10" class="square" data-panel-action="square_10" data-panel-disabled="cells.10.disabled">
+    <button id="square-10" class="square" data-panel-action-bind="cells.10.action" data-panel-args="cells.10.args" data-panel-disabled="cells.10.disabled">
       <span class="sr-only" data-panel-text="cells.10.label"></span>
       <span class="selection" data-panel-hidden="cells.10.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.10.not_red" data-panel-text="cells.10.symbol" aria-hidden="true"></span>
@@ -83,7 +83,7 @@
       <span class="target" data-panel-hidden="cells.10.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-12" class="square" data-panel-action="square_12" data-panel-disabled="cells.12.disabled">
+    <button id="square-12" class="square" data-panel-action-bind="cells.12.action" data-panel-args="cells.12.args" data-panel-disabled="cells.12.disabled">
       <span class="sr-only" data-panel-text="cells.12.label"></span>
       <span class="selection" data-panel-hidden="cells.12.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.12.not_red" data-panel-text="cells.12.symbol" aria-hidden="true"></span>
@@ -91,7 +91,7 @@
       <span class="target" data-panel-hidden="cells.12.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-14" class="square" data-panel-action="square_14" data-panel-disabled="cells.14.disabled">
+    <button id="square-14" class="square" data-panel-action-bind="cells.14.action" data-panel-args="cells.14.args" data-panel-disabled="cells.14.disabled">
       <span class="sr-only" data-panel-text="cells.14.label"></span>
       <span class="selection" data-panel-hidden="cells.14.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.14.not_red" data-panel-text="cells.14.symbol" aria-hidden="true"></span>
@@ -100,7 +100,7 @@
     </button>
     <div class="light" aria-hidden="true"></div>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-17" class="square" data-panel-action="square_17" data-panel-disabled="cells.17.disabled">
+    <button id="square-17" class="square" data-panel-action-bind="cells.17.action" data-panel-args="cells.17.args" data-panel-disabled="cells.17.disabled">
       <span class="sr-only" data-panel-text="cells.17.label"></span>
       <span class="selection" data-panel-hidden="cells.17.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.17.not_red" data-panel-text="cells.17.symbol" aria-hidden="true"></span>
@@ -108,7 +108,7 @@
       <span class="target" data-panel-hidden="cells.17.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-19" class="square" data-panel-action="square_19" data-panel-disabled="cells.19.disabled">
+    <button id="square-19" class="square" data-panel-action-bind="cells.19.action" data-panel-args="cells.19.args" data-panel-disabled="cells.19.disabled">
       <span class="sr-only" data-panel-text="cells.19.label"></span>
       <span class="selection" data-panel-hidden="cells.19.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.19.not_red" data-panel-text="cells.19.symbol" aria-hidden="true"></span>
@@ -116,7 +116,7 @@
       <span class="target" data-panel-hidden="cells.19.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-21" class="square" data-panel-action="square_21" data-panel-disabled="cells.21.disabled">
+    <button id="square-21" class="square" data-panel-action-bind="cells.21.action" data-panel-args="cells.21.args" data-panel-disabled="cells.21.disabled">
       <span class="sr-only" data-panel-text="cells.21.label"></span>
       <span class="selection" data-panel-hidden="cells.21.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.21.not_red" data-panel-text="cells.21.symbol" aria-hidden="true"></span>
@@ -124,14 +124,14 @@
       <span class="target" data-panel-hidden="cells.21.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-23" class="square" data-panel-action="square_23" data-panel-disabled="cells.23.disabled">
+    <button id="square-23" class="square" data-panel-action-bind="cells.23.action" data-panel-args="cells.23.args" data-panel-disabled="cells.23.disabled">
       <span class="sr-only" data-panel-text="cells.23.label"></span>
       <span class="selection" data-panel-hidden="cells.23.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.23.not_red" data-panel-text="cells.23.symbol" aria-hidden="true"></span>
       <span class="piece ivory" data-panel-hidden="cells.23.not_ivory" data-panel-text="cells.23.symbol" aria-hidden="true"></span>
       <span class="target" data-panel-hidden="cells.23.not_target" aria-hidden="true">●</span>
     </button>
-    <button id="square-24" class="square" data-panel-action="square_24" data-panel-disabled="cells.24.disabled">
+    <button id="square-24" class="square" data-panel-action-bind="cells.24.action" data-panel-args="cells.24.args" data-panel-disabled="cells.24.disabled">
       <span class="sr-only" data-panel-text="cells.24.label"></span>
       <span class="selection" data-panel-hidden="cells.24.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.24.not_red" data-panel-text="cells.24.symbol" aria-hidden="true"></span>
@@ -139,7 +139,7 @@
       <span class="target" data-panel-hidden="cells.24.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-26" class="square" data-panel-action="square_26" data-panel-disabled="cells.26.disabled">
+    <button id="square-26" class="square" data-panel-action-bind="cells.26.action" data-panel-args="cells.26.args" data-panel-disabled="cells.26.disabled">
       <span class="sr-only" data-panel-text="cells.26.label"></span>
       <span class="selection" data-panel-hidden="cells.26.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.26.not_red" data-panel-text="cells.26.symbol" aria-hidden="true"></span>
@@ -147,7 +147,7 @@
       <span class="target" data-panel-hidden="cells.26.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-28" class="square" data-panel-action="square_28" data-panel-disabled="cells.28.disabled">
+    <button id="square-28" class="square" data-panel-action-bind="cells.28.action" data-panel-args="cells.28.args" data-panel-disabled="cells.28.disabled">
       <span class="sr-only" data-panel-text="cells.28.label"></span>
       <span class="selection" data-panel-hidden="cells.28.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.28.not_red" data-panel-text="cells.28.symbol" aria-hidden="true"></span>
@@ -155,7 +155,7 @@
       <span class="target" data-panel-hidden="cells.28.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-30" class="square" data-panel-action="square_30" data-panel-disabled="cells.30.disabled">
+    <button id="square-30" class="square" data-panel-action-bind="cells.30.action" data-panel-args="cells.30.args" data-panel-disabled="cells.30.disabled">
       <span class="sr-only" data-panel-text="cells.30.label"></span>
       <span class="selection" data-panel-hidden="cells.30.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.30.not_red" data-panel-text="cells.30.symbol" aria-hidden="true"></span>
@@ -164,7 +164,7 @@
     </button>
     <div class="light" aria-hidden="true"></div>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-33" class="square" data-panel-action="square_33" data-panel-disabled="cells.33.disabled">
+    <button id="square-33" class="square" data-panel-action-bind="cells.33.action" data-panel-args="cells.33.args" data-panel-disabled="cells.33.disabled">
       <span class="sr-only" data-panel-text="cells.33.label"></span>
       <span class="selection" data-panel-hidden="cells.33.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.33.not_red" data-panel-text="cells.33.symbol" aria-hidden="true"></span>
@@ -172,7 +172,7 @@
       <span class="target" data-panel-hidden="cells.33.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-35" class="square" data-panel-action="square_35" data-panel-disabled="cells.35.disabled">
+    <button id="square-35" class="square" data-panel-action-bind="cells.35.action" data-panel-args="cells.35.args" data-panel-disabled="cells.35.disabled">
       <span class="sr-only" data-panel-text="cells.35.label"></span>
       <span class="selection" data-panel-hidden="cells.35.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.35.not_red" data-panel-text="cells.35.symbol" aria-hidden="true"></span>
@@ -180,7 +180,7 @@
       <span class="target" data-panel-hidden="cells.35.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-37" class="square" data-panel-action="square_37" data-panel-disabled="cells.37.disabled">
+    <button id="square-37" class="square" data-panel-action-bind="cells.37.action" data-panel-args="cells.37.args" data-panel-disabled="cells.37.disabled">
       <span class="sr-only" data-panel-text="cells.37.label"></span>
       <span class="selection" data-panel-hidden="cells.37.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.37.not_red" data-panel-text="cells.37.symbol" aria-hidden="true"></span>
@@ -188,14 +188,14 @@
       <span class="target" data-panel-hidden="cells.37.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-39" class="square" data-panel-action="square_39" data-panel-disabled="cells.39.disabled">
+    <button id="square-39" class="square" data-panel-action-bind="cells.39.action" data-panel-args="cells.39.args" data-panel-disabled="cells.39.disabled">
       <span class="sr-only" data-panel-text="cells.39.label"></span>
       <span class="selection" data-panel-hidden="cells.39.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.39.not_red" data-panel-text="cells.39.symbol" aria-hidden="true"></span>
       <span class="piece ivory" data-panel-hidden="cells.39.not_ivory" data-panel-text="cells.39.symbol" aria-hidden="true"></span>
       <span class="target" data-panel-hidden="cells.39.not_target" aria-hidden="true">●</span>
     </button>
-    <button id="square-40" class="square" data-panel-action="square_40" data-panel-disabled="cells.40.disabled">
+    <button id="square-40" class="square" data-panel-action-bind="cells.40.action" data-panel-args="cells.40.args" data-panel-disabled="cells.40.disabled">
       <span class="sr-only" data-panel-text="cells.40.label"></span>
       <span class="selection" data-panel-hidden="cells.40.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.40.not_red" data-panel-text="cells.40.symbol" aria-hidden="true"></span>
@@ -203,7 +203,7 @@
       <span class="target" data-panel-hidden="cells.40.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-42" class="square" data-panel-action="square_42" data-panel-disabled="cells.42.disabled">
+    <button id="square-42" class="square" data-panel-action-bind="cells.42.action" data-panel-args="cells.42.args" data-panel-disabled="cells.42.disabled">
       <span class="sr-only" data-panel-text="cells.42.label"></span>
       <span class="selection" data-panel-hidden="cells.42.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.42.not_red" data-panel-text="cells.42.symbol" aria-hidden="true"></span>
@@ -211,7 +211,7 @@
       <span class="target" data-panel-hidden="cells.42.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-44" class="square" data-panel-action="square_44" data-panel-disabled="cells.44.disabled">
+    <button id="square-44" class="square" data-panel-action-bind="cells.44.action" data-panel-args="cells.44.args" data-panel-disabled="cells.44.disabled">
       <span class="sr-only" data-panel-text="cells.44.label"></span>
       <span class="selection" data-panel-hidden="cells.44.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.44.not_red" data-panel-text="cells.44.symbol" aria-hidden="true"></span>
@@ -219,7 +219,7 @@
       <span class="target" data-panel-hidden="cells.44.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-46" class="square" data-panel-action="square_46" data-panel-disabled="cells.46.disabled">
+    <button id="square-46" class="square" data-panel-action-bind="cells.46.action" data-panel-args="cells.46.args" data-panel-disabled="cells.46.disabled">
       <span class="sr-only" data-panel-text="cells.46.label"></span>
       <span class="selection" data-panel-hidden="cells.46.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.46.not_red" data-panel-text="cells.46.symbol" aria-hidden="true"></span>
@@ -228,7 +228,7 @@
     </button>
     <div class="light" aria-hidden="true"></div>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-49" class="square" data-panel-action="square_49" data-panel-disabled="cells.49.disabled">
+    <button id="square-49" class="square" data-panel-action-bind="cells.49.action" data-panel-args="cells.49.args" data-panel-disabled="cells.49.disabled">
       <span class="sr-only" data-panel-text="cells.49.label"></span>
       <span class="selection" data-panel-hidden="cells.49.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.49.not_red" data-panel-text="cells.49.symbol" aria-hidden="true"></span>
@@ -236,7 +236,7 @@
       <span class="target" data-panel-hidden="cells.49.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-51" class="square" data-panel-action="square_51" data-panel-disabled="cells.51.disabled">
+    <button id="square-51" class="square" data-panel-action-bind="cells.51.action" data-panel-args="cells.51.args" data-panel-disabled="cells.51.disabled">
       <span class="sr-only" data-panel-text="cells.51.label"></span>
       <span class="selection" data-panel-hidden="cells.51.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.51.not_red" data-panel-text="cells.51.symbol" aria-hidden="true"></span>
@@ -244,7 +244,7 @@
       <span class="target" data-panel-hidden="cells.51.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-53" class="square" data-panel-action="square_53" data-panel-disabled="cells.53.disabled">
+    <button id="square-53" class="square" data-panel-action-bind="cells.53.action" data-panel-args="cells.53.args" data-panel-disabled="cells.53.disabled">
       <span class="sr-only" data-panel-text="cells.53.label"></span>
       <span class="selection" data-panel-hidden="cells.53.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.53.not_red" data-panel-text="cells.53.symbol" aria-hidden="true"></span>
@@ -252,14 +252,14 @@
       <span class="target" data-panel-hidden="cells.53.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-55" class="square" data-panel-action="square_55" data-panel-disabled="cells.55.disabled">
+    <button id="square-55" class="square" data-panel-action-bind="cells.55.action" data-panel-args="cells.55.args" data-panel-disabled="cells.55.disabled">
       <span class="sr-only" data-panel-text="cells.55.label"></span>
       <span class="selection" data-panel-hidden="cells.55.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.55.not_red" data-panel-text="cells.55.symbol" aria-hidden="true"></span>
       <span class="piece ivory" data-panel-hidden="cells.55.not_ivory" data-panel-text="cells.55.symbol" aria-hidden="true"></span>
       <span class="target" data-panel-hidden="cells.55.not_target" aria-hidden="true">●</span>
     </button>
-    <button id="square-56" class="square" data-panel-action="square_56" data-panel-disabled="cells.56.disabled">
+    <button id="square-56" class="square" data-panel-action-bind="cells.56.action" data-panel-args="cells.56.args" data-panel-disabled="cells.56.disabled">
       <span class="sr-only" data-panel-text="cells.56.label"></span>
       <span class="selection" data-panel-hidden="cells.56.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.56.not_red" data-panel-text="cells.56.symbol" aria-hidden="true"></span>
@@ -267,7 +267,7 @@
       <span class="target" data-panel-hidden="cells.56.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-58" class="square" data-panel-action="square_58" data-panel-disabled="cells.58.disabled">
+    <button id="square-58" class="square" data-panel-action-bind="cells.58.action" data-panel-args="cells.58.args" data-panel-disabled="cells.58.disabled">
       <span class="sr-only" data-panel-text="cells.58.label"></span>
       <span class="selection" data-panel-hidden="cells.58.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.58.not_red" data-panel-text="cells.58.symbol" aria-hidden="true"></span>
@@ -275,7 +275,7 @@
       <span class="target" data-panel-hidden="cells.58.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-60" class="square" data-panel-action="square_60" data-panel-disabled="cells.60.disabled">
+    <button id="square-60" class="square" data-panel-action-bind="cells.60.action" data-panel-args="cells.60.args" data-panel-disabled="cells.60.disabled">
       <span class="sr-only" data-panel-text="cells.60.label"></span>
       <span class="selection" data-panel-hidden="cells.60.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.60.not_red" data-panel-text="cells.60.symbol" aria-hidden="true"></span>
@@ -283,7 +283,7 @@
       <span class="target" data-panel-hidden="cells.60.not_target" aria-hidden="true">●</span>
     </button>
     <div class="light" aria-hidden="true"></div>
-    <button id="square-62" class="square" data-panel-action="square_62" data-panel-disabled="cells.62.disabled">
+    <button id="square-62" class="square" data-panel-action-bind="cells.62.action" data-panel-args="cells.62.args" data-panel-disabled="cells.62.disabled">
       <span class="sr-only" data-panel-text="cells.62.label"></span>
       <span class="selection" data-panel-hidden="cells.62.unselected" aria-hidden="true"></span>
       <span class="piece red" data-panel-hidden="cells.62.not_red" data-panel-text="cells.62.symbol" aria-hidden="true"></span>

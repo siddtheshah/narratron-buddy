@@ -755,11 +755,44 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 			}
 			resolvedParams[k] = tr.expr
 		}
+		resolvedActions := make(map[string]ViewAction, len(g.panel.actions)+len(g.panel.actionFns))
+		for id, act := range g.panel.actions {
+			resolvedActions[id] = act
+		}
+		for id, af := range g.panel.actionFns {
+			var va ViewAction
+			if af.hasNameFn {
+				if af.nameFn == nil {
+					allErrs = append(allErrs, fmt.Errorf("panel.actions.%s.name: nameFn cannot be nil", id))
+					continue
+				}
+				tr, err := transpileGoFunc(af.nameFn, tctx, modeExpr)
+				if err != nil {
+					allErrs = append(allErrs, fmt.Errorf("panel.actions.%s.name: %w", id, err))
+					continue
+				}
+				va.Name = tr.expr
+			} else {
+				va.Name = Lit(af.literalName)
+			}
+			if af.argsFn != nil {
+				tr, err := transpileGoFunc(af.argsFn, tctx, modeExpr)
+				if err != nil {
+					allErrs = append(allErrs, fmt.Errorf("panel.actions.%s.arguments: %w", id, err))
+					continue
+				}
+				va.Arguments = tr.expr
+			}
+			for _, opt := range af.opts {
+				opt(&va)
+			}
+			resolvedActions[id] = va
+		}
 		if len(resolvedParams) > MaxPanelParams {
 			allErrs = append(allErrs, fmt.Errorf("panel: too many parameters (%d, max %d)", len(resolvedParams), MaxPanelParams))
 		}
-		if len(g.panel.actions) > MaxPanelActions {
-			allErrs = append(allErrs, fmt.Errorf("panel: too many actions (%d, max %d)", len(g.panel.actions), MaxPanelActions))
+		if len(resolvedActions) > MaxPanelActions {
+			allErrs = append(allErrs, fmt.Errorf("panel: too many actions (%d, max %d)", len(resolvedActions), MaxPanelActions))
 		}
 		pScope := compileScope{
 			vars:           viewVars,
@@ -773,12 +806,12 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 				allErrs = append(allErrs, err)
 			}
 		}
-		for id, act := range g.panel.actions {
+		for id, act := range resolvedActions {
 			allErrs = append(allErrs, checkViewAction("panel.actions."+id, act, pScope)...)
 		}
 		panelDef = &PanelDefinition{
 			Parameters:  resolvedParams,
-			Actions:     g.panel.actions,
+			Actions:     resolvedActions,
 			paramOrder:  append([]string(nil), g.panel.paramOrder...),
 			actionOrder: append([]string(nil), g.panel.actionOrder...),
 		}

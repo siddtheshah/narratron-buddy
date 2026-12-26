@@ -59,13 +59,15 @@ type MoveParams struct {
 }
 
 type CellView struct {
-	Label      string `json:"label"`
-	Disabled   bool   `json:"disabled"`
-	Unselected bool   `json:"unselected"`
-	NotTarget  bool   `json:"not_target"`
-	NotRed     bool   `json:"not_red"`
-	NotIvory   bool   `json:"not_ivory"`
-	Symbol     string `json:"symbol"`
+	Label      string         `json:"label"`
+	Disabled   bool           `json:"disabled"`
+	Unselected bool           `json:"unselected"`
+	NotTarget  bool           `json:"not_target"`
+	NotRed     bool           `json:"not_red"`
+	NotIvory   bool           `json:"not_ivory"`
+	Symbol     string         `json:"symbol"`
+	Action     string         `json:"action"`
+	Args       map[string]any `json:"args"`
 }
 
 type LegalMoveView struct {
@@ -399,6 +401,12 @@ func cellsParam(s State, c Constants, d Derived) []CellView {
 			NotRed:     s.Board[cell] <= 0,
 			NotIvory:   s.Board[cell] >= 0,
 			Symbol:     gamesdk.If(s.Board[cell] == RedKing || s.Board[cell] == IvoryKing, "♛", ""),
+			Action:     gamesdk.If(gamesdk.In(cell, d.Targets), "move_sq", "select_sq"),
+			Args: gamesdk.If(
+				gamesdk.In(cell, d.Targets),
+				map[string]any{"source": s.Selected, "target": cell},
+				map[string]any{"index": cell},
+			),
 		}
 	})
 }
@@ -493,27 +501,14 @@ func buildCheckers() *gamesdk.GameBuilder {
 		ResultFn(narratronConcede).
 		CanvasEffectsFn(concedeCanvasEffects)
 
-	panel := g.Panel().
+	g.Panel().
 		ParamFn("status", statusParam).
 		ParamFn("receipt", receiptParam).
 		ParamFn("cells", cellsParam).
-		Action("request_narratron_action", "request_narratron_action", "", gamesdk.WithActionPermission("contributor")).
-		Action("reset", "reset", "", gamesdk.WithConfirmation("Start a new game? This replaces the current position."))
-
-	for r := 0; r < 8; r++ {
-		for c := 0; c < 8; c++ {
-			if (r+c)%2 != 1 {
-				continue
-			}
-			sq := r*8 + c
-			panel.ActionExpr(
-				fmt.Sprintf("square_%d", sq),
-				fmt.Sprintf(`%d in targets ? "move" : "select"`, sq),
-				fmt.Sprintf(`%d in targets ? {"source": state.selected, "target": %d} : {"index": %d}`, sq, sq, sq),
-				gamesdk.WithActionPermission("contributor"),
-			)
-		}
-	}
+		ActionFn("request_narratron_action", "request_narratron_action", nil, gamesdk.WithActionPermission("contributor")).
+		ActionFn("reset", "reset", nil, gamesdk.WithConfirmation("Start a new game? This replaces the current position.")).
+		ActionFn("select_sq", "select", nil, gamesdk.WithActionPermission("contributor")).
+		ActionFn("move_sq", "move", nil, gamesdk.WithActionPermission("contributor"))
 
 	return g
 }

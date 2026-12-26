@@ -350,3 +350,94 @@ func TestSchemaOverridesAndCompositeLitOmitempty(t *testing.T) {
 		t.Fatalf("expected partial omitempty struct literal, got: %s", got)
 	}
 }
+
+type panelActionTestState struct {
+	Selected int  `json:"selected"`
+	Ready    bool `json:"ready"`
+}
+
+type panelActionPickParams struct {
+	Index int `json:"index"`
+}
+
+func panelPickResult(s panelActionTestState, a panelActionPickParams) panelActionTestState {
+	s.Selected = a.Index
+	return s
+}
+
+func panelGoResult(s panelActionTestState) panelActionTestState {
+	s.Ready = !s.Ready
+	return s
+}
+
+func panelPickCurArgs(s panelActionTestState) map[string]any {
+	return map[string]any{"index": s.Selected}
+}
+
+func panelToggleName(s panelActionTestState) string {
+	if s.Ready {
+		return "go"
+	}
+	return "pick"
+}
+
+func panelToggleArgs(s panelActionTestState) map[string]any {
+	if s.Ready {
+		return map[string]any{}
+	}
+	return map[string]any{"index": s.Selected}
+}
+
+func panelBadInt(s panelActionTestState) int {
+	return s.Selected
+}
+
+func TestPanelActionFnAndActionExprFn(t *testing.T) {
+	g := NewGame().StateStruct(panelActionTestState{Selected: 2, Ready: true})
+	g.Action("pick").ParamsStruct(panelActionPickParams{}).ResultFn(panelPickResult)
+	g.Action("go").ResultFn(panelGoResult)
+	g.Panel().
+		ParamFn("selected", panelBadInt).
+		ActionFn("pick_cur", "pick", panelPickCurArgs, WithActionPermission("contributor")).
+		ActionExprFn("toggle_or_pick", panelToggleName, panelToggleArgs, WithConfirmation("Confirm?")).
+		ActionFn("noop", "go", nil)
+
+	compiled, err := g.Compile()
+	if err != nil {
+		t.Fatalf("expected panel ActionFn/ActionExprFn to compile, got: %v", err)
+	}
+	pickCur := compiled.Definition.Panel.Actions["pick_cur"]
+	if pickCur.Name != `"pick"` || pickCur.Permission != "contributor" || pickCur.Arguments != `{"index": state.selected}` {
+		t.Fatalf("unexpected pick_cur action: %+v", pickCur)
+	}
+	toggle := compiled.Definition.Panel.Actions["toggle_or_pick"]
+	if toggle.Confirmation != "Confirm?" || toggle.Name != `state.ready ? "go" : "pick"` {
+		t.Fatalf("unexpected toggle_or_pick action: %+v", toggle)
+	}
+	noop := compiled.Definition.Panel.Actions["noop"]
+	if noop.Name != `"go"` || noop.Arguments != "" {
+		t.Fatalf("unexpected noop action: %+v", noop)
+	}
+
+	// Wrong return types must fail compilation.
+	bad := NewGame().StateStruct(panelActionTestState{Selected: 0, Ready: true})
+	bad.Action("go").ResetToInitial()
+	bad.Panel().ActionFn("bad_args", "go", panelBadInt)
+	if _, err := bad.Compile(); err == nil {
+		t.Fatalf("expected error when ActionFn argsFn returns non-map")
+	}
+
+	badName := NewGame().StateStruct(panelActionTestState{Selected: 0, Ready: true})
+	badName.Action("go").ResetToInitial()
+	badName.Panel().ActionExprFn("bad_name", panelBadInt, nil)
+	if _, err := badName.Compile(); err == nil {
+		t.Fatalf("expected error when ActionExprFn nameFn returns non-string")
+	}
+
+	nilName := NewGame().StateStruct(panelActionTestState{Selected: 0, Ready: true})
+	nilName.Action("go").ResetToInitial()
+	nilName.Panel().ActionExprFn("nil_name", nil, nil)
+	if _, err := nilName.Compile(); err == nil {
+		t.Fatalf("expected error when ActionExprFn nameFn is nil")
+	}
+}

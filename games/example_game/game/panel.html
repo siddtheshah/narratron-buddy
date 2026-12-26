@@ -112,51 +112,13 @@
   <p id="status" data-panel-text="status" aria-live="polite"></p>
   <p id="receipt" data-panel-text="receipt"></p>
   <div class="board" role="group" aria-label="Tic-Tac-Toe board">
-    <button id="square-0" class="square" data-panel-action="square_0" data-panel-disabled="cells.0.disabled">
-      <span class="sr-only" data-panel-text="cells.0.label"></span>
-      <span class="mark-x" data-panel-hidden="cells.0.not_x" aria-hidden="true">X</span>
-      <span class="mark-o" data-panel-hidden="cells.0.not_o" aria-hidden="true">O</span>
-    </button>
-    <button id="square-1" class="square" data-panel-action="square_1" data-panel-disabled="cells.1.disabled">
-      <span class="sr-only" data-panel-text="cells.1.label"></span>
-      <span class="mark-x" data-panel-hidden="cells.1.not_x" aria-hidden="true">X</span>
-      <span class="mark-o" data-panel-hidden="cells.1.not_o" aria-hidden="true">O</span>
-    </button>
-    <button id="square-2" class="square" data-panel-action="square_2" data-panel-disabled="cells.2.disabled">
-      <span class="sr-only" data-panel-text="cells.2.label"></span>
-      <span class="mark-x" data-panel-hidden="cells.2.not_x" aria-hidden="true">X</span>
-      <span class="mark-o" data-panel-hidden="cells.2.not_o" aria-hidden="true">O</span>
-    </button>
-    <button id="square-3" class="square" data-panel-action="square_3" data-panel-disabled="cells.3.disabled">
-      <span class="sr-only" data-panel-text="cells.3.label"></span>
-      <span class="mark-x" data-panel-hidden="cells.3.not_x" aria-hidden="true">X</span>
-      <span class="mark-o" data-panel-hidden="cells.3.not_o" aria-hidden="true">O</span>
-    </button>
-    <button id="square-4" class="square" data-panel-action="square_4" data-panel-disabled="cells.4.disabled">
-      <span class="sr-only" data-panel-text="cells.4.label"></span>
-      <span class="mark-x" data-panel-hidden="cells.4.not_x" aria-hidden="true">X</span>
-      <span class="mark-o" data-panel-hidden="cells.4.not_o" aria-hidden="true">O</span>
-    </button>
-    <button id="square-5" class="square" data-panel-action="square_5" data-panel-disabled="cells.5.disabled">
-      <span class="sr-only" data-panel-text="cells.5.label"></span>
-      <span class="mark-x" data-panel-hidden="cells.5.not_x" aria-hidden="true">X</span>
-      <span class="mark-o" data-panel-hidden="cells.5.not_o" aria-hidden="true">O</span>
-    </button>
-    <button id="square-6" class="square" data-panel-action="square_6" data-panel-disabled="cells.6.disabled">
-      <span class="sr-only" data-panel-text="cells.6.label"></span>
-      <span class="mark-x" data-panel-hidden="cells.6.not_x" aria-hidden="true">X</span>
-      <span class="mark-o" data-panel-hidden="cells.6.not_o" aria-hidden="true">O</span>
-    </button>
-    <button id="square-7" class="square" data-panel-action="square_7" data-panel-disabled="cells.7.disabled">
-      <span class="sr-only" data-panel-text="cells.7.label"></span>
-      <span class="mark-x" data-panel-hidden="cells.7.not_x" aria-hidden="true">X</span>
-      <span class="mark-o" data-panel-hidden="cells.7.not_o" aria-hidden="true">O</span>
-    </button>
-    <button id="square-8" class="square" data-panel-action="square_8" data-panel-disabled="cells.8.disabled">
-      <span class="sr-only" data-panel-text="cells.8.label"></span>
-      <span class="mark-x" data-panel-hidden="cells.8.not_x" aria-hidden="true">X</span>
-      <span class="mark-o" data-panel-hidden="cells.8.not_o" aria-hidden="true">O</span>
-    </button>
+    <template data-panel-repeat="cells" data-panel-key="index">
+      <button class="square" data-panel-action="move" data-panel-arg-index="index" data-panel-disabled="disabled">
+        <span class="sr-only" data-panel-text="label"></span>
+        <span class="mark-x" data-panel-hidden="not_x" aria-hidden="true">X</span>
+        <span class="mark-o" data-panel-hidden="not_o" aria-hidden="true">O</span>
+      </button>
+    </template>
   </div>
 </body>
 </html>

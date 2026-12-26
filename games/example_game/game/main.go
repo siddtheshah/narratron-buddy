@@ -44,6 +44,7 @@ type MoveParams struct {
 }
 
 type CellView struct {
+	Index    int    `json:"index"`
 	Label    string `json:"label"`
 	Symbol   string `json:"symbol"`
 	Disabled bool   `json:"disabled"`
@@ -269,6 +270,7 @@ func receiptParam(s State) string {
 func cellsParam(s State, c Constants) []CellView {
 	return gamesdk.Map(c.Indices, func(i int) CellView {
 		return CellView{
+			Index:    i,
 			Label:    "Square " + coordinate(i) + gamesdk.If(s.Board[i] == X, " X", gamesdk.If(s.Board[i] == O, " O", " empty")),
 			Symbol:   gamesdk.If(s.Board[i] == X, "X", gamesdk.If(s.Board[i] == O, "O", "")),
 			Disabled: s.Board[i] != 0 || s.Turn != X || s.Winner != 0 || s.Draw,
@@ -341,20 +343,12 @@ func buildTicTacToe() *gamesdk.GameBuilder {
 		Triggering(true).
 		CanvasEffectsFn(resetCanvasEffects)
 
-	panel := g.Panel().
+	g.Panel().
 		ParamFn("status", statusParam).
 		ParamFn("receipt", receiptParam).
 		ParamFn("cells", cellsParam).
-		Action("reset", "reset", "", gamesdk.WithConfirmation("Start a new game? This clears the board."))
-
-	for sq := 0; sq < 9; sq++ {
-		panel.Action(
-			fmt.Sprintf("square_%d", sq),
-			"move",
-			gamesdk.ActionArgs(map[string]string{"index": fmt.Sprintf("%d", sq)}),
-			gamesdk.WithActionPermission("contributor"),
-		)
-	}
+		ActionFn("reset", "reset", nil, gamesdk.WithConfirmation("Start a new game? This clears the board.")).
+		ActionFn("move", "move", nil, gamesdk.WithActionPermission("contributor"))
 
 	return g
 }

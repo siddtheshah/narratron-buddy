@@ -13,7 +13,7 @@ Keep `panel.html` 100% passive (zero authored JavaScript, sandboxed iframe, stri
   - Item-bound / parameterized action arguments (validated server-side against transition schema, permission, and guard) so repeated controls do not hit `MaxPanelActions = 64`.
   - Safe dynamic visuals: `data-panel-src` restricted to pre-inlined `svg_assets` keys, plus `data-panel-class` and either allowlisted `data-panel-style-*` properties (no `url()`) or a geometry-only SVG subset for dynamic diagrams/meters.
   - Optional `data-panel-tab` helper if CSS-only radio tabs / `<details>` feel too verbose.
-- [ ] [Claimed: Antigravity | Deadline: 2026-12-26T18:31:53Z] Add Go-to-CEL transpiled `ActionFn` / `ActionExprFn` helpers to `gamesdk.PanelBuilder` (`game_engine/gamesdk/view.go`, `compiler.go`) so `panel` game definitions have zero raw CEL strings (and migrate existing `panel` games: `example_adventure`, `space-funk-odyssey`, `undertow`, `example_game`).
+- [x] [Completed: Antigravity] Add Go-to-CEL transpiled `ActionFn` / `ActionExprFn` helpers to `gamesdk.PanelBuilder` (`game_engine/gamesdk/view.go`, `compiler.go`) so `panel` game definitions have zero raw CEL strings (and migrate existing `panel` games: `example_adventure`, `space-funk-odyssey`, `undertow`, `example_game`).
 - [ ] Migrate the 5 remaining `view` adventures to `panel`:
   - `the-vesper-line` (no repeats, 11 actions, 26-child dynamic inline SVG diagram, `canvas_api`)
   - `the-trader` (4 repeats, 16 actions, 3-child dynamic inline SVG)
