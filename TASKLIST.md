@@ -4,6 +4,25 @@
 - [ ] Tune planner `read_lore` / `search_lore` fallback and `deep_planning.depth` prompting on lore-heavy adventures.
   - On `pantheon-of-hearts` (`depth=2`), `gemini-3.5-flash-lite` returned `done=True read=[] search=[]` on T1–T4 even when relevant lore fell just outside the top 6 `PredicateQuestion` picks (e.g. Medusa scored 0.45 on T3).
 
+## Game Panels & Deprecating `view`
+
+Keep `panel.html` 100% passive (zero authored JavaScript, sandboxed iframe, strict CSP, no `innerHTML`) and extend the trusted bridge with small, statically inspectable declarative directives so all games can migrate off `view` and eliminate raw CEL strings in Go game definitions.
+
+- [ ] Extend `game_engine/panel_html.py` and `frontend/game/game-panel-bridge.ts` with bounded declarative directives (no `innerHTML`, no authored scripts):
+  - `<template data-panel-repeat="...">` (with optional `data-panel-key` and a hard item-count cap) using `cloneNode` and in-place DOM updates (`textContent`, `hidden`, `disabled`, `appendChild`/`remove`) so focus, inputs, and CSS transitions survive updates.
+  - Item-bound / parameterized action arguments (validated server-side against transition schema, permission, and guard) so repeated controls do not hit `MaxPanelActions = 64`.
+  - Safe dynamic visuals: `data-panel-src` restricted to pre-inlined `svg_assets` keys, plus `data-panel-class` and either allowlisted `data-panel-style-*` properties (no `url()`) or a geometry-only SVG subset for dynamic diagrams/meters.
+  - Optional `data-panel-tab` helper if CSS-only radio tabs / `<details>` feel too verbose.
+- [ ] Add Go-to-CEL transpiled `ActionFn` / `ActionExprFn` helpers to `gamesdk.PanelBuilder` (`game_engine/gamesdk/view.go`, `compiler.go`) so `panel` game definitions have zero raw CEL strings (and migrate existing `panel` games: `example_adventure`, `space-funk-odyssey`, `undertow`, `example_game`).
+- [ ] Migrate the 5 remaining `view` adventures to `panel`:
+  - `the-vesper-line` (no repeats, 11 actions, 26-child dynamic inline SVG diagram, `canvas_api`)
+  - `the-trader` (4 repeats, 16 actions, 3-child dynamic inline SVG)
+  - `pantheon-of-hearts` (10 repeats, 8 actions, form/input, tabs, dynamic SVG icons)
+  - `peaks-of-tianmu` (17 repeats incl. nested tool/elixir choices, 14 actions, 2 dynamic inline SVGs, tabs)
+  - `wacky-chess` (13 repeats, 6 view actions over board squares + game controls, dynamic SVG pieces, tabs)
+- [ ] Deprecate and remove `view` from `gamesdk`, `game_engine`, and the frontend once all 5 adventures are migrated.
+  - Note: `rendered_canvas` (`jewels-of-the-enigmatic-sea`, `games/canvas_scene_demo`) shares `ViewNode` in `gamesdk` and remains separate.
+
 ## Auth, Security & Monetization
 
 - [ ] Add rate limits for registration/login, password reset, join-key resolution, uploads, payment attempts, and Live WebSocket connections.
