@@ -310,12 +310,15 @@ def load_go_package(
     if len(normalized) > MAX_GAME_BYTES:
         raise ValueError("Game definition exceeds size limit after decoding.")
     definition = GameDefinition.model_validate_json(normalized)
-    from game_engine.panel_html import load_panel_html
+    from game_engine.panel_html import load_panel_bundle
 
     svg_assets = load_game_svg_assets(game_dir) if game_dir is not None else None
+    panel_html: str | None = None
+    panel_assets: dict[str, str] = {}
+    if definition.panel is not None and game_dir is not None:
+        panel_html, panel_assets = load_panel_bundle(game_dir, svg_assets)
     program = GameProgram(
-        definition, svg_assets,
-        panel_html=load_panel_html(game_dir, svg_assets) if definition.panel is not None and game_dir is not None else None,
+        definition, svg_assets, panel_html=panel_html, panel_assets=panel_assets,
     )
     if auto_start:
         worker.ensure_started()

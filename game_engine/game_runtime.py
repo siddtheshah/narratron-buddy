@@ -499,9 +499,16 @@ def random_int(lower: celtypes.IntType, upper: celtypes.IntType) -> celtypes.Int
 class GameProgram:
     """Compile a package once. No game names, field names or move types live here."""
 
-    def __init__(self, definition: GameDefinition, svg_assets: dict[str, RenderedNode] | None = None, panel_html: str | None = None) -> None:
+    def __init__(
+        self,
+        definition: GameDefinition,
+        svg_assets: dict[str, RenderedNode] | None = None,
+        panel_html: str | None = None,
+        panel_assets: dict[str, str] | None = None,
+    ) -> None:
         self.definition = definition
         self.panel_html = panel_html
+        self.panel_assets: dict[str, str] = panel_assets if panel_assets is not None else {}
         self.svg_assets = svg_assets
         self.environment = Environment()
         self.programs: dict[str, Runner] = {}
@@ -820,10 +827,15 @@ def validate_game_package(
         if len(normalized) > MAX_GAME_BYTES:
             raise ValueError("Game definition exceeds size limit after decoding.")
         definition = GameDefinition.model_validate_json(normalized)
-        from game_engine.panel_html import load_panel_html
+        from game_engine.panel_html import load_panel_bundle
 
-        panel_html = load_panel_html(game_dir, resolved_svgs) if definition.panel is not None and game_dir is not None else None
-        program = GameProgram(definition, svg_assets=resolved_svgs, panel_html=panel_html)
+        panel_html: str | None = None
+        panel_assets: dict[str, str] = {}
+        if definition.panel is not None and game_dir is not None:
+            panel_html, panel_assets = load_panel_bundle(game_dir, resolved_svgs)
+        program = GameProgram(
+            definition, svg_assets=resolved_svgs, panel_html=panel_html, panel_assets=panel_assets,
+        )
 
         def prepare_initial(budget: Budget) -> None:
             execution = program.execution()

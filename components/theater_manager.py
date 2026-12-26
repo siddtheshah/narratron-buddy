@@ -876,9 +876,9 @@ class TheaterManager:
             raise ValueError("A panel declaration requires game/panel.html.")
         if panel_content is not None:
             from game_engine.game_runtime import normalize_game_svg_path, validate_game_svg
-            from game_engine.panel_html import validate_panel_html
+            from game_engine.panel_html import validate_panel_bundle
 
-            validate_panel_html(panel_content, {
+            validate_panel_bundle(panel_content, {
                 normalize_game_svg_path(name): validate_game_svg(content)
                 for name, content in svg_contents.items()
             })

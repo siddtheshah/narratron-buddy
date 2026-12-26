@@ -23,6 +23,7 @@ export interface GamePayload {
   readonly view?: readonly RenderedGameNode[];
   readonly rendered_canvas?: RenderedGameNode | null;
   readonly panel_html?: string;
+  readonly panel_assets?: Readonly<Record<string, string>>;
   readonly client?: GameClientProgram | null;
   readonly error?: string;
   readonly placement?: GamePlacement | null;
@@ -410,6 +411,13 @@ export function createGameRenderer({
             } else if (typeof raw === 'boolean') {
               Object.defineProperty(mergedArgs, key, {
                 value: raw,
+                enumerable: true,
+                configurable: true,
+              });
+              count += 1;
+            } else if (raw === null) {
+              Object.defineProperty(mergedArgs, key, {
+                value: null,
                 enumerable: true,
                 configurable: true,
               });
@@ -1135,7 +1143,7 @@ export function createGameRenderer({
       resetHtmlPanelHost();
       container.replaceChildren();
       const { panel, controls } = createPanelShell();
-      const frame = createPanelFrame(game.panel_html, parameters, actionStates);
+      const frame = createPanelFrame(game.panel_html, parameters, actionStates, game.panel_assets ?? {});
       if (frame.dataset.panelWidth) {
         panel.style.setProperty('--game-panel-width', frame.dataset.panelWidth);
       }

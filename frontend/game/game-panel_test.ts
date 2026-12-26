@@ -588,3 +588,332 @@ test('data-panel-form merges radio integer and text fields into panel action arg
   await expect(sendBtn).toBeDisabled();
   expect(canvas.pageErrors.filter((err) => !err.message.includes('serviceWorker'))).toEqual([]);
 });
+
+test('panel repeat preserves focus/DOM identity, enforces cap, binds args, and updates safe visuals', async ({
+  canvas,
+  page,
+}) => {
+  canvas.allowPageErrors();
+  const receivedBodies: Array<Record<string, unknown>> = [];
+
+  const circleSvg =
+    'data:image/svg+xml;base64,' +
+    Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="teal"/></svg>',
+    ).toString('base64');
+  const squareSvg =
+    'data:image/svg+xml;base64,' +
+    Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" fill="coral"/></svg>',
+    ).toString('base64');
+
+  const dynamicHtml = `<!doctype html><html><head><style>
+    .item-row { display: flex; gap: 6px; align-items: center; }
+    .active { outline: 2px solid gold; }
+  </style></head><body>
+    <div id="list">
+      <template data-panel-repeat="items" data-panel-key="id">
+        <div class="item-row" data-panel-class="cls" data-panel-style-background="bg" data-panel-style-opacity="bad_style">
+          <img class="icon" data-panel-src="icon" alt="Icon" width="16" height="16">
+          <span class="label" data-panel-text="label"></span>
+          <input class="note" type="text" name="note" placeholder="note">
+          <button class="pick" data-panel-action-bind="act" data-panel-args="args" data-panel-arg-slot="slot" data-panel-attr-aria-pressed="selected">Pick</button>
+          <template data-panel-repeat="tags">
+            <span class="tag" data-panel-text="."></span>
+          </template>
+        </div>
+      </template>
+    </div>
+    <svg id="meter" viewBox="0 0 100 12" width="100" height="12">
+      <rect id="meter-bar" x="0" y="1" height="10" data-panel-attr-width="meter_w" data-panel-attr-fill="meter_fill"></rect>
+      <text id="meter-text" x="50" y="10" text-anchor="middle" data-panel-text="meter_label"></text>
+    </svg>
+    <div id="cap-list">
+      <template data-panel-repeat="many">
+        <span class="cap-item" data-panel-text="."></span>
+      </template>
+    </div>
+  </body></html>`;
+
+  const makePayload = (
+    revision: number,
+    items: Array<Record<string, unknown>>,
+    meterW: number,
+    meterFill: string,
+    manyCount: number,
+  ): GamePayload => ({
+    definition_hash: 'dynamic-directives-v1',
+    revision,
+    state: { count: revision },
+    panel_html: dynamicHtml,
+    panel_assets: { 'icons/circle.svg': circleSvg, 'icons/square.svg': squareSvg },
+    view: [
+      {
+        kind: 'column',
+        props: {
+          items,
+          meter_w: meterW,
+          meter_fill: meterFill,
+          meter_label: `${meterW}%`,
+          many: Array.from({ length: manyCount }, (_, i) => i),
+        },
+        children: [
+          {
+            kind: 'button',
+            props: { id: 'pick_item' },
+            action: { name: 'add', arguments: { amount: 1 }, confirmation: '', permission: 'orator' },
+          },
+          {
+            kind: 'button',
+            props: { id: 'disabled_item' },
+            action: { name: 'missing', arguments: {}, confirmation: '', permission: 'orator' },
+          },
+        ],
+        action: null,
+      },
+    ],
+  });
+
+  const rev0 = makePayload(
+    0,
+    [
+      {
+        id: 'alpha',
+        label: 'Alpha',
+        icon: 'game/icons/circle.svg',
+        cls: ['active', 'bad class!'],
+        bg: 'rgb(20, 30, 40)',
+        bad_style: 'url(https://evil.test/x)',
+        act: 'pick_item',
+        args: { item: 'alpha', extra: null },
+        slot: 0,
+        selected: true,
+        tags: ['t1', 't2'],
+      },
+      {
+        id: 'beta',
+        label: 'Beta',
+        icon: 'https://evil.test/nope.svg',
+        cls: { active: false },
+        bg: '',
+        bad_style: '',
+        act: 'pick_item',
+        args: { item: 'beta' },
+        slot: 1,
+        selected: false,
+        tags: ['t3'],
+      },
+    ],
+    40,
+    '#2f6f5e',
+    300,
+  );
+
+  const rev1 = makePayload(
+    1,
+    [
+      {
+        id: 'beta',
+        label: 'Beta Updated',
+        icon: 'icons/square.svg',
+        cls: 'active',
+        bg: '',
+        bad_style: '',
+        act: 'pick_item',
+        args: { item: 'beta' },
+        slot: 0,
+        selected: false,
+        tags: ['t3', 't4'],
+      },
+      {
+        id: 'alpha',
+        label: 'Alpha Updated',
+        icon: 'icons/circle.svg',
+        cls: '',
+        bg: 'rgb(20, 30, 40)',
+        bad_style: '',
+        act: 'pick_item',
+        args: { item: 'alpha' },
+        slot: 1,
+        selected: false,
+        tags: ['t1'],
+      },
+    ],
+    75,
+    'url(#evil)',
+    0,
+  );
+
+  await canvas.serveRoute(
+    (url) => url.origin === canvas.origin && url.pathname === '/action',
+    async (route) => {
+      receivedBodies.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({ json: rev1 });
+    },
+  );
+
+  await canvas.mount({ html: '<button id="toggle"></button><div id="root"></div>' });
+  await page.evaluate(
+    async ({ moduleUrl, initialJson }) => {
+      const { createGameRenderer } = await window.__importModule<GameRendererModule>(moduleUrl);
+      const win = window as unknown as PanelTestWindow;
+      win.editable = true;
+      win.renderer = createGameRenderer({
+        container: document.querySelector('#root') as HTMLElement,
+        toggleButton: document.querySelector('#toggle') as HTMLElement,
+        actionUrl: () => '/action',
+        canEdit: () => win.editable,
+        initiallyOpen: true,
+        refresh: () => {},
+      });
+      win.renderer.render(JSON.parse(initialJson) as GamePayload);
+    },
+    { moduleUrl: RENDERER_MODULE_URL, initialJson: JSON.stringify(rev0) },
+  );
+
+  const frame = page.frameLocator('iframe.game-html-panel');
+  await expect(frame.locator('.item-row')).toHaveCount(2);
+  await expect(frame.locator('.cap-item')).toHaveCount(256);
+  await expect(frame.locator('.item-row').nth(0)).toHaveClass('item-row active');
+  await expect(frame.locator('.item-row').nth(0).locator('img.icon')).toBeVisible();
+  await expect(frame.locator('.item-row').nth(0).locator('img.icon')).toHaveJSProperty('naturalWidth', 16);
+  // Unknown / external URL is rejected and hidden.
+  await expect(frame.locator('.item-row').nth(1).locator('img.icon')).toBeHidden();
+  await expect(frame.locator('.item-row').nth(1).locator('img.icon')).not.toHaveAttribute('src');
+  // Unsafe style value is rejected.
+  expect(
+    await frame.locator('.item-row').nth(0).evaluate((el) => (el as HTMLElement).style.opacity),
+  ).toBe('');
+  await expect(frame.locator('#meter-bar')).toHaveAttribute('width', '40');
+  await expect(frame.locator('#meter-bar')).toHaveAttribute('fill', '#2f6f5e');
+  await expect(frame.locator('#meter-text')).toHaveText('40%');
+  await expect(frame.locator('.item-row').nth(0).locator('.tag')).toHaveText(['t1', 't2']);
+  await expect(frame.locator('.item-row').nth(0).locator('button.pick')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+
+  // Type into Alpha's input and record DOM identity before reorder + update.
+  await frame.locator('.item-row').nth(0).locator('input.note').fill('keep me');
+  await frame.locator('.item-row').nth(0).evaluate((el) => {
+    (el as HTMLElement & { __marker?: string }).__marker = 'alpha-node';
+  });
+
+  // Trigger parameterized action click on Alpha -> server returns reordered rev1.
+  await frame.locator('.item-row').nth(0).locator('button.pick').click();
+  await expect.poll(() => receivedBodies.length).toBe(1);
+  expect(receivedBodies[0].arguments).toEqual({
+    amount: 1,
+    item: 'alpha',
+    extra: null,
+    slot: 0,
+  });
+
+  await expect(frame.locator('.item-row').nth(0).locator('.label')).toHaveText('Beta Updated');
+  await expect(frame.locator('.item-row').nth(0).locator('img.icon')).toBeVisible();
+  await expect(frame.locator('.item-row').nth(1).locator('.label')).toHaveText('Alpha Updated');
+  // Alpha DOM node and local input value survived reorder in place.
+  expect(
+    await frame.locator('.item-row').nth(1).evaluate(
+      (el) => (el as HTMLElement & { __marker?: string }).__marker,
+    ),
+  ).toBe('alpha-node');
+  await expect(frame.locator('.item-row').nth(1).locator('input.note')).toHaveValue('keep me');
+  await expect(frame.locator('.item-row').nth(0).locator('.tag')).toHaveText(['t3', 't4']);
+  await expect(frame.locator('.item-row').nth(1).locator('.tag')).toHaveText(['t1']);
+  // Safe SVG attr updated; unsafe url(#evil) ignored (retains prior fill).
+  await expect(frame.locator('#meter-bar')).toHaveAttribute('width', '75');
+  await expect(frame.locator('#meter-bar')).toHaveAttribute('fill', '#2f6f5e');
+  await expect(frame.locator('#meter-text')).toHaveText('75%');
+  await expect(frame.locator('.cap-item')).toHaveCount(0);
+  expect(canvas.pageErrors.filter((err) => !err.message.includes('serviceWorker'))).toEqual([]);
+});
+
+test('panel repeat handles key collisions, SVG hidden, and 16-key arg override', async ({
+  canvas,
+  page,
+}) => {
+  canvas.allowPageErrors();
+  const receivedBodies: Array<Record<string, unknown>> = [];
+  const html = `<!doctype html><html><body>
+    <div id="dupes">
+      <template data-panel-repeat="dupes" data-panel-key="id">
+        <span class="dup" data-panel-text="label"></span>
+      </template>
+    </div>
+    <svg id="svg" viewBox="0 0 20 20" width="20" height="20">
+      <circle id="dot" cx="10" cy="10" r="6" fill="red" data-panel-hidden="hide_dot"></circle>
+    </svg>
+    <button id="override" data-panel-action="pick" data-panel-args="base_args" data-panel-arg-k1="override_val">Send</button>
+  </body></html>`;
+
+  const baseArgs: Record<string, string> = {};
+  for (let i = 1; i <= 16; i += 1) baseArgs[`k${i}`] = `v${i}`;
+
+  const make = (rev: number, dupes: Array<{ id: string; label: string }>, hideDot: boolean): GamePayload => ({
+    definition_hash: 'edge-cases-v1',
+    revision: rev,
+    state: { count: rev },
+    panel_html: html,
+    view: [
+      {
+        kind: 'column',
+        props: { dupes, hide_dot: hideDot, base_args: baseArgs, override_val: 'NEW' },
+        children: [
+          {
+            kind: 'button',
+            props: { id: 'pick' },
+            action: { name: 'add', arguments: {}, confirmation: '', permission: 'orator' },
+          },
+        ],
+        action: null,
+      },
+    ],
+  });
+
+  await canvas.serveRoute(
+    (url) => url.origin === canvas.origin && url.pathname === '/action',
+    async (route) => {
+      receivedBodies.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({ json: make(1, [{ id: 'a', label: 'only' }], true) });
+    },
+  );
+
+  await canvas.mount({ html: '<button id="toggle"></button><div id="root"></div>' });
+  await page.evaluate(
+    async ({ moduleUrl, initialJson }) => {
+      const { createGameRenderer } = await window.__importModule<GameRendererModule>(moduleUrl);
+      const win = window as unknown as PanelTestWindow;
+      win.editable = true;
+      win.renderer = createGameRenderer({
+        container: document.querySelector('#root') as HTMLElement,
+        toggleButton: document.querySelector('#toggle') as HTMLElement,
+        actionUrl: () => '/action',
+        canEdit: () => win.editable,
+        initiallyOpen: true,
+        refresh: () => {},
+      });
+      win.renderer.render(JSON.parse(initialJson) as GamePayload);
+    },
+    {
+      moduleUrl: RENDERER_MODULE_URL,
+      initialJson: JSON.stringify(
+        make(0, [{ id: 'a', label: 'first' }, { id: 'a#2', label: 'second' }, { id: 'a', label: 'third' }], false),
+      ),
+    },
+  );
+
+  const frame = page.frameLocator('iframe.game-html-panel');
+  await expect(frame.locator('.dup')).toHaveText(['first', 'second', 'third']);
+  await expect(frame.locator('#dot')).not.toHaveAttribute('hidden', '');
+
+  await frame.locator('#override').click();
+  await expect.poll(() => receivedBodies.length).toBe(1);
+  expect((receivedBodies[0].arguments as Record<string, unknown>).k1).toBe('NEW');
+  expect((receivedBodies[0].arguments as Record<string, unknown>).k16).toBe('v16');
+
+  // After shrinking colliding list from 3 -> 1, zero orphan nodes remain.
+  await expect(frame.locator('.dup')).toHaveText(['only']);
+  await expect(frame.locator('#dot')).toHaveAttribute('hidden', '');
+  expect(canvas.pageErrors.filter((err) => !err.message.includes('serviceWorker'))).toEqual([]);
+});

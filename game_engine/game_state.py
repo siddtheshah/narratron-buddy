@@ -162,7 +162,13 @@ class GameState:
                 self.definition_hash = sha256(content).hexdigest()
             self._client = browser_program(self.program)
             if self.program.panel_html is not None:
-                self.definition_hash = sha256(content + b"\x00panel\x00" + self.program.panel_html.encode("utf-8")).hexdigest()
+                hash_input = content + b"\x00panel\x00" + self.program.panel_html.encode("utf-8")
+                if self.program.panel_assets:
+                    assets_bytes = json.dumps(
+                        self.program.panel_assets, sort_keys=True, separators=(",", ":"),
+                    ).encode("utf-8")
+                    hash_input += b"\x00assets\x00" + assets_bytes
+                self.definition_hash = sha256(hash_input).hexdigest()
             self.state = json.loads(json.dumps(self.program.definition.initial))
             self._view = json.loads(json.dumps(self.program.initial_view))
             self._model_state = json.loads(json.dumps(self.program.initial_model_state))
@@ -395,11 +401,15 @@ class GameState:
                         payload_err["view"] = []
                     if self.program.panel_html is not None:
                         payload_err["panel_html"] = self.program.panel_html
+                        if self.program.panel_assets:
+                            payload_err["panel_assets"] = dict(self.program.panel_assets)
                     return json.loads(json.dumps(payload_err))
             payload: dict[str, JsonValue] = {"definition_hash": self.definition_hash, "revision": self.revision, "error": self.error}
             view = self._view
             if self.program.panel_html is not None:
                 payload["panel_html"] = self.program.panel_html
+                if self.program.panel_assets:
+                    payload["panel_assets"] = dict(self.program.panel_assets)
             if self.program.definition.canvas_api is not None and self._canvas_host is not None:
                 try:
                     snapshot = self._canvas_host.canvas_observation()

@@ -95,6 +95,7 @@ export function createPanelFrame(
   html: string,
   parameters: GameRecord,
   actions: Readonly<Record<string, boolean>>,
+  assets: Readonly<Record<string, string>> = {},
 ): HTMLIFrameElement {
   const { width, height } = extractPanelSize(html);
   const resolvedHeight = height ?? DEFAULT_PANEL_HEIGHT;
@@ -109,11 +110,11 @@ export function createPanelFrame(
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(24)), (n) =>
     n.toString(16).padStart(2, '0'),
   ).join('');
-  const data = JSON.stringify(JSON.stringify({ parameters, actions })).replaceAll('<', '\\u003c');
+  const data = JSON.stringify(JSON.stringify({ parameters, actions, assets })).replaceAll('<', '\\u003c');
   // Never interpolate CEL values into HTML or evaluate authored JavaScript.
   const bridge = `(${runGamePanelBridge.toString()})(${data});`;
   const policy = `default-src 'none'; img-src data:; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`;
-  frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><meta charset="utf-8">${html}<script nonce="${nonce}">${bridge}</script>`;
+  frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><meta charset="utf-8"><style>[hidden]{display:none!important}</style>${html}<script nonce="${nonce}">${bridge}</script>`;
   return frame;
 }
 

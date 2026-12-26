@@ -7,7 +7,13 @@ import pytest
 
 from game_engine.game_runtime import GameAction, GameDefinition, validate_game_package
 from game_engine.game_state import GameState, UnauthorizedGameAction
-from game_engine.panel_html import MAX_PANEL_BYTES, load_panel_html, validate_panel_html
+from game_engine.panel_html import (
+    MAX_PANEL_BYTES,
+    load_panel_bundle,
+    load_panel_html,
+    validate_panel_bundle,
+    validate_panel_html,
+)
 from components.theater_manager import TheaterManager
 from testing.game_fixtures import counter_definition, panel_definition
 
@@ -221,3 +227,125 @@ def test_panel_accepts_passive_toggle_inputs_and_labels() -> None:
 def test_panel_rejects_unsupported_input_types_and_tab_attributes(html: str) -> None:
     with pytest.raises(ValueError, match="Unsupported"):
         validate_panel_html(html.encode())
+
+
+def test_panel_accepts_templates_dynamic_directives_and_geometry_svg() -> None:
+    html = (
+        '<template data-panel-repeat="items" data-panel-key="id">'
+        '<div data-panel-class="cls" data-panel-style-width="bar_w" data-panel-style-background="bg">'
+        '<img data-panel-src="icon" alt="Icon">'
+        '<button data-panel-action-bind="act" data-panel-args="args" data-panel-arg-slot="idx" '
+        'data-panel-attr-aria-pressed="selected" data-panel-attr-aria-label="label">Go</button>'
+        '</div>'
+        '</template>'
+        '<svg viewBox="0 0 100 20" preserveAspectRatio="xMidYMid meet">'
+        '<rect x="0" y="0" height="20" data-panel-attr-width="w" data-panel-attr-fill="fill" />'
+        '<circle cx="10" cy="10" r="4" fill="#fff" />'
+        '<text x="50" y="14" data-panel-text="label">Hi</text>'
+        '</svg>'
+    )
+    sanitized = validate_panel_html(html.encode())
+    assert 'data-panel-repeat="items"' in sanitized
+    assert 'data-panel-key="id"' in sanitized
+    assert 'data-panel-src="icon"' in sanitized
+    assert 'data-panel-arg-slot="idx"' in sanitized
+    assert 'viewBox="0 0 100 20"' in sanitized
+    assert 'preserveAspectRatio="xMidYMid meet"' in sanitized
+    assert 'data-panel-attr-width="w"' in sanitized
+
+
+@pytest.mark.parametrize("html", [
+    '<div data-panel-repeat="items"></div>',
+    '<div data-panel-key="id"></div>',
+    '<div data-panel-src="icon"></div>',
+    '<img data-panel-src="a" data-panel-src="b">',
+    '<div data-panel-style-background-image="bg"></div>',
+    '<div data-panel-style-position="pos"></div>',
+    '<div data-panel-attr-href="url"></div>',
+    '<div data-panel-attr-onclick="fn"></div>',
+    '<button data-panel-action="go" data-panel-arg-__proto__="x"></button>',
+    '<button data-panel-action="go" data-panel-arg-constructor="x"></button>',
+    '<button data-panel-action="go" data-panel-arg-1bad="x"></button>',
+    '<button data-panel-action="go" data-panel-arg-a.b="x"></button>',
+    '<rect x="0" y="0" width="10" height="10"></rect>',
+    '<svg><script>alert(1)</script></svg>',
+    '<svg><foreignObject></foreignObject></svg>',
+    '<svg><use href="#x"></use></svg>',
+    '<svg><image href="x.png"></image></svg>',
+    '<svg><animate attributeName="x"></animate></svg>',
+    '<svg><rect fill="url(#grad)"></rect></svg>',
+    '<svg><rect onclick="alert(1)"></rect></svg>',
+    '<svg><rect style="fill:red"></rect></svg>',
+    '<svg><rect data-panel-attr-href="x"></rect></svg>',
+    '<svg><rect data-panel-repeat="items"></rect></svg>',
+    '<svg><div data-panel-text="x"></div></svg>',
+    (
+        '<template data-panel-repeat="a"><template data-panel-repeat="b">'
+        '<template data-panel-repeat="c"><template data-panel-repeat="d">'
+        '<template data-panel-repeat="e"><div></div></template>'
+        '</template></template></template></template>'
+    ),
+])
+def test_panel_rejects_unsafe_directives_and_svg(html: str) -> None:
+    with pytest.raises(ValueError):
+        validate_panel_html(html.encode())
+
+
+@pytest.mark.parametrize("backend", ["python", "go"])
+def test_panel_dynamic_src_bundles_assets_and_changes_hash(
+    tmp_path: Path, backend: Literal["python", "go"],
+) -> None:
+    game_dir = tmp_path / "game"
+    (game_dir / "icons").mkdir(parents=True)
+    (game_dir / "game.json").write_text(panel_definition().model_dump_json(exclude={"view"}), encoding="utf-8")
+    (game_dir / "panel.html").write_text('<img data-panel-src="icon" alt="Icon">', encoding="utf-8")
+    icon = game_dir / "icons/a.svg"
+    icon.write_text('<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" /></svg>', encoding="utf-8")
+    (game_dir / "icons/b.svg").write_text(
+        '<svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" /></svg>', encoding="utf-8",
+    )
+
+    _, assets = load_panel_bundle(game_dir)
+    assert sorted(assets) == ["icons/a.svg", "icons/b.svg"]
+    assert all(val.startswith("data:image/svg+xml;base64,") for val in assets.values())
+
+    game = GameState(tmp_path, Mock(), Mock(), backend=backend)
+    assert not game.error
+    payload = game.payload()
+    assert payload is not None
+    assert sorted(payload["panel_assets"]) == ["icons/a.svg", "icons/b.svg"]
+    original_hash = game.definition_hash
+
+    icon.write_text('<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4" /></svg>', encoding="utf-8")
+    reloaded = GameState(tmp_path, Mock(), Mock(), backend=backend)
+    assert not reloaded.error
+    assert reloaded.definition_hash != original_hash
+
+    # Static panel without data-panel-src does not emit panel_assets.
+    _, empty_assets = validate_panel_bundle(b'<img src="icons/a.svg">', game.program.svg_assets if game.program else None)
+    assert empty_assets == {}
+
+
+@pytest.mark.parametrize("backend", ["python", "go"])
+def test_panel_parameterized_actions_validate_schema_guard_and_permission(
+    tmp_path: Path, backend: Literal["python", "go"],
+) -> None:
+    game_dir = tmp_path / "game"
+    game_dir.mkdir()
+    definition = panel_definition()
+    (game_dir / "game.json").write_text(definition.model_dump_json(exclude={"view"}), encoding="utf-8")
+    (game_dir / "panel.html").write_text(
+        '<button data-panel-action="increment" data-panel-arg-amount="step">Add</button>', encoding="utf-8",
+    )
+    game = GameState(tmp_path, Mock(), Mock(), backend=backend)
+    assert not game.error
+
+    # Orator-only transition remains blocked for contributor even with parameterized args.
+    with pytest.raises(UnauthorizedGameAction):
+        game.act(GameAction(name="add", arguments={"amount": 1}, revision=0), actor="contributor")
+    # Schema violation (non-integer or out-of-range) rejected server-side.
+    with pytest.raises(ValueError, match="Invalid input"):
+        game.act(GameAction(name="add", arguments={"amount": "bad"}, revision=0))
+    # Valid parameterized action succeeds.
+    game.act(GameAction(name="add", arguments={"amount": 2}, revision=0))
+    assert game.state == {"count": 2}
