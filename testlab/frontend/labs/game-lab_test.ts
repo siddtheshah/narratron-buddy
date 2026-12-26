@@ -36,21 +36,24 @@ function makeSampleSnapshot(overrides: Record<string, unknown> = {}): Record<str
       definition_hash: 'hash-1',
       revision: 0,
       state: { turn: 1, selected: null },
+      panel_html:
+        '<p data-panel-text="title"></p>' +
+        '<button data-panel-action="select_40">Select 40</button>' +
+        '<button data-panel-action="reset">Reset</button>',
       view: [
         {
           kind: 'column',
-          props: {},
+          props: { title: 'Checkers Test Board' },
           children: [
-            { kind: 'text', props: { text: 'Checkers Test Board' }, children: [] },
             {
               kind: 'button',
-              props: { text: 'Select 40' },
+              props: { id: 'select_40' },
               action: { name: 'select', arguments: { index: 40 }, permission: 'contributor' },
               children: [],
             },
             {
               kind: 'button',
-              props: { text: 'Reset' },
+              props: { id: 'reset' },
               action: { name: 'reset', arguments: {}, permission: 'orator' },
               children: [],
             },
@@ -254,8 +257,9 @@ test('Game Testing Lab loads catalog, manages sessions, handles role permissions
   await expect(page.locator('#status')).toHaveText('Ready for your next move.');
 
   // Role switching updates hint and button permissions on rendered board.
-  const resetBtn = page.locator('#game-preview').getByRole('button', { name: 'Reset' });
-  const selectBtn = page.locator('#game-preview').getByRole('button', { name: 'Select 40' });
+  const previewFrame = page.locator('#game-preview').frameLocator('iframe.game-html-panel');
+  const resetBtn = previewFrame.getByRole('button', { name: 'Reset' });
+  const selectBtn = previewFrame.getByRole('button', { name: 'Select 40' });
   await expect(resetBtn).toBeEnabled();
   await expect(selectBtn).toBeEnabled();
 

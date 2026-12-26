@@ -85,14 +85,6 @@ var (
 		"set_overlay":    true,
 	}
 
-	allowedViewKinds = map[string]bool{
-		"column": true, "row": true, "grid": true, "tabs": true,
-		"text": true, "button": true, "form": true, "input": true,
-		"svg": true, "g": true, "path": true, "rect": true,
-		"circle": true, "ellipse": true, "line": true, "polyline": true,
-		"polygon": true, "svg_text": true, "image": true,
-	}
-
 	allowedCanvasSceneKinds = map[string]bool{
 		"svg": true, "g": true, "path": true, "rect": true,
 		"circle": true, "ellipse": true, "line": true, "polyline": true,
@@ -170,9 +162,6 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 	}
 
 	presentations := 0
-	if g.view != nil {
-		presentations++
-	}
 	if g.panel != nil {
 		presentations++
 	}
@@ -180,7 +169,7 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		presentations++
 	}
 	if presentations != 1 {
-		allErrs = append(allErrs, errors.New("specify exactly one of View, Panel, or RenderedCanvas"))
+		allErrs = append(allErrs, errors.New("specify exactly one of Panel or RenderedCanvas"))
 	}
 
 	// Validate canvas_api if set.
@@ -733,14 +722,11 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 
 	// Compile presentation.
 	var panelDef *PanelDefinition
-	if g.view != nil {
-		allErrs = append(allErrs, checkViewNode("view", *g.view, viewVars, baseNativeTypes, allowedFuncs, stateFields, constantFields, hasCanvas, false, 0)...)
-	}
 	if g.renderedCanvas != nil {
 		if g.renderedCanvas.Kind != "svg" || g.renderedCanvas.Repeat != nil {
 			allErrs = append(allErrs, errors.New("rendered_canvas requires a single, non-repeating svg root"))
 		}
-		allErrs = append(allErrs, checkViewNode("rendered_canvas", *g.renderedCanvas, viewVars, baseNativeTypes, allowedFuncs, stateFields, constantFields, hasCanvas, true, 0)...)
+		allErrs = append(allErrs, checkViewNode("rendered_canvas", *g.renderedCanvas, viewVars, baseNativeTypes, allowedFuncs, stateFields, constantFields, hasCanvas, 0)...)
 	}
 	if g.panel != nil {
 		resolvedParams := make(map[string]string, len(g.panel.parameters)+len(g.panel.paramFns))
@@ -835,7 +821,6 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		Derived:        resolvedDerived,
 		Invariants:     resolvedInvariants,
 		Transitions:    transitions,
-		View:           g.view,
 		Panel:          panelDef,
 		RenderedCanvas: g.renderedCanvas,
 	}
@@ -884,22 +869,14 @@ func checkViewNode(
 	stateFields map[string]bool,
 	constantFields map[string]bool,
 	hasCanvas bool,
-	canvasScene bool,
 	depth int,
 ) []error {
 	var errs []error
 	if depth > MaxViewDepth {
 		return []error{fmt.Errorf("%s: view nesting depth exceeds %d", path, MaxViewDepth)}
 	}
-	if canvasScene {
-		if !allowedCanvasSceneKinds[node.Kind] {
-			errs = append(errs, fmt.Errorf("%s: unsupported rendered_canvas node kind %q", path, node.Kind))
-		}
-		if node.Action != nil {
-			errs = append(errs, fmt.Errorf("%s: rendered_canvas nodes cannot declare actions", path))
-		}
-	} else if !allowedViewKinds[node.Kind] {
-		errs = append(errs, fmt.Errorf("%s: unsupported view node kind %q", path, node.Kind))
+	if !allowedCanvasSceneKinds[node.Kind] {
+		errs = append(errs, fmt.Errorf("%s: unsupported rendered_canvas node kind %q", path, node.Kind))
 	}
 	if len(node.Props) > MaxViewProps {
 		errs = append(errs, fmt.Errorf("%s: too many props (%d, max %d)", path, len(node.Props), MaxViewProps))
@@ -946,12 +923,9 @@ func checkViewNode(
 			errs = append(errs, err)
 		}
 	}
-	if node.Action != nil {
-		errs = append(errs, checkViewAction(path+".action", *node.Action, nodeScope)...)
-	}
 	for i, child := range node.Children {
 		childPath := fmt.Sprintf("%s.children[%d]", path, i)
-		errs = append(errs, checkViewNode(childPath, child, nodeVars, nativeTypes, allowedFuncs, stateFields, constantFields, hasCanvas, canvasScene, depth+1)...)
+		errs = append(errs, checkViewNode(childPath, child, nodeVars, nativeTypes, allowedFuncs, stateFields, constantFields, hasCanvas, depth+1)...)
 	}
 	return errs
 }

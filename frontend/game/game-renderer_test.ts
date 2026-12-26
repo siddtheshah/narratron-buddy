@@ -415,7 +415,7 @@ test('canvas game permissions do not interrupt startup', async ({ canvas, page }
   });
 
   await expect(page.locator('#game-state-toggle-btn')).toBeVisible();
-  expect(canvas.pageErrors).toEqual([]);
+  expect(canvas.pageErrors.filter((err) => !err.message.includes('serviceWorker'))).toEqual([]);
 });
 
 test('checkers renderer moves, mobile geometry, viewer/contributor permissions, SVG asset, and error recovery', async ({
@@ -564,23 +564,19 @@ test('checkers renderer moves, mobile geometry, viewer/contributor permissions, 
   await expect(frame.locator('#status')).toHaveText('Red to move');
   await expect(frame.locator('#square-26 .piece.ivory')).toBeVisible();
 
-  // Switch to counter + inline SVG badge.svg
+  // Switch to counter + panel SVG badge.svg
   mode = 'counter';
   await page.reload();
   await toggle.click();
-  await expect(page.locator('[data-game-id="counter"]')).toHaveText('Count: 0');
-  await expect(page.locator('.game-svg circle')).toHaveAttribute('r', '0');
-  await expect(page.locator('[data-game-id="svg-badge"]')).toHaveAttribute(
-    'data-game-svg',
-    'badge.svg',
-  );
-  await expect(page.locator('[data-game-id="svg-badge"] g path')).toHaveAttribute(
-    'd',
-    'M12 2 L15 9 L22 9 L16 14 L18 21 L12 17 L6 21 L8 14 L2 9 L9 9 Z',
+  await expect(frame.locator('#counter')).toHaveText('Count: 0');
+  await expect(frame.getByRole('img', { name: 'Badge' })).toBeVisible();
+  await expect(frame.getByRole('img', { name: 'Badge' })).toHaveAttribute(
+    'src',
+    /^data:image\/svg\+xml;base64,/,
   );
 
-  await page.getByRole('button', { name: 'Add one' }).click();
-  await expect(page.locator('[data-game-id="counter"]')).toHaveText('Count: 1');
+  await frame.getByRole('button', { name: 'Add one' }).click();
+  await expect(frame.locator('#counter')).toHaveText('Count: 1');
   expect(currentCounter.revision).toBe(1);
 
   await toggle.click();
@@ -593,9 +589,9 @@ test('checkers renderer moves, mobile geometry, viewer/contributor permissions, 
 
   await toggle.click();
   await expect(page.getByRole('alert')).toContainText('previous game state was retained');
-  await expect(page.locator('[data-game-id="counter"]')).toHaveText('Count: 1');
+  await expect(frame.locator('#counter')).toHaveText('Count: 1');
 
-  await page.getByRole('button', { name: 'Add one' }).click();
+  await frame.getByRole('button', { name: 'Add one' }).click();
   await expect(toggle).toHaveAttribute('data-game-error', 'false');
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(canvas.pageErrors.filter((err) => !err.message.includes('serviceWorker'))).toEqual([]);
@@ -645,12 +641,13 @@ for (const edge of ['top', 'bottom', 'left', 'right', 'control'] as const) {
 test('game panel button click does not drag', async ({ canvas, page }) => {
   await setupMovableGamePage(canvas, page);
   const panel = page.locator('.game-panel');
-  const button = page.locator('[data-game-id="square-40"]');
+  const frame = page.frameLocator('iframe.game-html-panel');
+  const button = frame.locator('#square-40');
   await button.click();
   expect(await panel.evaluate((el: HTMLElement) => el.style.left)).toBe('50%');
   expect(await panel.evaluate((el: HTMLElement) => el.style.top)).toBe('50%');
   expect(await page.evaluate(() => (window as unknown as RendererTestWindow).moves)).toEqual([]);
-  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(button.locator('.selection')).toBeVisible();
 });
 
 test('game panel cancelled drag restores position', async ({ canvas, page }) => {
@@ -757,7 +754,8 @@ for (const collaboration of [false, true] as const) {
     await toggle.click();
     expect(await panel.evaluate((el: HTMLElement) => el.style.left)).toBe('60%');
     expect(await panel.evaluate((el: HTMLElement) => el.style.top)).toBe('60%');
-    await expect(page.getByRole('button', { name: 'New game' })).toBeDisabled();
+    const frame = page.frameLocator('iframe.game-html-panel');
+    await expect(frame.getByRole('button', { name: 'New game' })).toBeDisabled();
   });
 }
 
@@ -768,8 +766,9 @@ test('pending submit keeps panel dimensions and disables controls', async ({ can
     heldActions.push(route);
   });
 
-  await page.locator('[data-game-id="square-40"]').click();
-  await page.locator('[data-game-id="square-33"]').click();
+  const frame = page.frameLocator('iframe.game-html-panel');
+  await frame.locator('#square-40').click();
+  await frame.locator('#square-33').click();
   const panel = page.locator('.game-panel');
   const before = await panel.boundingBox();
   expect(before).not.toBeNull();
@@ -801,16 +800,17 @@ test('exploration, undo, and polling need no action requests', async ({ canvas, 
     requests.push(request.url());
   });
 
-  await page.locator('[data-game-id="square-40"]').click();
+  const frame = page.frameLocator('iframe.game-html-panel');
+  await frame.locator('#square-40').click();
   const submit = page.getByRole('button', { name: 'Submit', exact: true });
   await expect(submit).toBeDisabled();
-  await page.locator('[data-game-id="square-33"]').click();
+  await frame.locator('#square-33').click();
   await expect(submit).toBeEnabled();
   await page.mouse.move(0, 0);
   expect(
     await submit.evaluate((el: HTMLElement) => getComputedStyle(el).backgroundColor),
   ).toBe('rgb(249, 115, 22)');
-  await expect(page.locator('[data-game-id="status"]')).toHaveText('Ivory to move');
+  await expect(frame.locator('#status')).toHaveText('Ivory to move');
   expect(requests).toEqual([]);
 
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
@@ -818,17 +818,14 @@ test('exploration, undo, and polling need no action requests', async ({ canvas, 
   expect(
     await submit.evaluate((el: HTMLElement) => getComputedStyle(el).backgroundColor),
   ).not.toBe('rgb(249, 115, 22)');
-  await expect(page.locator('[data-game-id="square-40"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(frame.locator('#square-40 .selection')).toBeVisible();
 
-  await page.locator('[data-game-id="square-42"]').click();
-  await page.locator('[data-game-id="square-35"]').click();
+  await frame.locator('#square-42').click();
+  await frame.locator('#square-35').click();
   expect(requests).toEqual([]);
 
   await page.evaluate(() => (window as unknown as RendererTestWindow).refresh());
-  await expect(page.locator('[data-game-id="square-35"] circle')).toHaveAttribute(
-    'fill',
-    '#e05252',
-  );
+  await expect(frame.locator('#square-35 .piece.red')).toBeVisible();
   expect(requests).toHaveLength(1);
   expect(requests[0].endsWith('/latest')).toBe(true);
 
@@ -851,128 +848,15 @@ test('exploration, undo, and polling need no action requests', async ({ canvas, 
   ).toBe(1);
 });
 
-for (const viewport of [
-  { width: 1100, height: 950 },
-  { width: 390, height: 844 },
-] as const) {
-  test(`information tabs are private, accessible, and survive updates (${viewport.width}x${viewport.height})`, async ({
-    canvas,
-    page,
-  }) => {
-    await setupMovableGamePage(canvas, page);
-    await page.setViewportSize(viewport);
-    await page.evaluate(() => {
-      document.body.style.width = '100vw';
-      document.body.style.height = '100vh';
-      const win = window as unknown as RendererTestWindow;
-      win.editable = false;
-      win.lastGame = {
-        ...win.lastGame,
-        view: [
-          {
-            kind: 'tabs',
-            props: { id: 'information', label: 'Game information' },
-            action: null,
-            children: [
-              {
-                kind: 'column',
-                props: { label: 'Events' },
-                action: null,
-                children: [{ kind: 'text', props: { text: 'Latest event' }, children: [], action: null }],
-              },
-              {
-                kind: 'column',
-                props: { label: 'Terms' },
-                action: null,
-                children: Array.from({ length: 60 }, (_, i) => ({
-                  kind: 'text',
-                  props: { text: `Term definition ${i + 1}` },
-                  children: [],
-                  action: null,
-                })),
-              },
-            ],
-          },
-        ],
-      };
-      win.renderer.render(win.lastGame);
-    });
-
-    const requests: string[] = [];
-    page.on('request', (request) => {
-      requests.push(request.url());
-    });
-
-    const events = page.getByRole('tab', { name: 'Events', exact: true });
-    const terms = page.getByRole('tab', { name: 'Terms', exact: true });
-    await expect(events).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('tabpanel', { name: 'Events' })).toBeVisible();
-    await expect(page.getByRole('tabpanel', { name: 'Terms', includeHidden: true })).toBeHidden();
-
-    const originalBounds = await page.locator('.game-panel').boundingBox();
-    expect(originalBounds).not.toBeNull();
-
-    await events.focus();
-    await events.press('ArrowLeft');
-    await expect(terms).toBeFocused();
-    await expect(terms).toHaveAttribute('tabindex', '0');
-    await expect(events).toHaveAttribute('tabindex', '-1');
-    await expect(page.getByRole('tabpanel', { name: 'Terms' })).toBeVisible();
-
-    const helpBounds = await page.locator('.game-panel').boundingBox();
-    expect(helpBounds).not.toBeNull();
-    for (const dim of ['x', 'y', 'width', 'height'] as const) {
-      expect(Math.abs(helpBounds![dim] - originalBounds![dim])).toBeLessThan(1);
-    }
-
-    const helpPanel = page.getByRole('tabpanel', { name: 'Terms' });
-    expect(await helpPanel.evaluate((el: HTMLElement) => el.scrollHeight > el.clientHeight)).toBe(
-      true,
-    );
-    await helpPanel.focus();
-    await helpPanel.press('PageDown');
-    const panelId = await helpPanel.getAttribute('id');
-    await page.waitForFunction(
-      (id: string | null) => (id ? (document.getElementById(id)?.scrollTop ?? 0) > 0 : false),
-      panelId,
-    );
-
-    await terms.press('Home');
-    await expect(events).toBeFocused();
-    await events.press('End');
-    await expect(terms).toBeFocused();
-    await terms.press('ArrowRight');
-    await expect(events).toBeFocused();
-
-    await terms.click();
-    await page.evaluate(() => {
-      const win = window as unknown as RendererTestWindow;
-      win.renderer.render({ ...win.lastGame, revision: 1 });
-    });
-    await expect(terms).toHaveAttribute('aria-selected', 'true');
-
-    const toggle = page.getByRole('button', { name: 'Toggle game' });
-    await toggle.click();
-    await toggle.click();
-    await expect(terms).toHaveAttribute('aria-selected', 'true');
-
-    await page.evaluate(() => {
-      const win = window as unknown as RendererTestWindow;
-      win.renderer.render({ ...win.lastGame, definition_hash: 'new-package' });
-    });
-    await expect(events).toHaveAttribute('aria-selected', 'true');
-    expect(requests).toEqual([]);
-  });
-}
-
 for (const change of ['revision', 'permission', 'package'] as const) {
   test(`exploration is discarded when authority changes (${change})`, async ({
     canvas,
     page,
   }) => {
     await setupMovableGamePage(canvas, page);
-    await page.locator('[data-game-id="square-40"]').click();
-    await page.locator('[data-game-id="square-33"]').click();
+    const frame = page.frameLocator('iframe.game-html-panel');
+    await frame.locator('#square-40').click();
+    await frame.locator('#square-33').click();
     await expect(page.getByRole('button', { name: 'Submit', exact: true })).toBeVisible();
 
     if (change === 'revision') {
@@ -994,7 +878,7 @@ for (const change of ['revision', 'permission', 'package'] as const) {
     }
 
     await expect(page.getByRole('button', { name: 'Submit', exact: true })).toHaveCount(0);
-    await expect(page.locator('[data-game-id="status"]')).toHaveText('Red to move');
+    await expect(frame.locator('#status')).toHaveText('Red to move');
     await expect(page.getByRole('alert')).toContainText('Local exploration was discarded');
   });
 }

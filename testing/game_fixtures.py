@@ -1,5 +1,4 @@
 """Small non-board game used to exercise the generic game contracts."""
-import json
 from pathlib import Path
 from shutil import copytree
 from typing import Literal
@@ -19,14 +18,10 @@ def make_example_canvas(tmp_path: Path) -> CanvasStateManager:
 
 
 def make_preview_checkers_game(tmp_path: Path) -> GameState:
-    """Keep legacy local-preview coverage separate from the canvas-enabled example."""
+    """Checkers local-preview fixture backed by panel.html without canvas_api."""
     source = Path("adventures/example_adventure/game/game.json")
     definition = GameDefinition.model_validate_json(game_source_json(source.read_bytes(), source.name))
-    # Freeze the structured layout for legacy renderer/local-preview coverage.
-    view_source = Path("testing/testdata/checkers_view.yaml")
-    view_data = game_source_json(view_source.read_bytes(), "game.yaml")
-    data = definition.model_dump(mode="json", exclude={"panel", "view"})
-    data["view"] = json.loads(view_data)["view"]
+    data = definition.model_dump(mode="json")
     data["local_preview"] = True
     definition = GameDefinition.model_validate(data)
     definition.canvas_api = None
@@ -34,6 +29,7 @@ def make_preview_checkers_game(tmp_path: Path) -> GameState:
         transition.canvas_effects = None
     game_dir = tmp_path / "game"
     game_dir.mkdir(parents=True, exist_ok=True)
+    (game_dir / "panel.html").write_bytes(source.with_name("panel.html").read_bytes())
     (game_dir / "crest.svg").write_bytes(source.with_name("crest.svg").read_bytes())
     return make_game(tmp_path, definition)
 
@@ -48,18 +44,23 @@ def counter_definition() -> GameDefinition:
             'add': {'parameters': {'type': 'object', 'properties': {'amount': {'type': 'integer', 'minimum': 1, 'maximum': 10}}, 'required': ['amount'], 'additionalProperties': False}, 'guard': 'state.count + action.amount <= 10', 'result': '{"count": state.count + action.amount}'},
             'clear': {'parameters': {'type': 'object', 'additionalProperties': False}, 'result': 'initial'},
         },
-        'view': {'kind': 'column', 'children': [
-            {'kind': 'text', 'props': {'text': '"Count: " + string(state.count)', 'id': '"counter"'}},
-            {'kind': 'button', 'props': {'text': '"Add one"', 'disabled': 'state.count >= 10'}, 'action': {'name': '"add"', 'arguments': '{"amount": 1}'}},
-            {'kind': 'svg', 'props': {'viewBox': '"0 0 10 10"'}, 'children': [{'kind': 'circle', 'props': {'cx': '5', 'cy': '5', 'r': 'state.count / 2', 'fill': '"#67e8f9"'}}]},
-        ]},
+        'panel': {
+            'parameters': {
+                'text': '"Count: " + string(state.count)',
+                'count': 'state.count',
+                'doubled': 'doubled',
+                'full': 'state.count >= 10',
+            },
+            'actions': {
+                'increment': {'name': '"add"', 'arguments': '{"amount": 1}'},
+            },
+        },
     })
 
 
 def panel_definition() -> GameDefinition:
     """Counter with CEL parameters and a passive authored HTML panel."""
     data = counter_definition().model_dump(mode="json")
-    data.pop("view")
     data["panel"] = {
         "parameters": {"count": "state.count", "doubled": "doubled", "full": "state.count >= 10"},
         "actions": {"increment": {"name": '"add"', "arguments": '{"amount": 1}'}},
@@ -131,9 +132,10 @@ def exchange_definition() -> GameDefinition:
                 'result': 'settle(state, state.player_done, true)',
             },
         },
-        'view': {'kind': 'column', 'children': [
-            {'kind': 'text', 'props': {'text': '"Trades: " + string(state.trades)'}},
-        ]},
+        'panel': {
+            'parameters': {'trades': '"Trades: " + string(state.trades)'},
+            'actions': {},
+        },
     })
 
 
@@ -144,5 +146,12 @@ def make_game(
     backend: Literal["auto", "go", "python"] = "auto",
 ) -> GameState:
     (directory / 'game').mkdir(parents=True, exist_ok=True)
-    (directory / 'game/game.json').write_text((definition or counter_definition()).model_dump_json(), encoding='utf-8')
+    resolved = definition or counter_definition()
+    (directory / 'game/game.json').write_text(resolved.model_dump_json(), encoding='utf-8')
+    panel_path = directory / 'game/panel.html'
+    if resolved.panel is not None and not panel_path.exists():
+        panel_path.write_text(
+            '<p data-panel-text="text"></p><button data-panel-action="increment" data-panel-disabled="full">Add one</button>',
+            encoding='utf-8',
+        )
     return GameState(directory, Mock(), Mock(), backend=backend)

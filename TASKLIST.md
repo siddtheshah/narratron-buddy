@@ -20,7 +20,7 @@ Keep `panel.html` 100% passive (zero authored JavaScript, sandboxed iframe, stri
   - `pantheon-of-hearts` (10 repeats, 8 actions, form/input, tabs, dynamic SVG icons)
   - `peaks-of-tianmu` (17 repeats incl. nested tool/elixir choices, 14 actions, 2 dynamic inline SVGs, tabs)
   - `wacky-chess` (13 repeats, 6 view actions over board squares + game controls, dynamic SVG pieces, tabs)
-- [ ] [Claimed: Antigravity | Deadline: 2026-12-26T20:35:32Z] Deprecate and remove `view` from `gamesdk`, `game_engine`, and the frontend once all 5 adventures are migrated.
+- [x] [Completed: Antigravity] Deprecate and remove `view` from `gamesdk`, `game_engine`, and the frontend once all 5 adventures are migrated.
   - Note: `rendered_canvas` (`jewels-of-the-enigmatic-sea`, `games/canvas_scene_demo`) shares `ViewNode` in `gamesdk` and remains separate.
 
 ## Auth, Security & Monetization

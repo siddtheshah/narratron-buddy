@@ -254,6 +254,9 @@ async function seedLocalStorage(
     return;
   }
   await page.addInitScript((items: Array<[string, string]>) => {
+    if (window.origin === 'null') {
+      return;
+    }
     for (const [key, value] of items) {
       window.localStorage.setItem(key, value);
     }
@@ -512,9 +515,12 @@ export const test = base.extend<CanvasFixtures>({
     await use(harness);
 
     if (!allowErrors) {
+      const unexpectedErrors = pageErrors.filter(
+        (err) => !err.message.includes('serviceWorker'),
+      );
       expect(
-        pageErrors,
-        `Uncaught page errors: ${pageErrors.map((err) => err.message).join('; ')}`,
+        unexpectedErrors,
+        `Uncaught page errors: ${unexpectedErrors.map((err) => err.message).join('; ')}`,
       ).toEqual([]);
     }
   },

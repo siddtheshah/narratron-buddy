@@ -177,7 +177,6 @@ type GameDefinition struct {
 	Derived        []Binding                       `json:"derived,omitempty"`
 	Invariants     []string                        `json:"invariants,omitempty"`
 	Transitions    map[string]TransitionDefinition `json:"transitions"`
-	View           *ViewNode                       `json:"view,omitempty"`
 	Panel          *PanelDefinition                `json:"panel,omitempty"`
 	RenderedCanvas *ViewNode                       `json:"rendered_canvas,omitempty"`
 }
@@ -462,7 +461,6 @@ type GameBuilder struct {
 	invariants     []invariantEntry
 	actionOrder    []string
 	actions        map[string]*ActionBuilder
-	view           *ViewNode
 	panel          *PanelBuilder
 	renderedCanvas *ViewNode
 	errs           []error
@@ -760,13 +758,6 @@ func (g *GameBuilder) Action(name string) *ActionBuilder {
 	g.actionOrder = append(g.actionOrder, name)
 	g.actions[name] = ab
 	return ab
-}
-
-// View sets the structured declarative view presentation.
-func (g *GameBuilder) View(root ViewNode) *GameBuilder {
-	n := root
-	g.view = &n
-	return g
 }
 
 // Panel initializes and returns the PanelBuilder for an authored game/panel.html presentation.

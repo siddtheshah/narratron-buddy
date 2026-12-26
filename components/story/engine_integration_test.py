@@ -629,6 +629,8 @@ class StoryEngineIntegrationHarness:
                 game_definition.model_dump_json(),
                 encoding="utf-8",
             )
+            if game_definition.panel is not None:
+                (game_dir / "panel.html").write_text('<p data-panel-text="trades"></p>', encoding="utf-8")
 
         return theater
 

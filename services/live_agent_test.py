@@ -123,6 +123,8 @@ class TestCreateAgent(unittest.TestCase):
                     game_dir.mkdir(parents=True)
                     content = exchange_definition().model_dump_json() if package == "valid" else "invalid game"
                     (game_dir / "game.yaml").write_text(content, encoding="utf-8")
+                    if package == "valid":
+                        (game_dir / "panel.html").write_text('<p data-panel-text="trades"></p>', encoding="utf-8")
                 canvas = CanvasStateManager(theater)
                 bundle = create_tool_bundle_for_session(theater, music_catalog=self.music_catalog, sound_effects_catalog=self.sound_effects_catalog, decision_provider=self.decision_provider, canvas_manager=canvas)
                 names = {tool.name for tool in bundle.tools}

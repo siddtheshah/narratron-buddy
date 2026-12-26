@@ -70,14 +70,13 @@ func NewViewAction(actionName string, argsExpr string, opts ...ViewActionOpt) Vi
 	return va
 }
 
-// ViewNode represents a structured view or rendered_canvas node.
+// ViewNode represents a rendered_canvas SVG scene node.
 type ViewNode struct {
 	Kind     string            `json:"kind"`
 	Props    map[string]string `json:"props,omitempty"`
 	Repeat   *string           `json:"repeat,omitempty"`
 	Binding  string            `json:"binding,omitempty"`
 	Children []ViewNode        `json:"children,omitempty"`
-	Action   *ViewAction       `json:"action,omitempty"`
 }
 
 // Node creates a ViewNode of the given kind.
@@ -87,32 +86,6 @@ func Node(kind string, children ...ViewNode) ViewNode {
 		Children: children,
 	}
 }
-
-// Column creates a "column" layout ViewNode.
-func Column(children ...ViewNode) ViewNode { return Node("column", children...) }
-
-// Row creates a "row" layout ViewNode.
-func Row(children ...ViewNode) ViewNode { return Node("row", children...) }
-
-// Grid creates a "grid" layout ViewNode with a CEL columns expression.
-func Grid(columnsExpr string, children ...ViewNode) ViewNode {
-	return Node("grid", children...).Prop("columns", columnsExpr)
-}
-
-// Tabs creates a "tabs" ViewNode.
-func Tabs(children ...ViewNode) ViewNode { return Node("tabs", children...) }
-
-// Text creates a "text" ViewNode with a CEL text expression.
-func Text(textExpr string) ViewNode { return Node("text").Prop("text", textExpr) }
-
-// Button creates a "button" ViewNode with a CEL text expression.
-func Button(textExpr string) ViewNode { return Node("button").Prop("text", textExpr) }
-
-// Form creates a "form" ViewNode.
-func Form(children ...ViewNode) ViewNode { return Node("form", children...) }
-
-// Input creates an "input" ViewNode with a literal field name.
-func Input(name string) ViewNode { return Node("input").Prop("name", Lit(name)) }
 
 // SVG creates an "svg" ViewNode.
 func SVG(viewBox string, children ...ViewNode) ViewNode {
@@ -153,13 +126,6 @@ func (n ViewNode) RepeatOver(expr string, binding ...string) ViewNode {
 	if len(binding) > 0 && binding[0] != "" {
 		n.Binding = binding[0]
 	}
-	return n
-}
-
-// OnAction attaches a ViewAction to the ViewNode.
-func (n ViewNode) OnAction(action ViewAction) ViewNode {
-	a := action
-	n.Action = &a
 	return n
 }
 

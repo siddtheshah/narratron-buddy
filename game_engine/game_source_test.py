@@ -23,6 +23,7 @@ def test_yaml_comments_and_multiline_rules_play_and_restore(tmp_path: Path, file
     directory = tmp_path / "game"
     directory.mkdir()
     (directory / filename).write_text("# A counter anyone can edit\n" + source, encoding="utf-8")
+    (directory / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     game = GameState(tmp_path, Mock(), Mock())
     assert game.error == ""
     game.act(GameAction(name="add", arguments={"amount": 3}, revision=0))

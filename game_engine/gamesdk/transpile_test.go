@@ -145,7 +145,7 @@ func TestNativeTypesDeepStaticChecking(t *testing.T) {
 	g.Action("bad").
 		Guard(`state.stats.hpx > 0`).
 		ResetToInitial()
-	g.View(Text(`state.phase`))
+	g.Panel().Param("phase", `state.phase`)
 
 	_, err := g.Compile()
 	if err == nil {
@@ -168,7 +168,7 @@ func TestNativeTypesTypeMismatchCaught(t *testing.T) {
 	g.Action("bad").
 		Guard(`state.stats.hp == "high"`).
 		ResetToInitial()
-	g.View(Text(`state.phase`))
+	g.Panel().Param("phase", `state.phase`)
 
 	_, err := g.Compile()
 	if err == nil {
@@ -183,7 +183,7 @@ func TestTranspilerRejectsForLoopWithHelpfulMessage(t *testing.T) {
 	g := NewGame().
 		StateStruct(sampleState{Phase: "lobby", Round: 1, Items: []int{}, Stats: nestedStats{HP: 100}})
 	g.Action("bad").ResultFn(badForLoopResult)
-	g.View(Text(`state.phase`))
+	g.Panel().Param("phase", `state.phase`)
 
 	_, err := g.Compile()
 	if err == nil {
@@ -216,7 +216,7 @@ func TestOmitemptyAndHasField(t *testing.T) {
 	g.Action("check").
 		GuardFn(func(s optionalState) bool { return HasField(s.Trait, "stars") && *s.Trait.Stars > 0 }).
 		ResetToInitial()
-	g.View(Text(`state.trait.name`))
+	g.Panel().Param("trait_name", `state.trait.name`)
 
 	compiled, err := g.Compile()
 	if err != nil {
@@ -249,7 +249,7 @@ func TestNativeStructAndMapLiteralInteroperate(t *testing.T) {
 			s.Items = append(s.Items, optionalTrait{Name: "c"})
 			return s
 		})
-	g.View(Text(`"ok"`))
+	g.Panel().Param("ok", `"ok"`)
 
 	if _, err := g.Compile(); err != nil {
 		t.Fatalf("expected native struct + map literal ternary and list concat to compile, got: %v", err)
@@ -331,7 +331,7 @@ func TestSchemaOverridesAndCompositeLitOmitempty(t *testing.T) {
 	g.Action("has_square").
 		GuardFn(func(s unionState) bool { return s.Payload.Square != nil }).
 		ResetToInitial()
-	g.View(Text(`"ok"`))
+	g.Panel().Param("ok", `"ok"`)
 
 	compiled, err := g.Compile()
 	if err != nil {

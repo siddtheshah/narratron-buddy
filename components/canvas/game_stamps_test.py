@@ -12,7 +12,7 @@ from components.canvas.canvas_state_manager import CanvasStateManager
 from components.canvas.game_stamps import stage_stamps
 from components.theater_manager import TheaterManager
 from game_engine.canvas_contract import CanvasAPI
-from game_engine.game_runtime import GameAction, ViewNode
+from game_engine.game_runtime import GameAction, PanelDefinition
 from game_engine.game_state import UnauthorizedGameAction
 from game_engine.go_cel import find_go_worker_executable
 from testing.game_fixtures import counter_definition
@@ -23,11 +23,12 @@ def canvas(tmp_path: Path) -> CanvasStateManager:
     theater = TheaterManager(tmp_path).theater("stage")
     definition = counter_definition()
     definition.canvas_api = CanvasAPI(version=1, effects=["put_stamp", "remove_stamp"])
-    definition.view = ViewNode(kind="text", props={"text": "string(size(canvas.stamps))"})
+    definition.panel = PanelDefinition(parameters={"text": "string(size(canvas.stamps))"})
     definition.transitions["add"].canvas_effects = '[{"op":"put_stamp","target":{"page_id":canvas.page.id},"key":"reward","asset_id":"stamp:reward","center":{"x":5000,"y":5000},"width":1000,"rotation":0,"draggable":false}]'
     game_dir = theater.directory() / "game"
     game_dir.mkdir(parents=True, exist_ok=True)
     (game_dir / "game.json").write_text(definition.model_dump_json(), encoding="utf-8")
+    (game_dir / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     stamps = theater.directory() / "stamps"
     stamps.mkdir()
     Image.new("RGBA", (200, 100), "gold").save(stamps / "reward.png")

@@ -25,10 +25,12 @@ def test_browser_rules_are_opt_in_and_exclude_model_instructions() -> None:
 def test_unsupported_browser_expression_preserves_server_rendering(tmp_path: Path) -> None:
     definition = counter_definition()
     definition.local_preview = True
-    definition.view.props['opacity'] = '0.5'
+    assert definition.panel is not None
+    definition.panel.parameters['opacity'] = '0.5'
     directory = tmp_path / 'game'
     directory.mkdir()
     (directory / 'game.json').write_text(definition.model_dump_json(), encoding='utf-8')
+    (directory / 'panel.html').write_text('<p data-panel-text="label"></p>', encoding='utf-8')
     game = GameState(tmp_path, Mock(), Mock())
     assert game.error == ''
     assert 'client' not in game.payload()
@@ -47,6 +49,7 @@ def test_random_rules_use_server_rendering(tmp_path: Path, helper: bool) -> None
     directory = tmp_path / 'game'
     directory.mkdir()
     (directory / 'game.json').write_text(definition.model_dump_json(), encoding='utf-8')
+    (directory / 'panel.html').write_text('<p data-panel-text="label"></p>', encoding='utf-8')
     game = GameState(tmp_path, Mock(), Mock())
     assert game.error == ''
     assert 'client' not in game.payload()

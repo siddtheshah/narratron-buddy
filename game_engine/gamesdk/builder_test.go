@@ -15,14 +15,9 @@ func minimalCounterGame() *GameBuilder {
 		PatchResult(map[string]string{
 			"count": `state.count + 1`,
 		})
-	g.View(
-		Column(
-			Text(`"Count: " + string(state.count)`),
-			Button(Lit("Add one")).
-				Prop("disabled", `state.count >= 10`).
-				OnAction(NewViewAction("increment", "{}")),
-		),
-	)
+	g.Panel().
+		Param("count", `state.count`).
+		Action("increment", "increment", "{}", WithActionPermission("contributor"))
 	return g
 }
 
@@ -72,7 +67,7 @@ func TestPatchResultCopiesUnchangedFields(t *testing.T) {
 	g.StateString("b", "hello", MaxLen(20))
 	g.StateBool("c", false)
 	g.Action("bump").PatchResult(map[string]string{"a": "state.a + 1"})
-	g.View(Text(`state.b`))
+	g.Panel().Param("b", `state.b`)
 
 	compiled, err := g.Compile()
 	if err != nil {
@@ -236,7 +231,7 @@ func TestCompileCatchesErrors(t *testing.T) {
 				g := NewGame()
 				g.StateField("x", 0, Schema{"$ref": "#/defs/foo"})
 				g.Action("noop").ResetToInitial()
-				g.View(Text(`"hi"`))
+				g.Panel().Param("hi", `"hi"`)
 				return g
 			},
 			wantSub: `cannot contain "$ref" references`,
@@ -245,10 +240,10 @@ func TestCompileCatchesErrors(t *testing.T) {
 			name: "multiple presentations rejected",
 			build: func() *GameBuilder {
 				g := minimalCounterGame()
-				g.Panel().Param("count", "state.count")
+				g.RenderedCanvas(SVG("0 0 10 10"))
 				return g
 			},
-			wantSub: "specify exactly one of View, Panel, or RenderedCanvas",
+			wantSub: "specify exactly one of Panel or RenderedCanvas",
 		},
 	}
 

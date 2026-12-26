@@ -1,5 +1,6 @@
 import { expect, test } from '../testing/canvas_fixtures';
 import { loadGameSnapshots } from '../testing/game_fixtures';
+import type { GameRecord } from './game-runtime.js';
 import type { GamePayload, GameRenderer } from './game-renderer.js';
 
 type GamePanelModule = typeof import('./game-panel.js');
@@ -637,7 +638,7 @@ test('panel repeat preserves focus/DOM identity, enforces cap, binds args, and u
 
   const makePayload = (
     revision: number,
-    items: Array<Record<string, unknown>>,
+    items: GameRecord[],
     meterW: number,
     meterFill: string,
     manyCount: number,
@@ -661,11 +662,13 @@ test('panel repeat preserves focus/DOM identity, enforces cap, binds args, and u
           {
             kind: 'button',
             props: { id: 'pick_item' },
+            children: [],
             action: { name: 'add', arguments: { amount: 1 }, confirmation: '', permission: 'orator' },
           },
           {
             kind: 'button',
             props: { id: 'disabled_item' },
+            children: [],
             action: { name: 'missing', arguments: {}, confirmation: '', permission: 'orator' },
           },
         ],
@@ -863,6 +866,7 @@ test('panel repeat handles key collisions, SVG hidden, and 16-key arg override',
           {
             kind: 'button',
             props: { id: 'pick' },
+            children: [],
             action: { name: 'add', arguments: {}, confirmation: '', permission: 'orator' },
           },
         ],

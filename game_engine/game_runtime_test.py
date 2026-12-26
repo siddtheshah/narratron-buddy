@@ -182,7 +182,7 @@ def test_only_resource_failures_are_retried() -> None:
 def test_package_initial_preparation_can_recover() -> None:
     with patch("game_engine.game_runtime.Budget", side_effect=partial(Budget, remaining=0)):
         program = validate_game_package(counter_definition().model_dump_json().encode())
-    assert program.initial_view[0]["children"][0]["props"]["text"] == "Count: 0"
+    assert program.initial_view[0]["props"]["text"] == "Count: 0"
 
 
 def test_recovery_uses_larger_step_and_time_budgets() -> None:

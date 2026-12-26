@@ -19,11 +19,11 @@ In the bundled Tic-Tac-Toe, the rules track a nine-cell board, the current turn,
 
 - For a reusable game, work in `games/<slug>/` with `metadata.json` and `game/game.yaml`. For a game tied to a specific adventure or theater, work in that package's `game/` directory. Keep one declaration there (`game.yaml`, `game.yml`, or `game.json`).
 - Start with the [package contract](../../site_docs/game_packages.md) and [Tic-Tac-Toe](../../games/example_game/README.md). Use the [example adventure's Checkers](../../adventures/example_adventure/game/game.json) for piece selection and passing turns to Narratron.
-- Read the [HTML panel contract](../../site_docs/game_html_panels.md) for a custom `game/panel.html` and the [canvas interface](../../site_docs/game_canvas_interface.md) for actions that read or write the shared canvas. Use the declarative view for ordinary controls. Authored HTML uses the runtime's bindings and actions.
+- Read the [HTML panel contract](../../site_docs/game_html_panels.md) for a custom `game/panel.html` and the [canvas interface](../../site_docs/game_canvas_interface.md) for actions that read or write the shared canvas. Games declare either `panel` (paired with passive `game/panel.html`) or `rendered_canvas` (SVG scene). Authored HTML uses the runtime's declarative `data-panel-*` bindings and actions.
 
 ## Build a playable turn
 
-Implement and check one complete turn before adding polish. Enforce turn ownership, move legality, and any required acceptance in CEL guards, with invariants for conditions that must hold in every committed state. Each transition returns the complete next state. Keep model instructions and `model_state` useful for choosing among available Narratron actions. Quote CEL expressions in view props, including literal strings such as `text: '"Play"'`.
+Implement and check one complete turn before adding polish. Enforce turn ownership, move legality, and any required acceptance in CEL guards, with invariants for conditions that must hold in every committed state. Each transition returns the complete next state. Keep model instructions and `model_state` useful for choosing among available Narratron actions. Prefer Go `gamesdk` definitions using `ParamFn`, `ActionFn`, and `ActionExprFn` instead of raw CEL strings.
 
 Use non-triggering actions for selection and exploration. With `local_preview: true`, test the draft and its Undo, Discard, or Submit path where present. Check that other viewers see only committed state. Keep reset and game-over behavior in the game declaration.
 

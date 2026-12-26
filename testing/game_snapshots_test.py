@@ -9,44 +9,9 @@ import json
 import pytest
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
-from game_engine.game_runtime import GameAction, GameDefinition, GameStep, ViewNode
+from game_engine.game_runtime import GameAction, GameStep
 from game_engine.game_state import GameState
 from testing.game_fixtures import counter_definition, panel_definition, make_game, make_preview_checkers_game, make_example_canvas
-
-
-def make_form_game(tmp_path: Path) -> GameState:
-    definition = GameDefinition.model_validate({
-        "version": 2,
-        "initial": {"text": "", "number": 0},
-        "state_schema": {
-            "type": "object", "required": ["text", "number"], "additionalProperties": False,
-            "properties": {"text": {"type": "string", "maxLength": 1000}, "number": {"type": "integer"}},
-        },
-        "transitions": {"save": {
-            "parameters": {
-                "type": "object", "required": ["text", "number"], "additionalProperties": False,
-                "properties": {"text": {"type": "string", "maxLength": 1000}, "number": {"type": "integer"}},
-            },
-            "result": '{"text": action.text, "number": action.number}',
-        }},
-        "view": {"kind": "column", "children": [
-            {"kind": "text", "props": {"text": "state.text"}},
-            {"kind": "form", "props": {"label": '"Example form"'},
-             "action": {"name": '"save"', "arguments": '{"number": 3}'}, "children": [
-                 {"kind": "input", "props": {
-                     "name": '"text"', "label": '"Text"', "labelHidden": "true", "required": "true", "maxLength": "9000",
-                 }},
-                 {"kind": "input", "props": {
-                     "name": '"number"', "label": '"Number"', "type": '"number"',
-                     "value": "0", "required": "true", "step": "1",
-                 }},
-                 {"kind": "button", "props": {"text": '"Save"'}},
-                 {"kind": "button", "props": {"text": '"Clear text"', "clearInputs": '{"text": ""}'}},
-             ]},
-        ]},
-    })
-    game = make_game(tmp_path, definition)
-    return game
 
 
 def make_panel_game(tmp_path: Path) -> GameState:
@@ -61,8 +26,7 @@ def make_panel_game(tmp_path: Path) -> GameState:
     definition.constants["unsafe"] = '</script><script>parent.compromised = true</script><img src="https://evil.test/injected">'
     assert definition.panel is not None
     definition.panel.parameters["unsafe"] = "constants.unsafe"
-    # Revalidate to regenerate the internal view from the panel contract.
-    (game_dir / "game.json").write_text(definition.model_dump_json(exclude={"view"}), encoding="utf-8")
+    (game_dir / "game.json").write_text(definition.model_dump_json(), encoding="utf-8")
     (game_dir / "panel.html").write_text('''<!doctype html><html><head><style>
         @import "https://evil.test/import.css";
         p { background-image: url(https://evil.test/background); font-family: remote; }
@@ -81,7 +45,8 @@ def make_panel_game(tmp_path: Path) -> GameState:
 def make_runtime_counter(tmp_path: Path) -> GameState:
     definition = counter_definition()
     definition.local_preview = True
-    definition.view.props.update({
+    assert definition.panel is not None
+    definition.panel.parameters.update({
         'negativeDivision': '-7 / 2',
         'remainder': '-7 % 2',
         'boolean': '!false && (state.count >= 0 || false)',
@@ -154,14 +119,6 @@ def test_failure_snapshots_match_live_engine(tmp_path: Path, failure: str) -> No
     assert_snapshot(f"fail_{failure}", make_game(tmp_path, definition).payload())
 
 
-def test_form_snapshots_match_live_engine(tmp_path: Path) -> None:
-    game = make_form_game(tmp_path)
-    assert_snapshot("form_0", game.payload())
-    assert_snapshot("form_1", game.act(GameAction(
-        name="save", arguments={"text": '<img src=x onerror="window.compromised=true">', "number": 3}, revision=0,
-    )))
-
-
 def test_panel_snapshots_match_live_engine(tmp_path: Path) -> None:
     game = make_panel_game(tmp_path)
     assert_snapshot("panel_0", game.payload())
@@ -174,8 +131,13 @@ def test_badge_snapshots_match_live_engine(tmp_path: Path) -> None:
         '<svg viewBox="0 0 24 24"><g fill="#facc15"><path d="M12 2 L15 9 L22 9 L16 14 L18 21 L12 17 L6 21 L8 14 L2 9 L9 9 Z"/></g></svg>',
         encoding="utf-8",
     )
+    (tmp_path / "game/panel.html").write_text(
+        '<p id="counter" data-panel-text="text"></p>'
+        '<img id="svg-badge" src="badge.svg" alt="Badge" width="24" height="24">'
+        '<button data-panel-action="increment" data-panel-disabled="full">Add one</button>',
+        encoding="utf-8",
+    )
     definition = counter_definition()
-    definition.view.children.append(ViewNode(kind="svg", props={"src": '"badge.svg"', "id": '"svg-badge"'}))
     game = make_game(tmp_path, definition)
     assert_snapshot("counter_badge_0", game.payload())
     assert_snapshot("counter_badge_1", game.act(GameAction(name="add", arguments={"amount": 1}, revision=0)))

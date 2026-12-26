@@ -39,6 +39,7 @@ def test_zip_game_declaration_is_mounted_and_editable(tmp_path: Path, filename: 
     archive = BytesIO()
     with ZipFile(archive, "w") as package:
         package.writestr(f"checkers/{relative}", content)
+        package.writestr("checkers/game/panel.html", b'<p data-panel-text="text"></p><button data-panel-action="increment">Add</button>')
         package.writestr("checkers/game/token.svg", svg_content)
     references, playlists, lore, _ = extract_asset_package(archive.getvalue())
     manager = TheaterManager(tmp_path)

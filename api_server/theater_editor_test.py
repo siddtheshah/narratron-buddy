@@ -1707,13 +1707,14 @@ def test_games_catalog_and_attach_game_to_draft(builder: BuilderHarness) -> None
     identifier = data["draft"]["theater_id"]
     base = f"/api/theater-editor/{identifier}"
 
-    # Seed an old game declaration (game.json) and an old SVG to verify replacement
-    old_game = '{"version":2,"initial":{"count":0},"state_schema":{"type":"object","properties":{"count":{"type":"integer"}},"required":["count"],"additionalProperties":false},"transitions":{"inc":{"parameters":{},"result":"{\\"count\\": state.count + 1}"}},"view":{"kind":"text","props":{"text":"string(state.count)"}}}'
+    # Seed an old game declaration (game.yaml) and an old SVG to verify replacement
+    old_game = '{"version":2,"initial":{"count":0},"state_schema":{"type":"object","properties":{"count":{"type":"integer"}},"required":["count"],"additionalProperties":false},"transitions":{"inc":{"parameters":{},"result":"{\\"count\\": state.count + 1}"}},"panel":{"parameters":{"text":"string(state.count)"},"actions":{}}}'
     seeded = builder.client.post(f"{base}/save", json={
         "revision": data["draft"]["revision"],
         "name": data["draft"]["name"],
         "writes": [
-            {"path": "game/game.json", "content": old_game},
+            {"path": "game/game.yaml", "content": old_game},
+            {"path": "game/panel.html", "content": '<p data-panel-text="text"></p>'},
             {"path": "game/old_token.svg", "content": '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>'},
         ],
     })
@@ -1731,8 +1732,8 @@ def test_games_catalog_and_attach_game_to_draft(builder: BuilderHarness) -> None
     })
     assert attached.status_code == 200, attached.text
     paths = {item["path"] for item in attached.json()["files"]}
-    assert {"game/game.yaml", "game/panel.html", "game/crest.svg", "stamps/crown.png"} <= paths
-    assert "game/game.json" not in paths
+    assert {"game/game.json", "game/panel.html", "game/crest.svg", "stamps/crown.png"} <= paths
+    assert "game/game.yaml" not in paths
     assert "game/old_token.svg" not in paths
 
     # Verify panel.html is served as plain text source, not executable HTML

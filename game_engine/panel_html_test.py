@@ -142,24 +142,24 @@ def test_panel_parameters_and_actions_update_on_both_backends(tmp_path: Path, ba
     assert reloaded.definition_hash != original_hash
 
 
-def test_panel_requires_file_and_excludes_structured_view(tmp_path: Path) -> None:
+def test_panel_requires_file_and_rejects_legacy_view(tmp_path: Path) -> None:
     definition = panel_definition()
     with pytest.raises(ValueError, match="panel.html"):
         validate_game_package(definition.model_dump_json().encode(), game_dir=tmp_path)
     data = counter_definition().model_dump(mode="json")
-    data["panel"] = {"parameters": {}}
-    with pytest.raises(ValueError, match="Specify exactly one"):
+    data["view"] = {"kind": "column"}
+    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
         GameDefinition.model_validate(data)
 
 
-@pytest.mark.parametrize("other_presentations", [(), ("view",), ("panel",), ("view", "panel")])
+@pytest.mark.parametrize("other_presentations", [(), ("panel",)])
 def test_rendered_canvas_is_an_exclusive_presentation(other_presentations: tuple[str, ...]) -> None:
-    data = counter_definition().model_dump(mode="json", exclude={"view", "panel"})
+    data = counter_definition().model_dump(mode="json", exclude={"panel"})
     with pytest.raises(ValueError, match="Specify exactly one"):
         GameDefinition.model_validate(data)
 
     data["rendered_canvas"] = {"kind": "svg"}
-    choices = {"view": {"kind": "column"}, "panel": {"parameters": {}}}
+    choices = {"panel": {"parameters": {}}}
     data.update({name: choices[name] for name in other_presentations})
     if other_presentations:
         with pytest.raises(ValueError, match="Specify exactly one"):

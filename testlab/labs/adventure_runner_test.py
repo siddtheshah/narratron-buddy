@@ -46,6 +46,7 @@ def test_adventure_game_moves_use_real_callback_and_reset(sample_adventure: Path
     definition = exchange_definition()
     content = definition.model_dump_json() if filename == "game.json" else yaml.safe_dump(definition.model_dump(mode="json"))
     (game_dir / filename).write_text(content, encoding="utf-8")
+    (game_dir / "panel.html").write_text('<p data-panel-text="trades"></p>', encoding="utf-8")
     session = AdventureSession("synthetic-test-adventure")
     try:
         assert session.game is session.story_tool.planning_module.game_state
@@ -78,6 +79,7 @@ def test_adventure_game_http_validation_and_autoplay(sample_adventure: Path, tmp
     game_dir = sample_adventure / "game"
     game_dir.mkdir()
     (game_dir / "game.json").write_text(exchange_definition().model_dump_json(), encoding="utf-8")
+    (game_dir / "panel.html").write_text('<p data-panel-text="trades"></p>', encoding="utf-8")
     session = AdventureSession("synthetic-test-adventure")
     try:
         server._adventure_runner_sessions[session.session_id] = session
@@ -127,6 +129,7 @@ def test_game_turn_waits_for_narratron_response(sample_adventure: Path) -> None:
     game_dir = sample_adventure / "game"
     game_dir.mkdir()
     (game_dir / "game.json").write_text(exchange_definition().model_dump_json(), encoding="utf-8")
+    (game_dir / "panel.html").write_text('<p data-panel-text="trades"></p>', encoding="utf-8")
     session = AdventureSession("synthetic-test-adventure")
 
     def run_game_model(
@@ -1078,6 +1081,7 @@ def test_adventure_lab_game_moves_and_reset(
     adventure = adventures / "counter"
     (adventure / "game").mkdir(parents=True)
     (adventure / "game/game.json").write_text(counter_definition().model_dump_json(), encoding="utf-8")
+    (adventure / "game/panel.html").write_text('<p data-panel-text="text"></p><button data-panel-action="increment">Add</button>', encoding="utf-8")
     (adventure / "theater.yaml").write_text(
         "story_planning:\n  adventure_mode: true\n", encoding="utf-8",
     )
@@ -1141,7 +1145,7 @@ def test_adventure_lab_game_moves_and_reset(
         created = create_resp.json()
         session_id = created["id"]
         assert created["state"]["game"]["revision"] == 0
-        assert created["state"]["game"]["view"][0]["children"][0]["props"]["text"] == "Count: 0"
+        assert created["state"]["game"]["view"][0]["props"]["text"] == "Count: 0"
 
         action_resp = client.post(
             f"/api/adventure-runner/sessions/{session_id}/game/action",
@@ -1150,19 +1154,19 @@ def test_adventure_lab_game_moves_and_reset(
         assert action_resp.status_code == 200
         action_payload = action_resp.json()
         assert action_payload["revision"] == 1
-        assert action_payload["view"][0]["children"][0]["props"]["text"] == "Count: 1"
+        assert action_payload["view"][0]["props"]["text"] == "Count: 1"
 
         session_resp = client.get(f"/api/adventure-runner/sessions/{session_id}")
         assert session_resp.status_code == 200
         session_payload = session_resp.json()
-        assert session_payload["state"]["game"]["view"][0]["children"][0]["props"]["text"] == "Count: 1"
+        assert session_payload["state"]["game"]["view"][0]["props"]["text"] == "Count: 1"
         assert "Game action: add" in session_payload["history"][0]["user_message"]
 
         reset_resp = client.post(f"/api/adventure-runner/sessions/{session_id}/reset")
         assert reset_resp.status_code == 200
         reset_payload = reset_resp.json()
         assert reset_payload["state"]["game"]["revision"] == 0
-        assert reset_payload["state"]["game"]["view"][0]["children"][0]["props"]["text"] == "Count: 0"
+        assert reset_payload["state"]["game"]["view"][0]["props"]["text"] == "Count: 0"
         assert reset_payload["history"] == []
     finally:
         for session in server._adventure_runner_sessions.values():

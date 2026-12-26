@@ -118,14 +118,15 @@ for (const failure of ['guard', 'invariant', 'evaluation'] as const) {
       { moduleUrl: RENDERER_MODULE_URL, payloadJson: JSON.stringify(payload) },
     );
 
-    await page.getByRole('button', { name: 'Add one' }).click();
+    const frame = page.frameLocator('iframe.game-html-panel');
+    await frame.getByRole('button', { name: 'Add one' }).click();
 
     await expect(page.getByRole('alert')).toHaveText(
       failure === 'guard'
         ? 'This action is not permitted in the current game state.'
         : 'Game action could not be completed; the action was undone. Try another action.',
     );
-    await expect(page.locator('[data-game-id="counter"]')).toHaveText('Count: 0');
+    await expect(frame.locator('p')).toHaveText('Count: 0');
     await expect(page.getByRole('button', { name: 'Submit', exact: true })).toHaveCount(0);
   });
 }

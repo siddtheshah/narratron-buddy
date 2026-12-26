@@ -74,8 +74,7 @@ def test_deployment_preserves_character_folders_and_game(tmp_path: Path, source:
         "theater.yaml": b"live_agent:\n  special_instructions: Guide the quest.\n",
     }
     definition = panel_definition() if html_panel else counter_definition()
-    if html_panel:
-        assets["game/panel.html"] = b'<p data-panel-text="count"></p><button data-panel-action="increment">Add</button>'
+    assets["game/panel.html"] = b'<p data-panel-text="count"></p><button data-panel-action="increment">Add</button>'
     game_content = (
         definition.model_dump_json() if game_filename == "game.json"
         else yaml.safe_dump(definition.model_dump(mode="json"))

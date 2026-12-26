@@ -112,6 +112,7 @@ def test_repeated_ai_actions_are_bounded_and_receive_updated_state(tmp_path: Pat
     definition.transitions["clear"].actor = "narratron"
     game = tmp_path / "game.json"
     game.write_text(definition.model_dump_json(), encoding="utf-8")
+    (tmp_path / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     fixture = GameScenario.model_validate({"max_ai_actions": 2, "steps": [{"move": {"name": "add", "arguments": {"amount": 1}}}]})
     provider = create_autospec(TextResponseProvider, instance=True)
     provider.generate.return_value = response("clear")
@@ -131,6 +132,7 @@ def test_quiescent_expectation_rejects_early_stop(tmp_path: Path) -> None:
     definition.transitions["clear"].actor = "narratron"
     game = tmp_path / "game.json"
     game.write_text(definition.model_dump_json(), encoding="utf-8")
+    (tmp_path / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     fixture = GameScenario.model_validate({"steps": [{"move": {"name": "add", "arguments": {"amount": 1}}, "require_quiescent": True}]})
     provider = create_autospec(TextResponseProvider, instance=True)
     provider.generate.side_effect = [response("clear"), response(None)]

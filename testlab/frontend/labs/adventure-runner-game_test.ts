@@ -17,25 +17,25 @@ interface CounterSnapshot {
 
 function makeCounterPayload(count: number, revision: number): Record<string, unknown> {
   return {
-    definition_hash: '0de763b885a56be2362f8c9c23b23103933339bdf467d7131aac594d563da056',
+    definition_hash: 'eebd2c215565605c6a5fec552392731a5348e98a730cf768a5fd827765c9e3fe',
     revision,
     state: { count },
     error: '',
+    panel_html:
+      '<p data-panel-text="text"></p><button data-panel-action="increment" data-panel-disabled="full">Add one</button>',
     view: [
       {
         kind: 'column',
-        props: {},
+        props: {
+          count,
+          text: `Count: ${count}`,
+          full: count >= 10,
+        },
         action: null,
         children: [
           {
-            kind: 'text',
-            props: { text: `Count: ${count}`, id: 'counter' },
-            children: [],
-            action: null,
-          },
-          {
             kind: 'button',
-            props: { text: 'Add one', disabled: count >= 10 },
+            props: { id: 'increment' },
             children: [],
             action: {
               name: 'add',
@@ -196,17 +196,18 @@ test.describe('Adventure Runner Game UI', () => {
     await expect(page.locator('#adv-select')).toHaveValue('counter');
     await page.getByRole('button', { name: 'Start Session', exact: true }).click();
     await page.getByRole('button', { name: 'Game', exact: true }).click();
-    await expect(page.locator('[data-game-id="counter"]')).toHaveText('Count: 0');
+    const frame = page.frameLocator('iframe.game-html-panel');
+    await expect(frame.locator('[data-panel-text="text"]')).toHaveText('Count: 0');
 
-    await page.getByRole('button', { name: 'Add one', exact: true }).click();
-    await expect(page.locator('[data-game-id="counter"]')).toHaveText('Count: 1');
+    await frame.getByRole('button', { name: 'Add one', exact: true }).click();
+    await expect(frame.locator('[data-panel-text="text"]')).toHaveText('Count: 1');
     await expect(page.locator('#chat-stream')).toContainText('Game action: add');
 
     page.once('dialog', async (dialog) => {
       await dialog.accept();
     });
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
-    await expect(page.locator('[data-game-id="counter"]')).toHaveText('Count: 0');
-    await expect(page.getByRole('button', { name: 'Add one', exact: true })).toBeEnabled();
+    await expect(frame.locator('[data-panel-text="text"]')).toHaveText('Count: 0');
+    await expect(frame.getByRole('button', { name: 'Add one', exact: true })).toBeEnabled();
   });
 });

@@ -190,7 +190,6 @@ class GameDefinition(GameModel):
     derived: list[Binding] = Field(default_factory=list, max_length=24)
     invariants: list[str] = Field(default_factory=list, max_length=16)
     transitions: dict[str, TransitionDefinition] = Field(min_length=1, max_length=32)
-    view: ViewNode | None = Field(default=None, exclude_if=_omit_absent_view)
     panel: PanelDefinition | None = None
     rendered_canvas: ViewNode | None = Field(default=None, exclude_if=_omit_absent_view)
 
@@ -211,18 +210,16 @@ class GameDefinition(GameModel):
 
     @model_validator(mode="after")
     def one_presentation(self) -> Self:
-        if sum(surface is not None for surface in (self.view, self.panel, self.rendered_canvas)) != 1:
-            raise ValueError("Specify exactly one of view, panel, or rendered_canvas.")
+        if sum(surface is not None for surface in (self.panel, self.rendered_canvas)) != 1:
+            raise ValueError("Specify exactly one of panel or rendered_canvas.")
         return self
 
     @property
     def presentation(self) -> ViewNode:
         if self.panel is not None:
             return self.panel.as_view()
-        if self.rendered_canvas is not None:
-            return self.rendered_canvas
-        assert self.view is not None
-        return self.view
+        assert self.rendered_canvas is not None
+        return self.rendered_canvas
 
 
 class GameStep(GameModel):

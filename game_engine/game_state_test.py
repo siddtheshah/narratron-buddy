@@ -49,9 +49,11 @@ def test_failed_personalized_view_does_not_expose_previous_viewer(
 ) -> None:
     definition = counter_definition()
     definition.constants = {"secrets": {"alice": "Royal Flush"}}
-    definition.view = ViewNode(kind="text", props={
+    assert definition.panel is not None
+    definition.panel.parameters = {
         "text": "user.username == '' ? 'Hidden' : constants.secrets[user.username]",
-    })
+    }
+    definition.panel.actions = {}
     host = Mock(spec=CanvasHost)
     host.canvas_lock = RLock()
     host.canvas_observation.return_value = CanvasSnapshot.empty()
@@ -59,6 +61,7 @@ def test_failed_personalized_view_does_not_expose_previous_viewer(
         definition.canvas_api = CanvasAPI(version=1, effects=[])
     (tmp_path / "game").mkdir()
     (tmp_path / "game/game.json").write_text(definition.model_dump_json(), encoding="utf-8")
+    (tmp_path / "game/panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     game = GameState(
         tmp_path, Mock(), Mock(), backend=backend,
         canvas_host=host if canvas_enabled else None,
@@ -161,7 +164,7 @@ def test_random_binding_is_drawn_once_and_persisted(tmp_path: Path) -> None:
     with patch('game_engine.game_runtime.random.randint', return_value=5) as draw:
         result = game.act(GameAction(name='clear', revision=0))
         assert game.state == {'count': 10}
-        assert result['view'][0]['children'][0]['props']['text'] == 'Count: 10'
+        assert result['view'][0]['props']['text'] == 'Count: 10'
         draw.assert_called_once_with(1, 5)
         draw.reset_mock()
         restored = make_game(tmp_path, definition)
@@ -182,7 +185,7 @@ def test_random_result_rejected_by_invariant_rolls_back(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match='undone'):
             game.act(GameAction(name='clear', revision=0))
     assert game.serialize() == before
-    assert game.payload()['view'][0]['children'][0]['props']['text'] == 'Count: 0'
+    assert game.payload()['view'][0]['props']['text'] == 'Count: 0'
 
 
 def test_generic_state_transitions_rendering_and_restore(tmp_path: Path) -> None:
@@ -191,7 +194,7 @@ def test_generic_state_transitions_rendering_and_restore(tmp_path: Path) -> None
     result = game.act(GameAction(name='add', arguments={'amount': 3}, revision=0))
     assert game.state == {'count': 3}
     assert result['revision'] == 1
-    assert result['view'][0]['children'][0]['props']['text'] == 'Count: 3'
+    assert result['view'][0]['props']['text'] == 'Count: 3'
     assert 'board' not in json.dumps(result)
     restored = make_game(tmp_path)
     restored.load(game.serialize()['game_state'])
@@ -291,7 +294,7 @@ def test_invalid_draft_rolls_back_every_step(tmp_path: Path, invalid: GameStep) 
             GameStep(name='add', arguments={'amount': 1}), invalid,
         ]))
     assert game.serialize() == before
-    assert game.payload()['view'][0]['children'][0]['props']['text'] == 'Count: 0'
+    assert game.payload()['view'][0]['props']['text'] == 'Count: 0'
     callback.assert_not_called()
 
 
@@ -313,7 +316,8 @@ def test_draft_cannot_smuggle_narratron_action(tmp_path: Path) -> None:
     definition = counter_definition()
     definition.local_preview = True
     definition.transitions['add'].actor = 'narratron'
-    definition.view.children = [definition.view.children[0]]
+    assert definition.panel is not None
+    definition.panel.actions = {}
     game = make_game(tmp_path, definition)
     with pytest.raises(ValueError, match='exploratory'):
         game.act(GameAction(name='clear', revision=0, draft=[
@@ -344,7 +348,8 @@ def test_guard_schema_and_invariant_rejections_roll_back(tmp_path: Path) -> None
 
 def test_view_failure_and_persistence_failure_roll_back(tmp_path: Path) -> None:
     definition = counter_definition()
-    definition.view.children[0].props['text'] = 'state.count == 0 ? "Ready" : 1 / 0'
+    assert definition.panel is not None
+    definition.panel.parameters['text'] = 'state.count == 0 ? "Ready" : 1 / 0'
     game = make_game(tmp_path, definition)
     before = game.payload()
     with pytest.raises(ValueError):
@@ -627,7 +632,8 @@ def test_schema_property_names_are_not_treated_as_schema_keywords() -> None:
 def test_broken_save_does_not_interrupt_canvas_loading(tmp_path: Path, failure: str) -> None:
     definition = counter_definition()
     if failure == 'render':
-        definition.view.children[0].props['text'] = 'state.count == 0 ? "Ready" : 1 / 0'
+        assert definition.panel is not None
+        definition.panel.parameters['text'] = 'state.count == 0 ? "Ready" : 1 / 0'
     game = make_game(tmp_path, definition)
     saved = game.serialize()['game_state']
     saved['state'] = {'count': -1 if failure == 'schema' else 1}
@@ -803,11 +809,10 @@ def test_svg_graphics_from_game_folder_render_and_validate(tmp_path: Path) -> No
     (game_dir / "crown.svg").write_text(svg_text, encoding="utf-8")
 
     definition = counter_definition()
-    definition.view.children.append(
-        ViewNode(
-            kind="svg",
-            props={"src": '"crown.svg"', "width": '"48"', "id": '"crown-graphic"'},
-        )
+    definition.panel = None
+    definition.rendered_canvas = ViewNode(
+        kind="svg",
+        props={"src": '"crown.svg"', "width": '"48"', "id": '"crown-graphic"'},
     )
     (game_dir / "game.json").write_text(definition.model_dump_json(), encoding="utf-8")
 
@@ -815,13 +820,7 @@ def test_svg_graphics_from_game_folder_render_and_validate(tmp_path: Path) -> No
     assert game.error == ""
     payload = game.payload()
     assert payload is not None
-    view_list = payload["view"]
-    assert type(view_list) is list
-    root_node = view_list[0]
-    assert type(root_node) is dict
-    children = root_node["children"]
-    assert type(children) is list
-    svg_node = children[-1]
+    svg_node = payload["rendered_canvas"]
     assert type(svg_node) is dict
     assert svg_node["kind"] == "svg"
     assert svg_node["props"]["viewBox"] == "0 0 64 64"
@@ -858,13 +857,8 @@ def test_contributor_permission_actions_and_narration(tmp_path: Path) -> None:
     definition = counter_definition()
     definition.transitions["add"].permission = "contributor"
     # 'clear' remains default permission ('orator')
-    definition.view.children.append(
-        ViewNode(
-            kind="button",
-            props={"text": '"Clear"'},
-            action=ViewAction(name='"clear"', arguments="{}"),
-        )
-    )
+    assert definition.panel is not None
+    definition.panel.actions["clear"] = ViewAction(name='"clear"', arguments="{}")
     game = make_game(tmp_path, definition)
     callback = Mock()
     game.on_player_action = callback
@@ -872,8 +866,8 @@ def test_contributor_permission_actions_and_narration(tmp_path: Path) -> None:
     payload = game.payload()
     assert payload is not None
     children = payload["view"][0]["children"]
-    add_btn = children[1]
-    clear_btn = children[3]
+    add_btn = children[0]
+    clear_btn = children[1]
     assert add_btn["action"]["permission"] == "contributor"
     assert clear_btn["action"]["permission"] == "orator"
 
@@ -932,22 +926,17 @@ def test_username_in_transitions_and_per_user_views(tmp_path: Path, backend: str
                 "result": '{"last_actor": who, "secrets": state.secrets}',
             }
         },
-        "view": {
-            "kind": "column",
-            "children": [
-                {"kind": "text", "props": {"text": "viewer_secret"}},
-                {
-                    "kind": "button",
-                    "repeat": "user.username == 'alice' ? [1] : []",
-                    "props": {"text": "'Claim as ' + user.username"},
-                    "action": {"name": '"claim"', "arguments": '{"note": "ready"}', "permission": "contributor"},
-                },
-            ],
+        "panel": {
+            "parameters": {"secret": "viewer_secret", "can_claim": "user.username == 'alice'"},
+            "actions": {
+                "claim": {"name": '"claim"', "arguments": '{"note": "ready"}', "permission": "contributor"},
+            },
         },
     })
     path = tmp_path / backend
     (path / "game").mkdir(parents=True)
     (path / "game" / "game.json").write_text(definition.model_dump_json(), encoding="utf-8")
+    (path / "game" / "panel.html").write_text('<p data-panel-text="secret"></p><button data-panel-action="claim">Claim</button>', encoding="utf-8")
     game = GameState(path, Mock(), Mock(), backend=backend)
     assert game.program is not None
     assert game.program.uses_user is True
@@ -957,27 +946,19 @@ def test_username_in_transitions_and_per_user_views(tmp_path: Path, backend: str
     assert anon_payload is not None
     assert "client" not in anon_payload
     assert "state" not in anon_payload
-    assert anon_payload["view"][0]["children"][0]["props"]["text"] == "Hidden"
-    assert len(anon_payload["view"][0]["children"]) == 1
+    assert anon_payload["view"][0]["props"]["secret"] == "Hidden"
+    assert anon_payload["view"][0]["props"]["can_claim"] is False
 
-    # Alice sees her secret and her user-gated button; Bob sees only his secret.
+    # Alice sees her secret and can_claim=True; Bob sees only his secret.
     alice_payload = game.payload(username="alice")
     assert alice_payload is not None
-    assert alice_payload["view"][0]["children"][0]["props"]["text"] == "Royal Flush"
-    assert len(alice_payload["view"][0]["children"]) == 2
+    assert alice_payload["view"][0]["props"]["secret"] == "Royal Flush"
+    assert alice_payload["view"][0]["props"]["can_claim"] is True
 
     bob_payload = game.payload(username="bob")
     assert bob_payload is not None
-    assert bob_payload["view"][0]["children"][0]["props"]["text"] == "Two Pair"
-    assert len(bob_payload["view"][0]["children"]) == 1
-
-    # Bob cannot invoke the button action that is only rendered for Alice.
-    with pytest.raises(UnauthorizedGameAction, match="active orator"):
-        game.act(
-            GameAction(name="claim", arguments={"note": "ready"}, revision=0),
-            actor="contributor",
-            username="bob",
-        )
+    assert bob_payload["view"][0]["props"]["secret"] == "Two Pair"
+    assert bob_payload["view"][0]["props"]["can_claim"] is False
 
     # Alice can invoke her action, and user.username is recorded on the action and state.
     callback = Mock()

@@ -14,7 +14,7 @@ from game_engine.canvas_evaluation import CanvasEvaluator
 from game_engine.game_client import browser_program
 from game_engine.game_runtime import (
     Binding, FunctionDefinition, GameDefinition, GameProgram, GameStep, KeyboardDefinition,
-    ViewNode, validate_game_package,
+    PanelDefinition, ViewNode, validate_game_package,
 )
 from game_engine.game_state import GameAction, GameState
 from game_engine.go_cel import GoWorker
@@ -44,7 +44,7 @@ def canvas_definition() -> GameDefinition:
     definition.canvas_api = CanvasAPI(version=1, effects=["show_scene", "put_stamp", "set_overlay"])
     definition.transitions["add"].guard = "canvas.page != null && canvas.event != null && canvas.event.kind == 'region_activated' && 'lock' in canvas.event.region_ids && state.count + action.amount <= 10"
     definition.transitions["add"].canvas_effects = '[{"op": "put_stamp", "target": {"page_id": canvas.page.id}, "key": "piece", "asset_id": "stamp:key", "center": {"x": next_state.count * 1000, "y": 5000}, "width": 600, "rotation": 0, "draggable": true}]'
-    definition.view = ViewNode(kind="text", props={"text": "canvas.event == null ? string(canvas.revision) : 'event leaked'"})
+    definition.panel = PanelDefinition(parameters={"text": "canvas.event == null ? string(canvas.revision) : 'event leaked'"})
     definition.transitions["clear"].actor = "narratron"
     definition.transitions["clear"].available = "canvas.page != null && canvas.event == null"
     definition.model_state = '{"count": state.count}'
@@ -69,7 +69,7 @@ def test_attempt_returns_next_state_and_commands_without_changing_inputs(worker:
     result = evaluator.attempt(definition.initial, snapshot, GameStep(name="add", arguments={"amount": 2}))
     assert result.state == {"count": 2}
     assert result.model_state == {"count": 2}
-    assert result.view[0] == {"kind": "text", "props": {"text": "42"}, "children": [], "action": None}
+    assert result.view[0] == {"kind": "column", "props": {"text": "42"}, "children": [], "action": None}
     assert set(result.actions) == {"clear"}
     assert result.canvas_effects == [{"op": "put_stamp", "target": {"page_id": "page-7"}, "key": "piece", "asset_id": "stamp:key", "center": {"x": 2000, "y": 5000}, "width": 600, "rotation": 0, "draggable": True}]
     assert definition.initial == {"count": 0}
@@ -237,7 +237,7 @@ def test_functions_can_receive_canvas_explicitly(worker: GoWorker | None) -> Non
 
 
 @pytest.mark.parametrize("name", ["canvas", "next_state"])
-@pytest.mark.parametrize("location", ["derived", "transition", "view"])
+@pytest.mark.parametrize("location", ["derived", "transition", "rendered_canvas"])
 def test_reserved_names_cannot_be_shadowed(name: str, location: str) -> None:
     definition = canvas_definition()
     if location == "derived":
@@ -245,16 +245,18 @@ def test_reserved_names_cannot_be_shadowed(name: str, location: str) -> None:
     elif location == "transition":
         definition.transitions["add"].bindings = [Binding(name=name, expr="1")]
     else:
-        definition.view = ViewNode(kind="text", repeat="[1]", binding=name)
+        definition.panel = None
+        definition.rendered_canvas = ViewNode(kind="svg", children=[ViewNode(kind="rect", repeat="[1]", binding=name)])
     with pytest.raises(ValueError, match="reserved"):
         GameProgram(definition)
 
 
-@pytest.mark.parametrize("location", ["guard", "available", "view"])
+@pytest.mark.parametrize("location", ["guard", "available", "panel"])
 def test_next_state_is_only_visible_to_output(location: str) -> None:
     definition = canvas_definition()
-    if location == "view":
-        definition.view.props = {"text": "next_state.count"}
+    if location == "panel":
+        assert definition.panel is not None
+        definition.panel.parameters = {"text": "next_state.count"}
     elif location == "guard":
         definition.transitions["add"].guard = "next_state.count == 1"
     else:
@@ -278,7 +280,7 @@ def test_package_initial_validation_has_an_empty_canvas_and_stays_on_server() ->
     definition = keyboard_definition()
     definition.local_preview = True
     program = validate_game_package(definition.model_dump_json().encode("utf-8"))
-    assert program.initial_view[0]["props"] == {"text": "0"}
+    assert program.initial_view[0]["props"]["text"] == "0"
     assert browser_program(program) is None
 
 
@@ -286,6 +288,7 @@ def test_legacy_action_path_cannot_silently_drop_canvas_commands(tmp_path: Path)
     path = tmp_path / "game"
     path.mkdir()
     (path / "game.json").write_text(canvas_definition().model_dump_json(), encoding="utf-8")
+    (path / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     persist = Mock()
     game = GameState(tmp_path, persist, Mock(), backend="python")
     assert game.program is not None
@@ -318,7 +321,7 @@ def test_canvas_evaluator_exposes_username_across_python_and_go(worker: GoWorker
         '"key": "piece-" + user.username, "asset_id": "stamp:key", '
         '"center": {"x": next_state.count * 1000, "y": 5000}, "width": 600, "rotation": 0, "draggable": true}]'
     )
-    definition.view = ViewNode(kind="text", props={"text": "GreetUser('Player')"})
+    definition.panel = PanelDefinition(parameters={"text": "GreetUser('Player')"})
     evaluator = CanvasEvaluator(GameProgram(definition), worker)
 
     prepared_alice = evaluator.prepare(definition.initial, scene_snapshot(), username="alice")

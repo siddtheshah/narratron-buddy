@@ -137,6 +137,7 @@ def test_go_counter_and_exchange_operations_match(worker: GoWorker, tmp_path: Pa
         directory = tmp_path / "game"
         directory.mkdir(exist_ok=True)
         (directory / "game.json").write_text(definition.model_dump_json(), encoding="utf-8")
+        (directory / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
         expected = GameState(tmp_path, Mock(), Mock(), backend="python")
         actual = GoGameState(tmp_path, Mock(), Mock(), worker=worker)
         assert actual.payload() == expected.payload()
@@ -171,6 +172,7 @@ def test_go_timeout_kills_worker_rolls_back_and_can_replace(worker: GoWorker, tm
     directory = tmp_path / "game"
     directory.mkdir()
     (directory / "game.json").write_text(definition.model_dump_json(), encoding="utf-8")
+    (directory / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     persist = Mock()
     worker.cost_limit = 100_000_000
     game = GoGameState(tmp_path, persist, Mock(), worker=worker)
@@ -201,6 +203,7 @@ def test_go_cost_limit_aborts_expensive_expression_and_keeps_worker_alive(worker
     directory = tmp_path / "game"
     directory.mkdir()
     (directory / "game.json").write_text(definition.model_dump_json(), encoding="utf-8")
+    (directory / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     persist = Mock()
     worker.cost_limit = 20_000
     game = GoGameState(tmp_path, persist, Mock(), worker=worker)
@@ -293,6 +296,7 @@ def test_go_parent_rejects_invalid_input_before_rpc(worker: GoWorker, tmp_path: 
     directory = tmp_path / "game"
     directory.mkdir()
     (directory / "game.json").write_text(counter_definition().model_dump_json(), encoding="utf-8")
+    (directory / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     persist = Mock()
     game = GoGameState(tmp_path, persist, Mock(), worker=worker)
     before = worker.requests
@@ -312,6 +316,7 @@ def test_go_parent_validates_draft_candidate_schema_before_commit(worker: GoWork
     directory = tmp_path / "game"
     directory.mkdir()
     (directory / "game.json").write_text(definition.model_dump_json(), encoding="utf-8")
+    (directory / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     persist = Mock()
     game = GoGameState(tmp_path, persist, Mock(), worker=worker)
     previous = game.serialize()
@@ -354,6 +359,7 @@ def test_game_operations_move_between_pool_workers(worker: GoWorker, tmp_path: P
     directory = tmp_path / "game"
     directory.mkdir()
     (directory / "game.json").write_text(counter_definition().model_dump_json(), encoding="utf-8")
+    (directory / "panel.html").write_text('<p data-panel-text="text"></p>', encoding="utf-8")
     try:
         with patch("game_engine.go_cel.shared_go_worker_pool", return_value=pool):
             game = GoGameState(tmp_path, Mock(), Mock())
@@ -378,7 +384,9 @@ def test_candidate_output_budget_stops_operation_and_preserves_worker(worker: Go
     definition.initial = {"count": 0, "text": "x" * 100000}
     definition.state_schema = {"type": "object"}
     definition.invariants = []
-    definition.view.props = {}
+    assert definition.panel is not None
+    definition.panel.parameters = {}
+    definition.panel.actions = {}
     definition.transitions["clear"].result = "state"
     worker.load(GameProgram(definition))
     with pytest.raises(ValueError, match="aggregate output size budget"):

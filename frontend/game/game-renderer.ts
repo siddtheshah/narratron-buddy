@@ -1,4 +1,4 @@
-// Generic declarative views with optional data-only local exploration.
+// Passive HTML game panels and rendered SVG canvases with optional local preview.
 import {
   createLocalGame,
   type GameClientProgram,
@@ -78,15 +78,7 @@ interface HtmlPanelHost {
   readonly feedback: HTMLDivElement;
 }
 
-const TAGS: Readonly<Record<string, string>> = {
-  column: 'div',
-  row: 'div',
-  grid: 'div',
-  tabs: 'div',
-  text: 'p',
-  button: 'button',
-  form: 'form',
-  input: 'input',
+const SVG_TAGS: Readonly<Record<string, string>> = {
   svg: 'svg',
   g: 'g',
   path: 'path',
@@ -105,72 +97,6 @@ const TAGS: Readonly<Record<string, string>> = {
   clipPath: 'clipPath',
   mask: 'mask',
   symbol: 'symbol',
-};
-
-const SVG = new Set([
-  'svg',
-  'g',
-  'path',
-  'rect',
-  'circle',
-  'ellipse',
-  'line',
-  'polyline',
-  'polygon',
-  'svg_text',
-  'tspan',
-  'defs',
-  'linearGradient',
-  'radialGradient',
-  'stop',
-  'clipPath',
-  'mask',
-  'symbol',
-]);
-
-type StylePropName =
-  | 'gap'
-  | 'padding'
-  | 'color'
-  | 'background'
-  | 'fontSize'
-  | 'fontWeight'
-  | 'borderRadius'
-  | 'outline'
-  | 'aspectRatio'
-  | 'textAlign';
-
-const STYLE_SETTERS: Readonly<Record<StylePropName, (style: CSSStyleDeclaration, val: string) => void>> = {
-  gap: (style, val) => {
-    style.gap = val;
-  },
-  padding: (style, val) => {
-    style.padding = val;
-  },
-  color: (style, val) => {
-    style.color = val;
-  },
-  background: (style, val) => {
-    style.background = val;
-  },
-  fontSize: (style, val) => {
-    style.fontSize = val;
-  },
-  fontWeight: (style, val) => {
-    style.fontWeight = val;
-  },
-  borderRadius: (style, val) => {
-    style.borderRadius = val;
-  },
-  outline: (style, val) => {
-    style.outline = val;
-  },
-  aspectRatio: (style, val) => {
-    style.aspectRatio = val;
-  },
-  textAlign: (style, val) => {
-    style.textAlign = val;
-  },
 };
 
 const ATTRIBUTES = new Set([
@@ -226,8 +152,6 @@ const ATTRIBUTES = new Set([
   'maskContentUnits',
 ]);
 
-let rendererSequence = 0;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -245,25 +169,6 @@ function errorMessage(failure: unknown, fallback: string): string {
     return failure.message;
   }
   return fallback;
-}
-
-function applySafeStyle(style: CSSStyleDeclaration, name: string, value: unknown): void {
-  if (
-    !Object.hasOwn(STYLE_SETTERS, name) ||
-    typeof value !== 'string' ||
-    value.length > 100 ||
-    /[\\;{}<>@]|url\s*\(|expression\s*\(/i.test(value)
-  ) {
-    return;
-  }
-  // Background accepts colors only: image-set() can fetch URLs even without a url() token.
-  if (
-    (name === 'background' || name === 'color') &&
-    (!CSS.supports('color', value) || /var\s*\(/i.test(value))
-  ) {
-    return;
-  }
-  STYLE_SETTERS[name as StylePropName](style, value);
 }
 
 export function createGameRenderer({
@@ -317,9 +222,6 @@ export function createGameRenderer({
   let draft: DraftEntry[] = [];
   let draftViews: LocalGameSnapshot[] = [];
   let draftPermission = '';
-  const selectedTabs = new Map<string, number>();
-  const inputValues = new Map<string, string>();
-  const rendererId = `game-renderer-${++rendererSequence}`;
   let panelFrame: HTMLIFrameElement | null = null;
   let htmlPanelHost: HtmlPanelHost | null = null;
   let panelFrameReady = false;
@@ -616,7 +518,6 @@ export function createGameRenderer({
         result.revision >= game.revision
       ) {
         game = result;
-        inputValues.clear();
         clearDraft();
       }
     } catch (failure: unknown) {
@@ -630,46 +531,18 @@ export function createGameRenderer({
     }
   }
 
-  function nodeView(
-    node: RenderedGameNode,
-    depth = 0,
-    path = '0',
-    formAction: RenderedGameAction | null = null,
-  ): Node {
-    if (!Object.hasOwn(TAGS, node.kind) || depth > 12) return document.createTextNode('');
-    let buttonEl: HTMLButtonElement | null = null;
-    let inputEl: HTMLInputElement | null = null;
-    let formEl: HTMLFormElement | null = null;
-    let element: HTMLElement | SVGElement;
-    if (node.kind === 'button') {
-      buttonEl = document.createElement('button');
-      element = buttonEl;
-    } else if (node.kind === 'input') {
-      inputEl = document.createElement('input');
-      element = inputEl;
-    } else if (node.kind === 'form') {
-      formEl = document.createElement('form');
-      element = formEl;
-    } else if (SVG.has(node.kind)) {
-      element = document.createElementNS('http://www.w3.org/2000/svg', TAGS[node.kind]);
-    } else {
-      element = document.createElement(TAGS[node.kind]);
-    }
+  function renderSvgSceneNode(node: RenderedGameNode, depth = 0): Node {
+    if (!Object.hasOwn(SVG_TAGS, node.kind) || depth > 12) return document.createTextNode('');
+    const element = document.createElementNS('http://www.w3.org/2000/svg', SVG_TAGS[node.kind]);
     element.setAttribute('class', `game-node game-${node.kind}`);
     const props = node.props;
     if (props.id) element.dataset.gameId = String(props.id);
-    if (node.kind === 'row' && props.layout === 'sidebar') element.dataset.gameLayout = 'sidebar';
     if (props.src && node.kind === 'svg') element.dataset.gameSvg = String(props.src);
     if (props.label) element.setAttribute('aria-label', String(props.label));
     if (props.text !== undefined) element.textContent = String(props.text);
-    if (props.pressed !== undefined) {
-      element.setAttribute('aria-pressed', String(Boolean(props.pressed)));
-    }
     for (const [name, value] of Object.entries(props)) {
-      applySafeStyle(element.style, name, value);
       const maxAttrLength = name === 'd' || name === 'points' ? 10000 : 200;
       if (
-        SVG.has(node.kind) &&
         ATTRIBUTES.has(name) &&
         String(value).length <= maxAttrLength &&
         !/url\s*\(|[<>{}\\]/i.test(String(value))
@@ -677,173 +550,7 @@ export function createGameRenderer({
         element.setAttribute(name, String(value));
       }
     }
-    if (node.kind === 'grid') {
-      const columns = Math.max(1, Math.min(32, Number(props.columns) || 1));
-      element.style.gridTemplateColumns = `repeat(${Math.floor(columns)}, minmax(0, 1fr))`;
-    }
-    if (buttonEl) {
-      const rawClearInputs = props.clearInputs;
-      const clearInputs: GameRecord | null =
-        rawClearInputs !== null &&
-        typeof rawClearInputs === 'object' &&
-        !Array.isArray(rawClearInputs)
-          ? rawClearInputs
-          : null;
-      buttonEl.type = formAction && !node.action && !clearInputs ? 'submit' : 'button';
-      const lastDraft = draft.length ? draft[draft.length - 1] : null;
-      const awaitingCommit =
-        lastDraft !== null && Boolean(game?.client?.transitions[lastDraft.name]?.triggering);
-      buttonEl.disabled =
-        pending ||
-        awaitingCommit ||
-        !canAct(node.action || formAction) ||
-        Boolean(props.disabled);
-      if (node.action?.permission) {
-        buttonEl.dataset.gamePermission = String(node.action.permission);
-      }
-      const nodeAction = node.action;
-      if (nodeAction) {
-        buttonEl.addEventListener('click', () => {
-          void send(nodeAction);
-        });
-      } else if (clearInputs) {
-        const currentButton = buttonEl;
-        currentButton.addEventListener('click', () => {
-          if (pending || !canAct(formAction)) return;
-          const form = currentButton.closest('form');
-          let first: HTMLInputElement | null = null;
-          for (const input of form?.querySelectorAll('input') || []) {
-            if (
-              input.closest('form') !== form ||
-              input.disabled ||
-              !Object.hasOwn(clearInputs, input.name)
-            ) {
-              continue;
-            }
-            const value = clearInputs[input.name];
-            if (typeof value !== 'string' && typeof value !== 'number') continue;
-            input.value = String(value);
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            first ||= input;
-          }
-          first?.focus();
-        });
-      }
-    }
-    if (inputEl) {
-      const currentInput = inputEl;
-      currentInput.type = props.type === 'number' ? 'number' : 'text';
-      currentInput.name = String(props.name || '');
-      currentInput.value = inputValues.get(path) ?? String(props.value ?? '');
-      currentInput.addEventListener('input', () => inputValues.set(path, currentInput.value));
-      currentInput.placeholder = String(props.placeholder || '');
-      currentInput.required = Boolean(props.required);
-      if (props.min !== undefined) currentInput.min = String(props.min);
-      if (props.max !== undefined) currentInput.max = String(props.max);
-      if (props.step !== undefined) currentInput.step = String(props.step);
-      const maxLength = Number(props.maxLength ?? 1000);
-      currentInput.maxLength = Number.isFinite(maxLength)
-        ? Math.max(0, Math.min(1000, Math.floor(maxLength)))
-        : 1000;
-      currentInput.disabled = pending || !canAct(formAction) || Boolean(props.disabled);
-    }
-    if (formEl) {
-      const currentForm = formEl;
-      const nodeAction = node.action;
-      formAction = nodeAction;
-      currentForm.setAttribute('aria-label', String(props.label || 'Game action'));
-      currentForm.addEventListener('submit', (event: SubmitEvent) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!nodeAction || !canAct(nodeAction) || !currentForm.reportValidity()) return;
-        const argumentsMap: GameRecord = { ...nodeAction.arguments };
-        for (const input of currentForm.querySelectorAll('input')) {
-          if (input.closest('form') !== currentForm || input.disabled || !input.name) continue;
-          const value = input.type === 'number' ? input.valueAsNumber : input.value;
-          if (typeof value === 'string' && value.length > Math.min(1000, input.maxLength)) {
-            input.setCustomValidity('Text exceeds the input length limit.');
-            input.reportValidity();
-            input.addEventListener('input', () => input.setCustomValidity(''), { once: true });
-            return;
-          }
-          if (input.type === 'number' && !Number.isFinite(value)) return;
-          Object.defineProperty(argumentsMap, input.name, {
-            value,
-            enumerable: true,
-            configurable: true,
-          });
-        }
-        void send({ ...nodeAction, arguments: argumentsMap });
-      });
-    }
-    if (node.kind === 'tabs') {
-      const key = String(props.id || path);
-      const children = node.children || [];
-      const tablist = document.createElement('div');
-      tablist.className = 'game-tab-list';
-      tablist.setAttribute('role', 'tablist');
-      tablist.setAttribute('aria-label', String(props.label || 'Game information'));
-      const buttons: HTMLButtonElement[] = [];
-      const panels: HTMLDivElement[] = [];
-      const activate = (index: number): void => {
-        selectedTabs.set(key, index);
-        buttons.forEach((tabBtn, i) => {
-          tabBtn.setAttribute('aria-selected', String(i === index));
-          tabBtn.tabIndex = i === index ? 0 : -1;
-          panels[i].hidden = i !== index;
-        });
-      };
-      children.forEach((child, index) => {
-        const id = `${rendererId}-${path}-${index}`;
-        const tabBtn = document.createElement('button');
-        tabBtn.type = 'button';
-        tabBtn.className = 'game-button game-tab';
-        tabBtn.id = `${id}-tab`;
-        tabBtn.textContent = String(child.props?.label || `Tab ${index + 1}`);
-        tabBtn.setAttribute('role', 'tab');
-        tabBtn.setAttribute('aria-controls', `${id}-panel`);
-        tabBtn.addEventListener('click', () => activate(index));
-        tabBtn.addEventListener('keydown', (event: KeyboardEvent) => {
-          let next: number;
-          if (event.key === 'ArrowRight') next = (index + 1) % children.length;
-          else if (event.key === 'ArrowLeft')
-            next = (index + children.length - 1) % children.length;
-          else if (event.key === 'Home') next = 0;
-          else if (event.key === 'End') next = children.length - 1;
-          else return;
-          event.preventDefault();
-          activate(next);
-          buttons[next].focus();
-        });
-        const panel = document.createElement('div');
-        panel.className = 'game-node game-tab-panel';
-        if (typeof props.panelHeight === 'number' && Number.isFinite(props.panelHeight)) {
-          panel.style.height = `min(${Math.max(160, Math.min(560, Math.floor(props.panelHeight)))}px, 55vh)`;
-        }
-        panel.append(nodeView(child, depth + 1, `${path}-${index}`, formAction));
-        panel.id = `${id}-panel`;
-        panel.setAttribute('role', 'tabpanel');
-        panel.setAttribute('aria-labelledby', tabBtn.id);
-        panel.tabIndex = 0;
-        buttons.push(tabBtn);
-        panels.push(panel);
-        tablist.append(tabBtn);
-      });
-      element.append(tablist, ...panels);
-      activate(Math.min(selectedTabs.get(key) || 0, Math.max(0, children.length - 1)));
-    } else {
-      (node.children || []).forEach((child, index) =>
-        element.append(nodeView(child, depth + 1, `${path}-${index}`, formAction)),
-      );
-    }
-    if (node.kind === 'input' && props.label && !props.labelHidden) {
-      const label = document.createElement('label');
-      label.className = 'game-input-field';
-      const caption = document.createElement('span');
-      caption.textContent = String(props.label);
-      label.append(caption, element);
-      return label;
-    }
+    (node.children || []).forEach((child) => element.append(renderSvgSceneNode(child, depth + 1)));
     return element;
   }
 
@@ -1076,7 +783,7 @@ export function createGameRenderer({
       const sceneSignature = scene ? JSON.stringify([scene, canvasPage]) : '';
       if (sceneSignature !== canvasSceneSignature) {
         canvasSceneSignature = sceneSignature;
-        const root = scene ? nodeView(scene) : null;
+        const root = scene ? renderSvgSceneNode(scene) : null;
         if (root instanceof SVGElement && typeof canvasPage === 'string') {
           root.setAttribute('viewBox', canvasPage);
           root.setAttribute('preserveAspectRatio', 'xMidYMid meet');
@@ -1164,12 +871,12 @@ export function createGameRenderer({
 
     resetHtmlPanelHost();
     container.replaceChildren();
-    const { panel, controls } = createPanelShell();
-    currentView().forEach((node, index) => panel.append(nodeView(node, 0, String(index))));
-    syncPanelShell(panel, controls);
-    const feedbackTarget = panel.querySelector('[data-game-layout="sidebar"] > .game-column') || panel;
-    populateFeedback(feedbackTarget, shortcuts);
-    container.append(panel);
+    if (hasError) {
+      const { panel, controls } = createPanelShell();
+      syncPanelShell(panel, controls);
+      populateFeedback(panel, shortcuts);
+      container.append(panel);
+    }
   }
 
   return {
@@ -1204,7 +911,6 @@ export function createGameRenderer({
       }
       const changed =
         target?.definition_hash !== game?.definition_hash || target?.revision !== game?.revision;
-      if (changed) inputValues.clear();
       // Polling, permission changes and placement updates are not new game actions.
       // The first payload establishes the baseline; subsequent revisions signal updates.
       if (!target) {
@@ -1233,7 +939,6 @@ export function createGameRenderer({
       if (target?.definition_hash !== game?.definition_hash) {
         keyboardReleased = false;
         localPlacement = null;
-        selectedTabs.clear();
       }
       game = target ?? null;
       if (activePointerId === null) {

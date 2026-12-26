@@ -67,8 +67,6 @@ export interface GameSnapshots {
   readonly checkers_near_win_1: GamePayload;
   readonly checkers_near_win_2: GamePayload;
   readonly checkers_near_win_stamps: DoodleSnapshotPayload;
-  readonly form_0: GamePayload;
-  readonly form_1: GamePayload;
   readonly panel_0: GamePayload;
   readonly panel_1: GamePayload;
   readonly counter_badge_0: GamePayload;
