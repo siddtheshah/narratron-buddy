@@ -14,7 +14,7 @@ Keep `panel.html` 100% passive (zero authored JavaScript, sandboxed iframe, stri
   - Safe dynamic visuals: `data-panel-src` restricted to pre-inlined `svg_assets` keys, plus `data-panel-class` and either allowlisted `data-panel-style-*` properties (no `url()`) or a geometry-only SVG subset for dynamic diagrams/meters.
   - Optional `data-panel-tab` helper if CSS-only radio tabs / `<details>` feel too verbose.
 - [x] [Completed: Antigravity] Add Go-to-CEL transpiled `ActionFn` / `ActionExprFn` helpers to `gamesdk.PanelBuilder` (`game_engine/gamesdk/view.go`, `compiler.go`) so `panel` game definitions have zero raw CEL strings (and migrate existing `panel` games: `example_adventure`, `space-funk-odyssey`, `undertow`, `example_game`).
-- [ ] [Claimed: Antigravity | Deadline: 2026-12-26T20:19:37Z] Migrate the 5 remaining `view` adventures to `panel`:
+- [x] [Completed: Antigravity] Migrate the 5 remaining `view` adventures to `panel`:
   - `the-vesper-line` (no repeats, 11 actions, 26-child dynamic inline SVG diagram, `canvas_api`)
   - `the-trader` (4 repeats, 16 actions, 3-child dynamic inline SVG)
   - `pantheon-of-hearts` (10 repeats, 8 actions, form/input, tabs, dynamic SVG icons)
