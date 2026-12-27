@@ -1,4 +1,4 @@
-#game-state-layer { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
+#game-state-layer { position: absolute; inset: 0; z-index: 22; pointer-events: none; }
 #game-state-layer[hidden] { display: none; }
 .game-canvas-scene { position: relative; pointer-events: none; }
 .game-canvas-scene > .game-svg { display: block; width: 100%; height: 100%; }

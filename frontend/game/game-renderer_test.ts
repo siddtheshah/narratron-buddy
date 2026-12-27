@@ -882,3 +882,52 @@ for (const change of ['revision', 'permission', 'package'] as const) {
     await expect(page.getByRole('alert')).toContainText('Local exploration was discarded');
   });
 }
+
+test('open game panel layers above canvas narration text while keeping toggle button accessible', async ({
+  canvas,
+  page,
+}) => {
+  await canvas.mount({
+    viewport: { width: 1000, height: 800 },
+    stylesheets: ['/static/css/narration-pane.css', '/static/css/game-renderer.css'],
+    inlineStyles: [
+      'body { margin: 0; padding: 0; width: 1000px; height: 800px; position: relative; }',
+      '#image-container { position: relative; width: 1000px; height: 800px; }',
+    ],
+    html: `
+      <div id="image-container">
+        <div id="game-state-layer">
+          <div class="game-panel" style="left: 50%; top: 82%; width: 460px; height: 220px;">
+            <button type="button" class="game-button">Game Action</button>
+          </div>
+        </div>
+        <div id="scene-dialogue-overlay" class="narration-interactive">
+          <div class="scene-description">Narration text should remain behind the open game panel.</div>
+        </div>
+        <button id="game-state-toggle-btn" aria-label="Toggle game" aria-expanded="true"></button>
+      </div>
+    `,
+  });
+
+  const layering = await page.evaluate(() => {
+    const gameLayer = document.getElementById('game-state-layer')!;
+    const narrationOverlay = document.getElementById('scene-dialogue-overlay')!;
+    const toggleBtn = document.getElementById('game-state-toggle-btn')!;
+    const panel = document.querySelector('.game-panel')!;
+    const narrationText = document.querySelector('#scene-dialogue-overlay .scene-description')!;
+    const narrationRect = narrationText.getBoundingClientRect();
+    const overlapX = narrationRect.left + narrationRect.width / 2;
+    const overlapY = narrationRect.top + narrationRect.height / 2;
+    const topElement = document.elementFromPoint(overlapX, overlapY);
+    return {
+      gameLayerZ: Number(getComputedStyle(gameLayer).zIndex),
+      narrationZ: Number(getComputedStyle(narrationOverlay).zIndex),
+      toggleBtnZ: Number(getComputedStyle(toggleBtn).zIndex),
+      topInsidePanel: topElement !== null && panel.contains(topElement),
+    };
+  });
+
+  expect(layering.gameLayerZ).toBeGreaterThan(layering.narrationZ);
+  expect(layering.toggleBtnZ).toBeGreaterThan(layering.gameLayerZ);
+  expect(layering.topInsidePanel).toBe(true);
+});
