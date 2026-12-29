@@ -632,3 +632,233 @@ test('canvas reserves plain Space while rebinding the action wheel', async ({ ca
   await page.keyboard.press('Escape');
   await expect(rebind).not.toHaveClass(/rebinding/);
 });
+
+test('multi-key hotkeys with repeats and out-of-order releases never activate focused buttons', async ({
+  canvas,
+  page,
+}) => {
+  await mountHotkeyHarness(canvas, page);
+
+  await page.evaluate(() => {
+    const btn = document.createElement('button');
+    btn.id = 'chrome-toggle-btn';
+    btn.type = 'button';
+    btn.textContent = 'Chrome Toggle';
+    document.body.appendChild(btn);
+    (window as unknown as { chromeToggleClicks: number }).chromeToggleClicks = 0;
+    btn.addEventListener('click', () => {
+      (window as unknown as { chromeToggleClicks: number }).chromeToggleClicks += 1;
+    });
+  });
+
+  const chromeBtn = page.locator('#chrome-toggle-btn');
+  const getState = async () =>
+    page.evaluate(() => {
+      const win = window as unknown as HotkeyHarnessWindow & { chromeToggleClicks: number };
+      return {
+        chromeToggleClicks: win.chromeToggleClicks,
+        connectClickCount: win.connectClickCount,
+        beginMicPressCalls: [...win.beginMicPressCalls],
+        releaseMicPressCount: win.releaseMicPressCount,
+        micPressSourceFlag: win.micPressSourceFlag,
+      };
+    });
+
+  // 1. Push-to-talk Shift+Space held past OS repeat, releasing Space BEFORE Shift.
+  await page.evaluate(() => {
+    (window as unknown as HotkeyHarnessWindow).micModeFlag = 'push-to-talk';
+  });
+  await chromeBtn.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Space'); // repeat keydown
+  await page.keyboard.up('Space'); // Space released while Shift still held
+  await page.keyboard.up('Shift');
+  expect(await getState()).toEqual({
+    chromeToggleClicks: 0,
+    connectClickCount: 0,
+    beginMicPressCalls: ['hotkey'],
+    releaseMicPressCount: 1,
+    micPressSourceFlag: null,
+  });
+
+  // 2. Push-to-talk Shift+Space held past repeat, releasing Shift BEFORE Space (with trailing repeat).
+  await chromeBtn.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Space'); // repeat while Shift held
+  await page.keyboard.up('Shift'); // releases PTT first
+  await page.keyboard.down('Space'); // trailing repeat after Shift released
+  await page.keyboard.up('Space');
+  expect(await getState()).toEqual({
+    chromeToggleClicks: 0,
+    connectClickCount: 0,
+    beginMicPressCalls: ['hotkey', 'hotkey'],
+    releaseMicPressCount: 2,
+    micPressSourceFlag: null,
+  });
+
+  // 3. Push-to-talk with extra modifier pressed mid-hold and Space released first.
+  await chromeBtn.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Control');
+  await page.keyboard.down('Space'); // repeat with Shift+Control
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Control');
+  await page.keyboard.up('Shift');
+  expect(await getState()).toEqual({
+    chromeToggleClicks: 0,
+    connectClickCount: 0,
+    beginMicPressCalls: ['hotkey', 'hotkey', 'hotkey'],
+    releaseMicPressCount: 3,
+    micPressSourceFlag: null,
+  });
+
+  // 4. Dropped Shift keyup followed by plain Space keyup still releases PTT.
+  await chromeBtn.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent('keyup', {
+        code: 'Space',
+        key: ' ',
+        shiftKey: false,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Shift');
+  expect(await getState()).toEqual({
+    chromeToggleClicks: 0,
+    connectClickCount: 0,
+    beginMicPressCalls: ['hotkey', 'hotkey', 'hotkey', 'hotkey'],
+    releaseMicPressCount: 4,
+    micPressSourceFlag: null,
+  });
+
+  // 5. Sloppy press order: Space down slightly before Shift down, with and without repeat.
+  await chromeBtn.focus();
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space'); // repeat with Shift held
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Shift');
+
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Shift');
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Shift');
+  expect((await getState()).chromeToggleClicks).toBe(0);
+
+  // 6. Toggle mode held past repeat on both chrome button and focused agentConnectBtn itself.
+  await page.evaluate(() => {
+    (window as unknown as HotkeyHarnessWindow).micModeFlag = 'toggle';
+  });
+  await chromeBtn.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Shift');
+  expect(await getState()).toMatchObject({ chromeToggleClicks: 0, connectClickCount: 1 });
+
+  await page.locator('#agent-connect-btn').focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Shift');
+  expect(await getState()).toMatchObject({ chromeToggleClicks: 0, connectClickCount: 2 });
+
+  // 7. Rebound Shift+Enter hotkey: repeat and modifier-first release never click focused button,
+  //    while plain Enter afterwards still activates the button normally.
+  await page.evaluate(() => {
+    const win = window as unknown as HotkeyHarnessWindow;
+    win.micModeFlag = 'push-to-talk';
+    win.hotkeyControls?.setMicHotkey({
+      code: 'Enter',
+      key: 'Enter',
+      altKey: false,
+      ctrlKey: false,
+      shiftKey: true,
+    });
+  });
+  await chromeBtn.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter'); // repeat while Shift held
+  await page.keyboard.up('Shift');
+  await page.keyboard.down('Enter'); // trailing repeat after Shift released
+  await page.keyboard.up('Enter');
+
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter'); // Enter released before Shift
+  await page.keyboard.up('Shift');
+  expect(await getState()).toMatchObject({
+    chromeToggleClicks: 0,
+    releaseMicPressCount: 6,
+  });
+
+  // Plain Enter on the focused button still clicks it for keyboard accessibility.
+  await page.keyboard.press('Enter');
+  expect((await getState()).chromeToggleClicks).toBe(1);
+
+  // 8. Non-orator pressing Shift+Space on a focused button never clicks it.
+  await page.evaluate(() => {
+    const win = window as unknown as HotkeyHarnessWindow;
+    win.hotkeyControls?.setMicHotkey({
+      code: 'Space',
+      key: ' ',
+      altKey: false,
+      ctrlKey: false,
+      shiftKey: true,
+    });
+    win.isOratorFlag = false;
+  });
+  await chromeBtn.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Shift');
+  expect((await getState()).chromeToggleClicks).toBe(1);
+
+  // 9. Holding Ctrl+Space past repeat opens command overlay without immediately closing or clicking button.
+  await page.evaluate(() => {
+    (window as unknown as HotkeyHarnessWindow).isOratorFlag = true;
+  });
+  await chromeBtn.focus();
+  await page.keyboard.down('Control');
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Space'); // repeat while opening
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Control');
+  await expect(page.locator('#orator-command-overlay')).toHaveClass(/active/);
+  await expect(page.locator('#orator-command-input')).toBeFocused();
+  expect((await getState()).chromeToggleClicks).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#orator-command-overlay')).not.toHaveClass(/active/);
+
+  // 10. Window blur mid-hold clears consumed key tracking; Shift+Space still types space in inputs.
+  await chromeBtn.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Shift');
+
+  const chatInput = page.locator('#chat-input');
+  await chatInput.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('KeyA');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('KeyB');
+  await page.keyboard.up('Shift');
+  await expect(chatInput).toHaveValue('A B');
+});

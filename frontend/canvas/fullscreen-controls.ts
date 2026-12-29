@@ -151,6 +151,9 @@ export function createFullscreenControlsController(
     mouseInactivityTimer = setTimeout(() => {
       mouseInactivityTimer = null;
       document.body.classList.remove('ui-visible');
+      if (fullscreenBtn && document.activeElement === fullscreenBtn) {
+        fullscreenBtn.blur();
+      }
     }, cinematicInactivityMs);
   }
 
@@ -258,7 +261,14 @@ export function createFullscreenControlsController(
     }
   }
 
-  fullscreenBtn?.addEventListener('click', toggleFullScreen);
+  const onFullscreenBtnClick = (event: MouseEvent): void => {
+    if (event.detail > 0) {
+      fullscreenBtn?.blur();
+    }
+    toggleFullScreen();
+  };
+
+  fullscreenBtn?.addEventListener('click', onFullscreenBtnClick);
   for (const evt of FULLSCREEN_CHANGE_EVENTS) {
     document.addEventListener(evt, updateFullscreenUI);
   }
@@ -273,7 +283,7 @@ export function createFullscreenControlsController(
     togglePanel: () => layoutResize.togglePanel(),
     darkenUntilStable: (delay?: number) => layoutResize.darkenUntilStable(delay),
     destroy: () => {
-      fullscreenBtn?.removeEventListener('click', toggleFullScreen);
+      fullscreenBtn?.removeEventListener('click', onFullscreenBtnClick);
       for (const evt of FULLSCREEN_CHANGE_EVENTS) {
         document.removeEventListener(evt, updateFullscreenUI);
       }

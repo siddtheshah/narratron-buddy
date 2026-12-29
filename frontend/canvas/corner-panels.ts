@@ -675,6 +675,9 @@ export function createCornerPanels(
     const stopPointer = (e: Event): void => e.stopPropagation();
     const onClick = (e: MouseEvent): void => {
       e.stopPropagation();
+      if (e.detail > 0) {
+        hideCanvasTextButton.blur();
+      }
       setCanvasTextHidden(!isCanvasTextHidden);
     };
     hideCanvasTextButton.addEventListener('pointerdown', stopPointer);

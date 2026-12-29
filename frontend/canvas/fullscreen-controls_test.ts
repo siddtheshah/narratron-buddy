@@ -189,8 +189,9 @@ test('fullscreen toggle updates icon, title, sidebar collapse, resize callback, 
   await expect(fullscreenBtn).toHaveAttribute('title', 'Full Screen (F11)');
   await expect(sidebar).not.toHaveClass(/collapsed/);
 
-  // Enter fullscreen via button click.
+  // Enter fullscreen via button click; pointer click blurs the button so Space/hotkeys cannot re-trigger it.
   await fullscreenBtn.click();
+  await expect(fullscreenBtn).not.toBeFocused();
   await expect(page.locator('body')).toHaveClass(/fullscreen-cinematic/);
   await expect(page.locator('body')).toHaveClass(/ui-visible/);
   await expect(sidebar).toHaveClass(/collapsed/);
@@ -206,9 +207,14 @@ test('fullscreen toggle updates icon, title, sidebar collapse, resize callback, 
     await page.evaluate(() => (window as unknown as FullscreenHarnessWindow).canvasResizeCalls),
   ).toBeGreaterThanOrEqual(1);
 
+  // Even if #fullscreen-btn is focused via keyboard, hiding the cinematic header blurs it.
+  await fullscreenBtn.focus();
+  await expect(fullscreenBtn).toBeFocused();
+
   // Cinematic UI hides after 2500ms of inactivity; mousemove restores it and restarts timer.
   await page.clock.fastForward(2400);
   await expect(page.locator('body')).not.toHaveClass(/ui-visible/);
+  await expect(fullscreenBtn).not.toBeFocused();
 
   await page.evaluate(() => window.dispatchEvent(new MouseEvent('mousemove')));
   await expect(page.locator('body')).toHaveClass(/ui-visible/);

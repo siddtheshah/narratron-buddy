@@ -224,11 +224,21 @@ test('hide canvas text persists and destroy removes corner panel listeners', asy
 
   await btn.click();
   await expect(container).toHaveClass(/hide-canvas-text/);
+  await expect(btn).not.toBeFocused();
   await btn.click();
   await expect(container).not.toHaveClass(/hide-canvas-text/);
+  await expect(btn).not.toBeFocused();
   expect(await page.evaluate(() => localStorage.getItem('narratron-hide-canvas-text'))).toBe(
     'false',
   );
+
+  // Keyboard Enter activation still toggles and keeps keyboard focus.
+  await btn.focus();
+  await page.keyboard.press('Enter');
+  await expect(container).toHaveClass(/hide-canvas-text/);
+  await expect(btn).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(container).not.toHaveClass(/hide-canvas-text/);
 
   // Destroy detaches listeners.
   await page.evaluate(() => {

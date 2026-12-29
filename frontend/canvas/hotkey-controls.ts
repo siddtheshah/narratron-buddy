@@ -191,6 +191,15 @@ function isEditableElement(el: Element | null): boolean {
   return el instanceof HTMLElement && el.isContentEditable;
 }
 
+function isButtonElement(el: Element | null): boolean {
+  if (!el) return false;
+  if (el.tagName === 'BUTTON') return true;
+  if (el instanceof HTMLInputElement) {
+    return el.type === 'button' || el.type === 'submit' || el.type === 'reset';
+  }
+  return el.getAttribute('role') === 'button';
+}
+
 function isSpaceEvent(event: KeyboardEvent): boolean {
   return ['Space', ' '].includes(event.code) || ['Space', ' ', 'Spacebar'].includes(event.key);
 }
@@ -242,6 +251,7 @@ export function createHotkeyControlsController(
   let isRebindingTextHotkey = false;
   let micFlashTimer: ReturnType<typeof setTimeout> | null = null;
   let textFlashTimer: ReturnType<typeof setTimeout> | null = null;
+  const consumedKeyCodes = new Set<string>();
 
   let currentHotkey: HotkeySpec = loadStoredHotkey(MIC_HOTKEY_STORAGE_KEY, DEFAULT_MIC_HOTKEY);
   let currentTextHotkey: HotkeySpec = loadStoredHotkey(
@@ -442,6 +452,39 @@ export function createHotkeyControlsController(
     updateTextHotkeyUI();
   }
 
+  function consumeHotkeyEvent(event: KeyboardEvent): void {
+    event.preventDefault();
+    if (event.code) {
+      consumedKeyCodes.add(event.code);
+    }
+  }
+
+  function matchesAnyActiveHotkey(event: KeyboardEvent): boolean {
+    return (
+      hotkeyMatchesEvent(event, currentHotkey) ||
+      hotkeyMatchesEvent(event, currentTextHotkey)
+    );
+  }
+
+  function shouldReleaseHotkeyPress(event: KeyboardEvent): boolean {
+    return (
+      event.code === currentHotkey.code ||
+      Boolean(event.altKey) !== Boolean(currentHotkey.altKey) ||
+      Boolean(event.ctrlKey) !== Boolean(currentHotkey.ctrlKey) ||
+      Boolean(event.shiftKey) !== Boolean(currentHotkey.shiftKey)
+    );
+  }
+
+  const clearConsumedKeyCodes = (): void => {
+    consumedKeyCodes.clear();
+  };
+
+  const onDocumentVisibilityChange = (): void => {
+    if (document.hidden) {
+      consumedKeyCodes.clear();
+    }
+  };
+
   // Plain Space is reserved for typing, never canvas shortcuts or button activation.
   const onPlainSpace = (event: KeyboardEvent): void => {
     if (
@@ -453,6 +496,12 @@ export function createHotkeyControlsController(
     ) {
       return;
     }
+    if (event.type === 'keyup') {
+      consumedKeyCodes.delete(event.code);
+      if (getMicPressSource() === 'hotkey' && event.code === currentHotkey.code) {
+        releaseMicPress?.();
+      }
+    }
     const editing = isEditableElement(document.activeElement);
     if (!editing) event.preventDefault();
     event.stopImmediatePropagation();
@@ -460,9 +509,11 @@ export function createHotkeyControlsController(
 
   const onOratorCommandInputKeydown = (event: KeyboardEvent): void => {
     if (event.key === 'Escape' || isTextHotkeyEvent(event)) {
-      event.preventDefault();
+      consumeHotkeyEvent(event);
       event.stopPropagation();
-      closeOratorCommand();
+      if (!event.repeat) {
+        closeOratorCommand();
+      }
     }
   };
 
@@ -516,18 +567,30 @@ export function createHotkeyControlsController(
   };
 
   const onWindowKeydown = (event: KeyboardEvent): void => {
-    if (!isCurrentOrator()) return;
-    if (agentStartStopBtn && document.activeElement === agentStartStopBtn && isSpaceEvent(event)) {
+    const activeElement = document.activeElement;
+    if (isSpaceEvent(event) && isButtonElement(activeElement)) {
       event.preventDefault();
+    }
+
+    if (!event.repeat && event.code) {
+      consumedKeyCodes.delete(event.code);
+    } else if (event.repeat && event.code && consumedKeyCodes.has(event.code)) {
+      event.preventDefault();
+      return;
+    }
+
+    if (!isCurrentOrator()) return;
+    if (agentStartStopBtn && activeElement === agentStartStopBtn && isSpaceEvent(event)) {
+      consumeHotkeyEvent(event);
       return;
     }
     if (
       getMicMode() === 'push-to-talk' &&
       agentConnectBtn &&
-      document.activeElement === agentConnectBtn &&
+      activeElement === agentConnectBtn &&
       (event.code === 'Space' || event.code === 'Enter')
     ) {
-      event.preventDefault();
+      consumeHotkeyEvent(event);
       if (!event.repeat) beginMicPress?.('button-key');
       return;
     }
@@ -537,6 +600,7 @@ export function createHotkeyControlsController(
       event.stopPropagation();
 
       if (event.code === 'Escape') {
+        consumeHotkeyEvent(event);
         cancelTextHotkeyRebind();
         return;
       }
@@ -544,6 +608,7 @@ export function createHotkeyControlsController(
         return;
       }
 
+      consumeHotkeyEvent(event);
       currentTextHotkey = {
         code: event.code,
         key: event.key,
@@ -576,6 +641,7 @@ export function createHotkeyControlsController(
       event.stopPropagation();
 
       if (event.code === 'Escape') {
+        consumeHotkeyEvent(event);
         cancelMicHotkeyRebind(true);
         return;
       }
@@ -583,6 +649,7 @@ export function createHotkeyControlsController(
         return;
       }
 
+      consumeHotkeyEvent(event);
       currentHotkey = {
         code: event.code,
         key: event.key,
@@ -618,26 +685,30 @@ export function createHotkeyControlsController(
       return;
     }
 
-    if (event.repeat) return;
-
     if (hotkeyMatchesEvent(event, currentTextHotkey)) {
-      event.preventDefault();
       if (isOratorCommandOpen()) {
-        closeOratorCommand();
-      } else {
-        if (isEditableElement(document.activeElement)) {
-          return;
+        consumeHotkeyEvent(event);
+        if (!event.repeat) {
+          closeOratorCommand();
         }
+        return;
+      }
+      if (isEditableElement(activeElement)) {
+        return;
+      }
+      consumeHotkeyEvent(event);
+      if (!event.repeat) {
         openOratorCommand();
       }
       return;
     }
 
     if (isOratorCommandOpen()) return;
-    if (isEditableElement(document.activeElement)) return;
+    if (isEditableElement(activeElement)) return;
 
     if (hotkeyMatchesEvent(event, currentHotkey)) {
-      event.preventDefault();
+      consumeHotkeyEvent(event);
+      if (event.repeat) return;
       if (getMicMode() === 'push-to-talk') {
         beginMicPress?.('hotkey');
       } else if (agentConnectBtn && !agentConnectBtn.disabled) {
@@ -647,7 +718,13 @@ export function createHotkeyControlsController(
   };
 
   const onWindowKeyup = (event: KeyboardEvent): void => {
-    if (agentStartStopBtn && document.activeElement === agentStartStopBtn && isSpaceEvent(event)) {
+    const activeElement = document.activeElement;
+    const wasConsumed = Boolean(event.code) && consumedKeyCodes.delete(event.code);
+    if (wasConsumed || (isSpaceEvent(event) && isButtonElement(activeElement))) {
+      event.preventDefault();
+    }
+
+    if (agentStartStopBtn && activeElement === agentStartStopBtn && isSpaceEvent(event)) {
       event.preventDefault();
       return;
     }
@@ -655,14 +732,21 @@ export function createHotkeyControlsController(
     if (pressSource === 'button-key' && (event.code === 'Space' || event.code === 'Enter')) {
       event.preventDefault();
       releaseMicPress?.();
-    } else if (
-      pressSource === 'hotkey' &&
-      (event.code === currentHotkey.code ||
-        Boolean(event.altKey) !== Boolean(currentHotkey.altKey) ||
-        Boolean(event.ctrlKey) !== Boolean(currentHotkey.ctrlKey) ||
-        Boolean(event.shiftKey) !== Boolean(currentHotkey.shiftKey))
-    ) {
+      return;
+    }
+    if (pressSource === 'hotkey' && shouldReleaseHotkeyPress(event)) {
+      if (event.code === currentHotkey.code || isSpaceEvent(event)) {
+        event.preventDefault();
+      }
       releaseMicPress?.();
+      return;
+    }
+    if (
+      isCurrentOrator() &&
+      !isEditableElement(activeElement) &&
+      matchesAnyActiveHotkey(event)
+    ) {
+      event.preventDefault();
     }
   };
 
@@ -680,6 +764,8 @@ export function createHotkeyControlsController(
   micHotkeyBtn?.addEventListener('click', onMicHotkeyBtnClick);
   window.addEventListener('keydown', onWindowKeydown);
   window.addEventListener('keyup', onWindowKeyup);
+  window.addEventListener('blur', clearConsumedKeyCodes);
+  document.addEventListener('visibilitychange', onDocumentVisibilityChange);
 
   return {
     getMicHotkey: () => ({ ...currentHotkey }),
@@ -696,6 +782,7 @@ export function createHotkeyControlsController(
     openOratorCommand,
     closeOratorCommand,
     destroy: () => {
+      consumedKeyCodes.clear();
       clearMicRebindStyles(false);
       clearTextRebindStyles();
       if (capturePlainSpace) {
@@ -709,6 +796,8 @@ export function createHotkeyControlsController(
       micHotkeyBtn?.removeEventListener('click', onMicHotkeyBtnClick);
       window.removeEventListener('keydown', onWindowKeydown);
       window.removeEventListener('keyup', onWindowKeyup);
+      window.removeEventListener('blur', clearConsumedKeyCodes);
+      document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
     },
   };
 }

@@ -617,3 +617,72 @@ test('spacebar cannot summon or banish agent when agentStartStopBtn is focused a
   await page.keyboard.type('hello world');
   await expect(chatInput).toHaveValue('hello world');
 });
+
+test('Shift+Space push-to-talk release never exits fullscreen or toggles hide-canvas-text', async ({
+  canvas,
+  page,
+}) => {
+  await page.addInitScript({ content: installToggleMicMocks() });
+
+  await canvas.openCanvas({
+    isOrator: true,
+    viewport: { width: 1400, height: 900 },
+    localStorage: { narratron_mic_mode: 'push-to-talk' },
+    apiRoutes: {
+      '/api/theaters/stage/agent/start': async (route) => {
+        await route.fulfill({ json: { ok: true } });
+      },
+    },
+  });
+
+  await page.evaluate(() => {
+    let mockFsEl: Element | null = null;
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => mockFsEl,
+    });
+    document.documentElement.requestFullscreen = async () => {
+      mockFsEl = document.documentElement;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    };
+    document.exitFullscreen = async () => {
+      mockFsEl = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    };
+  });
+
+  const fullscreenBtn = page.locator('#fullscreen-btn');
+  const hideTextBtn = page.locator('#hide-canvas-text-btn');
+  const pttBtn = page.locator('#agent-connect-btn');
+  const imgContainer = page.locator('#image-container');
+
+  // 1. Enter fullscreen via click, then also verify when #fullscreen-btn explicitly holds focus.
+  await fullscreenBtn.click();
+  await expect(page.locator('body')).toHaveClass(/fullscreen-cinematic/);
+  await expect(fullscreenBtn).not.toBeFocused();
+
+  await fullscreenBtn.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Space'); // OS key repeat while talking
+  await expect(pttBtn).toHaveText('🎙️ Talking');
+  await page.keyboard.up('Space'); // Release Space before Shift
+  await page.keyboard.up('Shift');
+  await expect(pttBtn).toHaveText('🎙️ Hold to Talk');
+  await expect(page.locator('body')).toHaveClass(/fullscreen-cinematic/);
+
+  // 2. Hide canvas text via click, then also verify when #hide-canvas-text-btn explicitly holds focus.
+  await hideTextBtn.click();
+  await expect(imgContainer).toHaveClass(/hide-canvas-text/);
+  await expect(hideTextBtn).not.toBeFocused();
+
+  await hideTextBtn.focus();
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Space');
+  await page.keyboard.down('Space'); // OS key repeat while talking
+  await expect(pttBtn).toHaveText('🎙️ Talking');
+  await page.keyboard.up('Space'); // Release Space before Shift
+  await page.keyboard.up('Shift');
+  await expect(pttBtn).toHaveText('🎙️ Hold to Talk');
+  await expect(imgContainer).toHaveClass(/hide-canvas-text/);
+});
