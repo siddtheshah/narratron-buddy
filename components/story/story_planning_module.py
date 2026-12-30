@@ -38,7 +38,6 @@ MAX_PLANNER_CONTEXT_SOURCES = 6
 PLANNER_CONTEXT_MIN_PROBABILITY = 0.25
 DEFAULT_TOKEN_BUDGET_PER_EVENT = 16384
 DEFAULT_SCRATCHPAD_CHARACTER_LIMIT = 12000
-DEFAULT_PLANNER_TEMPERATURE = 0.4
 DEFAULT_PLANNER_DEPTH = 1
 MAX_DEEP_READ_LORE_CALLS_PER_RUN = MAX_PLANNER_CONTEXT_SOURCES
 MAX_DEEP_SEARCH_LORE_CALLS_PER_RUN = 6
@@ -495,7 +494,6 @@ class StoryPlanningModule:
                     model=self.deep_planner_model,
                     system_instruction=instruction,
                     prompt=turn_prompt + repair,
-                    temperature=DEFAULT_PLANNER_TEMPERATURE,
                     response_schema=PlannerDecision,
                     cache_key=planner_cache_key,
                     cache_prefix=history_cache_prefix,

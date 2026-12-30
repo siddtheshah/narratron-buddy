@@ -650,7 +650,6 @@ class StoryGameModule:
                 prompt=prompt,
                 system_instruction=system_instruction,
                 model=self.game_model,
-                temperature=0.2,
                 response_schema=None if response_json_schema is not None else GameControlDecision,
                 response_json_schema=response_json_schema,
             )

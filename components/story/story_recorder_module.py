@@ -226,7 +226,7 @@ class StoryRecorderModule:
                         prompt += "\n# Selected background (not new events)\n" + context
                 request = TextResponseRequest(
                     model=self.model, system_instruction=instruction, prompt=prompt + repair,
-                    temperature=0.2, response_schema=RecorderDecision,
+                    response_schema=RecorderDecision,
                 )
                 future = executor.submit(self.providers.text.generate, request)
                 try:
