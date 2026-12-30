@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - next-release
+  pull_request:
+    branches:
+      - main
+      - next-release
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint (Ruff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.13"
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      - name: Run Ruff
+        run: uv run ruff check .
+
+  go:
+    name: Go (CEL Worker & GameSDK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: |
+            game_engine/cel_go_worker/go.sum
+            game_engine/gamesdk/go.sum
+
+      - name: Test CEL Go worker
+        working-directory: game_engine/cel_go_worker
+        run: go test -race ./...
+
+      - name: Build CEL Go worker
+        run: |
+          mkdir -p scratch
+          go -C game_engine/cel_go_worker build -trimpath -o ../../scratch/cel-go-worker .
+
+      - name: Test GameSDK
+        working-directory: game_engine/gamesdk
+        run: go test -race ./...
+
+  frontend:
+    name: Frontend (TypeScript & Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Typecheck, build, and run UI tests
+        run: npm test
+
+      - name: Upload Playwright test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-playwright-results
+          path: test-results/
+          if-no-files-found: ignore
+
+  python:
+    name: Python (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: |
+            game_engine/cel_go_worker/go.sum
+            game_engine/gamesdk/go.sum
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.13"
+
+      - name: Build frontend assets
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build CEL Go worker
+        run: |
+          mkdir -p scratch
+          go -C game_engine/cel_go_worker build -trimpath -o ../../scratch/cel-go-worker .
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      - name: Install Playwright Chromium
+        run: uv run python -m playwright install --with-deps chromium
+
+      - name: Run pytest
+        env:
+          NARRATRON_CEL_GO_WORKER: scratch/cel-go-worker
+        run: uv run pytest -n 2

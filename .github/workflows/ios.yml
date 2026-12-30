@@ -1,0 +1,45 @@
+name: iOS CI
+
+on:
+  push:
+    branches:
+      - main
+      - next-release
+    paths:
+      - ios/**
+      - .github/workflows/ios.yml
+  pull_request:
+    branches:
+      - main
+      - next-release
+    paths:
+      - ios/**
+      - .github/workflows/ios.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: NarratronKit Tests & iOS Build
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run NarratronKit unit tests
+        run: swift test --package-path ios/NarratronKit
+
+      - name: Build iOS app and Widget Extension
+        run: >-
+          xcodebuild
+          -project ios/Narratron.xcodeproj
+          -scheme Narratron
+          -destination 'generic/platform=iOS'
+          CODE_SIGNING_ALLOWED=NO
+          build
