@@ -297,6 +297,23 @@ def test_gemini_text_provider_skips_cache_below_min_chars():
     assert client.models.last_kwargs["config"].cached_content is None
 
 
+def test_default_min_cache_chars_skips_prompt_below_gemini_token_minimum():
+    # Gemini counted 18,802 characters of story prompt as 3,935 tokens and rejected the cache.
+    client = DummyClient()
+    provider = GeminiTextResponseProvider(client=client)
+    prefix = "p" * 474
+    request = TextResponseRequest(
+        prompt=f"{prefix}\n\nturn 1",
+        system_instruction="s" * 18_328,
+        cache_key="responder:t1",
+        cache_prefix=prefix,
+    )
+
+    provider.generate(request)
+
+    assert client.caches.created == []
+
+
 def test_gemini_text_provider_skips_explicit_cache_for_helium():
     client = DummyClient()
     provider = GeminiTextResponseProvider(client=client, min_cache_chars=10)

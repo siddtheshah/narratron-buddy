@@ -25,7 +25,9 @@ from providers.text_response_provider import (
 logger = logging.getLogger(__name__)
 
 # Vertex AI explicit caching requires >= 4,096 tokens on gemini-3.5-flash-lite.
-DEFAULT_MIN_CACHE_CHARS = 18_000
+# Story prompts run up to ~4.8 characters per token, so leave headroom: a cache request
+# below the token minimum is rejected and fails the turn.
+DEFAULT_MIN_CACHE_CHARS = 24_000
 DEFAULT_CACHE_REFRESH_DELTA_CHARS = 16_000
 _CACHE_EXPIRY_MARGIN_SECONDS = 30.0
 MODELS_WITHOUT_EXPLICIT_CACHING: frozenset[str] = frozenset({"gemini-4-helium"})
