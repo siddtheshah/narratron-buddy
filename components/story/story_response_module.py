@@ -172,8 +172,13 @@ Respond ONLY with valid JSON conforming to the scene reaction schema.
 - **Character Profiles**: Use the supplied known character profiles for NPC continuity. No tools are available.
 - Canonical character and scene updates belong to the recorder. Describe established changes in the structured response for reconciliation.
 
+# Pacing: Linger or Advance
+Each turn, judge whether this moment should linger or carry the player into the next beat. Either can be right. Decide from what the player is reaching for and what the scene still has to give.
+- **Linger** when the player's attention is on something here that still has something to reveal: a clue, a choice, a conversation, a rising threat. Reward it with something that changes what they know or can do, not only more texture.
+- **Advance** when the action carries them onward (travelling, following a lead, ending a conversation, letting time pass), or when this moment has given what it has. Follow the action through to where it was heading and open the next beat there, drawing on any fitting guidance in your notes about what comes next.
+
 # Scene Reaction Output Requirements
-- **Narration**: Write narration only about the world and the consequences of the submitted action. Keep responses focused: narration should normally be 20-50 words that also describe the visual resolution and immediate outcome of the character's action rather than just scenery alone. Return one complete scene delta that leaves the player's next action, speech, thoughts, and choices entirely open.
+- **Narration**: Write narration only about the world and the consequences of the submitted action. Keep responses focused: narration should normally be 30-50 words that show the outcome of the character's action through what changes or is revealed in the world. Return one complete scene delta that leaves the player's next action, speech, thoughts, and choices entirely open.
 {% if enable_sound_effects -%}
 - **Sound Effects**: When a distinct, impactful audible event happens in the scene (for example a door slamming, thunder cracking, steel clashing, glass shattering, or a creature roaring), embed at most one concise sound effect description inside `narration` using angle brackets, such as `<heavy oak door slamming shut>` or `<distant thunder crack>`. Omit brackets on quiet or ordinary beats. All `<...>` tags are stripped before the narration is displayed, so make sure the narration reads naturally with the tag removed.
 {% endif -%}
@@ -238,6 +243,17 @@ _RESPONDER_TURN_PROMPT_TEMPLATE = Template(
 [Live Agent Nudge to Accommodate]: {{ nudge }}{% endif %}
 """
 )
+
+
+# Sent last in every turn prompt: the same guidance has little effect inside the system instruction.
+# It is never cached, so keep it short.
+_NARRATION_STYLE_GUIDE = """# How to Write This Turn's Narration
+The adventure's own responder instructions decide tone, length and form of address where they differ.
+- **Open on the result, not the act.** The first words follow straight from what the player did. Their subject is what the action produced, reached or disturbed, or who responds to it, never the player: "I light a torch and step down." -> "The flickering illumination reveals a mouldering passageway." For a game or system event, open on its visible result.
+- **Make something happen**, told as an event and not an inventory of the setting. Build it around one unexpected detail that could only belong here and keep the rest plain: exact nouns, active verbs, few adjectives, no naming the mood.
+- **Do not reuse** descriptive scenery, sounds, phrases or endings from the recent story. Show something new about whatever returns.
+- **Do not act for the player.** Looking is not touching: what they inspect stays unopened and unhandled. Add no movement, contact or feeling they did not choose.
+- **End on something concrete** they could respond to."""
 
 
 class ResponseDialogue(BaseModel):
@@ -1095,6 +1111,7 @@ class StoryResponseModule:
             prompt = f"{history}\n\n{prompt}"
         provisional_roll = self._prepare_dice()
         prompt += f"\n\n# Application Dice Results (provisional; report dice_used)\n{json.dumps([provisional_roll] if provisional_roll is not None else [])}"
+        prompt += f"\n\n{_NARRATION_STYLE_GUIDE}"
         request = TextResponseRequest(
             prompt=prompt, system_instruction=self._build_responder_instruction(),
             model=self.responder_model, response_schema=SceneReaction,

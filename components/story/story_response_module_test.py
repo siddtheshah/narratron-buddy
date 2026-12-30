@@ -25,6 +25,7 @@ from components.lore_library import LoreLibrary
 from components.notepad import Notepad
 from components.story.story_recording_journal import StoryHistoryEvent, StoryRecordingJournal
 from components.story.story_response_module import (
+    _NARRATION_STYLE_GUIDE,
     ResponseCharacter,
     ResponseDialogue,
     SceneReaction,
@@ -248,6 +249,16 @@ class TestStoryResponseModuleBehavior(unittest.TestCase):
         self.assertEqual(result['die_rolls'][0]['total'], 17)
         self.assertEqual(result['die_rolls'][0]['reason'], 'Force the gate')
         self.assertEqual(result['lore_docs_browsed'], ['lore.txt'])
+
+    def test_narration_style_guide_is_last_in_turn_prompt(self) -> None:
+        self.provider.generate.return_value = TextResponseResult(
+            text='{"narration":"The hinge gives."}', provider='test', model='test',
+        )
+        self.module._resolve_user_action('I push the door.', publish=False)
+        prompt = self.provider.generate.call_args.args[0].prompt
+        self.assertTrue(prompt.endswith(_NARRATION_STYLE_GUIDE))
+        self.assertLess(prompt.index('I push the door.'), prompt.index(_NARRATION_STYLE_GUIDE))
+        self.assertLess(prompt.index('# Application Dice Results'), prompt.index(_NARRATION_STYLE_GUIDE))
 
     def test_unused_provisional_roll_is_not_recorded_or_published(self) -> None:
         self.provider.generate.return_value = TextResponseResult(
@@ -1103,6 +1114,7 @@ class TestResponderInstructionAndTurnPrompt(unittest.TestCase):
         self.assertIn("# Core Improv & Player Agency Principles", instruction)
         self.assertIn("# Player Death, Lethal Consequences, Death Hints & Restarts", instruction)
         self.assertIn("# Supplied Context", instruction)
+        self.assertIn("# Pacing: Linger or Advance", instruction)
         self.assertIn("# Scene Reaction Output Requirements", instruction)
         self.assertIn("# Character Generation", instruction)
         self.assertIn("# Scene Reference", instruction)
