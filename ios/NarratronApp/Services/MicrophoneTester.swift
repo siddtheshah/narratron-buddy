@@ -182,7 +182,7 @@ final class MicrophoneTester {
                 try session.setCategory(
                     .playAndRecord,
                     mode: .videoChat,
-                    options: [.allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay, .defaultToSpeaker]
+                    options: [.narratronBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay, .defaultToSpeaker]
                 )
                 temporarilyConfigured = true
             } catch {
@@ -236,7 +236,7 @@ final class MicrophoneTester {
             try session.setCategory(
                 .playAndRecord,
                 mode: .default,
-                options: [.allowBluetoothHFP, .defaultToSpeaker]
+                options: [.narratronBluetoothHFP, .defaultToSpeaker]
             )
             try session.setPreferredSampleRate(MicrophoneTestPCMBuffer.sampleRate)
             try session.setPreferredIOBufferDuration(0.020)

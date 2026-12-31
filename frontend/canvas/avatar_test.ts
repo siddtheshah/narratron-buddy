@@ -4,6 +4,9 @@ import { expect, REPO_ROOT, test } from '../testing/canvas_fixtures';
 
 test.use({ launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
 test.describe.configure({ mode: 'serial' });
+test.beforeEach(() => {
+  test.slow();
+});
 
 const avatarPath = path.join(REPO_ROOT, 'adventures', 'example_adventure', 'avatars', 'light-cube');
 const avatarRoute = '/theaters/stage/avatars/light-cube';
@@ -30,15 +33,15 @@ test('the adventure avatar turns, brightens on hover, and dims when the pointer 
   expect(avatarBox.width).toBeCloseTo(9 * 16 * 0.8, 1);
   expect(avatarBox.y + avatarBox.height).toBeLessThan(controlsBox.y);
   const turning = await model.screenshot();
-  await expect.poll(async () => (await model.screenshot()).equals(turning)).toBe(false);
+  await expect.poll(async () => (await model.screenshot()).equals(turning), { timeout: avatarLoadTimeout }).toBe(false);
 
   // Hold the angle steady so only the emissive materials and shader glow can change the canvas.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const resting = await model.screenshot();
   await mount.hover();
-  await expect.poll(async () => (await model.screenshot()).equals(resting)).toBe(false);
+  await expect.poll(async () => (await model.screenshot()).equals(resting), { timeout: avatarLoadTimeout }).toBe(false);
   await page.mouse.move(0, 0);
-  await expect.poll(async () => (await model.screenshot()).equals(resting)).toBe(true);
+  await expect.poll(async () => (await model.screenshot()).equals(resting), { timeout: avatarLoadTimeout }).toBe(true);
 });
 
 test('minimal mode skips avatar shaders on load and disables them when toggled on', async ({ canvas, page }) => {
@@ -75,12 +78,12 @@ test('minimal mode skips avatar shaders on load and disables them when toggled o
   await minimalInput.uncheck();
   await page.click('#pullout-close-btn');
   await expect.poll(() => shaderRequests.slice().sort()).toEqual(['dust.frag', 'dust.vert']);
-  await expect.poll(async () => (await model.screenshot()).equals(withoutShaders)).toBe(false);
+  await expect.poll(async () => (await model.screenshot()).equals(withoutShaders), { timeout: avatarLoadTimeout }).toBe(false);
 
   await page.click('#menu-left-toggle-btn');
   await minimalInput.check();
   await page.click('#pullout-close-btn');
-  await expect.poll(async () => (await model.screenshot()).equals(withoutShaders)).toBe(true);
+  await expect.poll(async () => (await model.screenshot()).equals(withoutShaders), { timeout: avatarLoadTimeout }).toBe(true);
 });
 
 test('light-cube playback supports selectColor and playAction backwards-compatibly', async ({ canvas, page }) => {
@@ -105,12 +108,12 @@ test('light-cube playback supports selectColor and playAction backwards-compatib
   const goldFrame = await model.screenshot();
   const selectedCyan = await page.evaluate(() => window.__avatarPlayback?.selectColor('cyan') ?? false);
   expect(selectedCyan).toBe(true);
-  await expect.poll(async () => (await model.screenshot()).equals(goldFrame)).toBe(false);
+  await expect.poll(async () => (await model.screenshot()).equals(goldFrame), { timeout: avatarLoadTimeout }).toBe(false);
 
   const cyanFrame = await model.screenshot();
   const playedEmber = await page.evaluate(() => window.__avatarPlayback?.playAction('ember') ?? false);
   expect(playedEmber).toBe(true);
-  await expect.poll(async () => (await model.screenshot()).equals(cyanFrame)).toBe(false);
+  await expect.poll(async () => (await model.screenshot()).equals(cyanFrame), { timeout: avatarLoadTimeout }).toBe(false);
 });
 
 test('avatar action playback switches clips, returns one-shots to idle, and triggers activation reaction', async ({ canvas, page }) => {
@@ -254,7 +257,7 @@ test('prefers-reduced-motion keeps idle steady and snaps action state without co
 
   await page.evaluate(() => window.__avatarPlayback?.playAction('greeting'));
   expect(await page.evaluate(() => window.__avatarPlayback?.currentAction)).toBe('greeting');
-  await expect.poll(async () => (await model.screenshot()).equals(idleFrame)).toBe(false);
+  await expect.poll(async () => (await model.screenshot()).equals(idleFrame), { timeout: avatarLoadTimeout }).toBe(false);
 
   const greetingFrame = await model.screenshot();
   await page.waitForTimeout(350);

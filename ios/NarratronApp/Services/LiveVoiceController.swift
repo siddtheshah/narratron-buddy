@@ -389,7 +389,7 @@ public final class LiveVoiceController {
         try audioSession.setCategory(
             .playAndRecord,
             mode: .videoChat,
-            options: [.allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay, .mixWithOthers]
+            options: [.narratronBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay, .mixWithOthers]
         )
         try audioSession.setPreferredSampleRate(16_000)
         try audioSession.setPreferredIOBufferDuration(0.020)
@@ -644,5 +644,17 @@ public final class LiveVoiceController {
         } else {
             activeRouteDescription = "iPhone Microphone"
         }
+    }
+}
+
+extension AVAudioSession.CategoryOptions {
+    /// Bluetooth Hands-Free Profile option compatible with both Xcode 16 (iOS 18 SDK)
+    /// and Xcode 26+ (iOS 26+ SDK).
+    static var narratronBluetoothHFP: AVAudioSession.CategoryOptions {
+        #if compiler(>=6.2)
+        return .allowBluetoothHFP
+        #else
+        return .allowBluetooth
+        #endif
     }
 }

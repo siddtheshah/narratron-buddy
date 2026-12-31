@@ -228,13 +228,13 @@ test.describe('Testlab Text Response Provider Bench TS module', () => {
     // Review note save and error surfacing
     const firstNote = page.locator('#galleryResults .generation-note').first();
     await firstNote.fill('Great pacing');
-    await firstNote.dispatchEvent('change');
+    await firstNote.blur();
     await expect.poll(() => noteUpdates.length).toBe(1);
     expect(noteUpdates[0]).toEqual({ itemId: 'item-1', note: 'Great pacing' });
 
     noteError = 'Note too long';
     await firstNote.fill('Invalid note');
-    await firstNote.dispatchEvent('change');
+    await firstNote.blur();
     await expect.poll(() => dialogs.at(-1)).toBe('Note too long');
   });
 });

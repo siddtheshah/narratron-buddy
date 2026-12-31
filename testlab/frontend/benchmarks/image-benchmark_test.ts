@@ -275,7 +275,7 @@ test.describe('Testlab Image Provider Bench TS module', () => {
     // Review note persistence
     const noteBox = page.locator('#galleryResults .generation-note').first();
     await noteBox.fill('Accurate brass details');
-    await noteBox.dispatchEvent('change');
+    await noteBox.blur();
     await expect.poll(() => noteUpdates.length).toBe(1);
     expect(noteUpdates[0]).toEqual({ itemId: 'img-item-1', note: 'Accurate brass details' });
   });

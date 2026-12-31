@@ -491,6 +491,9 @@ export function initImageBenchmark(): ImageBenchmarkController | null {
       ariaLabel: 'Review note',
     });
     noteInput.addEventListener('change', (): void => {
+      if (noteInput.disabled) {
+        return;
+      }
       void (async (): Promise<void> => {
         noteInput.disabled = true;
         try {
