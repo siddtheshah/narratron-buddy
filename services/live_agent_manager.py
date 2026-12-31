@@ -252,6 +252,9 @@ class LiveAgentSession:
         self._turn_other_tool_succeeded = False
         self._tool_turn_id: int = -1
         self._turn_tool_calls: int = 0
+        self._turn_model_text: str = ""
+        self._turn_had_error: bool = False
+        self._turn_nudged: bool = False
 
     @property
     def notepad(self) -> Notepad:
@@ -1009,13 +1012,22 @@ class LiveAgentSession:
         else:
             enqueue()
 
-    def _log_turn_diagnostics(self, event: Event, tool_call_count: int) -> None:
-        """Log model-level errors and user turns that complete without tool calls."""
+    def _handle_turn_diagnostics_and_nudge(self, event: Event, tool_call_count: int) -> None:
+        """Log model-level errors and nudge once when a user turn ends without tool calls."""
+        turn_id = self.live_request_queue.user_input_turn_id
+        if turn_id != self._tool_turn_id:
+            self._tool_turn_id = turn_id
+            self._turn_tool_calls = 0
+            self._turn_model_text = ""
+            self._turn_had_error = False
+            self._turn_nudged = False
+
         if (
             event.error_code is not None
             or event.error_message is not None
             or event.finish_reason == types.FinishReason.MALFORMED_FUNCTION_CALL
         ):
+            self._turn_had_error = True
             logger.warning(
                 "[LiveAgentSession] Model error event for theater_id=%s: error_code=%s finish_reason=%s error_message=%s",
                 self.theater_id,
@@ -1023,10 +1035,12 @@ class LiveAgentSession:
                 event.finish_reason,
                 event.error_message,
             )
-        turn_id = self.live_request_queue.user_input_turn_id
-        if turn_id != self._tool_turn_id:
-            self._tool_turn_id = turn_id
-            self._turn_tool_calls = 0
+
+        if event.content is not None and event.content.parts and event.author != "user":
+            for part in event.content.parts:
+                if part.text and not part.thought:
+                    self._turn_model_text += part.text
+
         self._turn_tool_calls += tool_call_count
         if (
             event.turn_complete
@@ -1035,12 +1049,36 @@ class LiveAgentSession:
             and self._turn_tool_calls == 0
         ):
             logger.warning(
-                "[LiveAgentSession] User turn %d completed with no tool calls for theater_id=%s (interrupted=%s, reason=%s)",
+                "[LiveAgentSession] User turn %d completed with no tool calls for theater_id=%s (interrupted=%s, had_error=%s, had_text=%s, reason=%s)",
                 turn_id,
                 self.theater_id,
                 event.interrupted,
+                self._turn_had_error,
+                bool(self._turn_model_text.strip()),
                 event.turn_complete_reason,
             )
+            if not event.interrupted and not self._turn_nudged and self.is_alive:
+                self._turn_nudged = True
+                if self._turn_had_error:
+                    nudge_text = (
+                        "[System Notification] Your previous response failed before invoking a tool. "
+                        "If the orator gave meaningful input, execute the appropriate tool call now."
+                    )
+                elif self._turn_model_text.strip():
+                    nudge_text = (
+                        "[System Notification] You responded with plain text outside a tool call, "
+                        "which the orator cannot see. Use your tools (such as process_user_action, "
+                        "staging tools, or send_chat_message) to fulfill the orator's last input now."
+                    )
+                else:
+                    nudge_text = (
+                        "[System Notification] Your previous turn ended without any tool calls. "
+                        "If the orator gave meaningful input, invoke the appropriate tool(s) now; "
+                        "otherwise remain silent."
+                    )
+                self.send_notification(
+                    types.Content(role="system", parts=[types.Part(text=nudge_text)])
+                )
 
     async def _handle_downstream_stopped(self) -> None:
         """Notify connected clients and close the session after an unexpected stream end."""
@@ -1090,7 +1128,7 @@ class LiveAgentSession:
                             logger.info(f"[Agent Tool Call] Function: {call.name}, Args: {call.args}")
                             if self.scene_staging_reminders is not None and call.name:
                                 self.scene_staging_reminders.on_tool_called(call.name)
-                    self._log_turn_diagnostics(event, len(function_calls))
+                    self._handle_turn_diagnostics_and_nudge(event, len(function_calls))
 
                     event_dict = json.loads(event.model_dump_json(exclude_none=True, by_alias=True))
                     if "content" in event_dict and "parts" in event_dict["content"]:

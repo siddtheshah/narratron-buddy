@@ -117,6 +117,7 @@ class OpenAIRealtimeConnection(BaseLlmConnection):
         self._response_active = False
         self._response_pending = False
         self._turns_remaining = 0
+        self._limit_retry_used = False
         self._pending_calls: set[str] = set()
         self._completed_responses: set[str] = set()
         self._session_id: str | None = None
@@ -154,10 +155,41 @@ class OpenAIRealtimeConnection(BaseLlmConnection):
             or self._response_active
             or self._speaking
             or self._pending_calls
-            or self._turns_remaining == 0
             or self._closed
         ):
             return
+        if self._turns_remaining == 0:
+            if self._limit_retry_used:
+                logger.warning(
+                    "OpenAI Realtime exhausted retry after max_response_turns=%d session=%s",
+                    self._config.max_response_turns,
+                    self._session_id,
+                )
+                self._response_pending = False
+                return
+            self._limit_retry_used = True
+            self._turns_remaining = 1
+            logger.warning(
+                "OpenAI Realtime reached max_response_turns=%d; triggering retry session=%s",
+                self._config.max_response_turns,
+                self._session_id,
+            )
+            await self._socket.conversation.item.create(
+                item={
+                    "type": "message",
+                    "role": "system",
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": (
+                                "[System Notification] Turn limit reached for this request. "
+                                "Complete your final user-facing tool action(s) now based on "
+                                "the information you already have."
+                            ),
+                        }
+                    ],
+                }
+            )
         self._response_pending = False
         self._response_active = True
         self._turns_remaining -= 1
@@ -197,6 +229,7 @@ class OpenAIRealtimeConnection(BaseLlmConnection):
                 await self._create_content_items(content)
             if history and history[-1].role == "user":
                 self._turns_remaining = self._config.max_response_turns
+                self._limit_retry_used = False
                 self._response_pending = True
                 await self._start_response_if_ready()
 
@@ -226,6 +259,7 @@ class OpenAIRealtimeConnection(BaseLlmConnection):
                             self._response_pending = True
             elif not partial:
                 self._turns_remaining = self._config.max_response_turns
+                self._limit_retry_used = False
                 self._response_pending = True
             # Passive context does not start a turn. Complete notifications from
             # async work get a bounded response budget just like user input.
@@ -397,6 +431,7 @@ class OpenAIRealtimeConnection(BaseLlmConnection):
                 return
             await self._socket.input_audio_buffer.commit()
             self._turns_remaining = self._config.max_response_turns
+            self._limit_retry_used = False
             self._response_pending = True
             await self._start_response_if_ready()
 
@@ -431,7 +466,10 @@ class OpenAIRealtimeConnection(BaseLlmConnection):
             turn_complete=True,
             interaction_status=(
                 types.InteractionStatus.IN_PROGRESS
-                if (self._pending_calls and self._turns_remaining > 0)
+                if (
+                    self._pending_calls
+                    and (self._turns_remaining > 0 or not self._limit_retry_used)
+                )
                 or self._response_active
                 else types.InteractionStatus.IDLE
             ),

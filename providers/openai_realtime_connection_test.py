@@ -338,7 +338,7 @@ async def test_new_user_input_waits_for_active_response_and_speech_end() -> None
 
 
 @pytest.mark.asyncio
-async def test_tool_continuations_are_bounded_until_next_user_input() -> None:
+async def test_tool_continuations_trigger_one_retry_at_limit_then_bound_until_next_input() -> None:
     socket = make_socket(
         [
             response_event(
@@ -351,7 +351,18 @@ async def test_tool_continuations_are_bounded_until_next_user_input() -> None:
                         "arguments": "{}",
                     },
                 ],
-            )
+            ),
+            response_event(
+                "r2",
+                [
+                    {
+                        "type": "function_call",
+                        "call_id": "call_b",
+                        "name": "tool",
+                        "arguments": "{}",
+                    },
+                ],
+            ),
         ]
     )
     connection = OpenAIRealtimeConnection(
@@ -360,6 +371,9 @@ async def test_tool_continuations_are_bounded_until_next_user_input() -> None:
     await connection.send_content(user_text())
     responses = [response async for response in connection.receive()]
     assert responses[0].get_function_calls()
+    assert responses[-1].interaction_status == types.InteractionStatus.IN_PROGRESS
+
+    # Hitting max_response_turns triggers one bounded retry with a system notification.
     await connection.send_content(
         types.Content(
             parts=[
@@ -373,11 +387,33 @@ async def test_tool_continuations_are_bounded_until_next_user_input() -> None:
             ]
         )
     )
-    assert socket.response.create.await_count == 1
-    await connection._send_content(user_text("reminder"), partial=True)
-    assert socket.response.create.await_count == 1
-    await connection.send_content(user_text("Continue"))
     assert socket.response.create.await_count == 2
+    retry_item = socket.conversation.item.create.call_args.kwargs["item"]
+    assert retry_item["role"] == "system"
+    assert "Turn limit reached" in retry_item["content"][0]["text"]
+
+    # If the retry also emits a tool call, no second retry runs until the next user input.
+    retry_responses = [response async for response in connection.receive()]
+    assert retry_responses[0].get_function_calls()
+    assert retry_responses[-1].interaction_status == types.InteractionStatus.IDLE
+    await connection.send_content(
+        types.Content(
+            parts=[
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id="call_b",
+                        name="tool",
+                        response={"status": "ok"},
+                    )
+                )
+            ]
+        )
+    )
+    assert socket.response.create.await_count == 2
+    await connection._send_content(user_text("reminder"), partial=True)
+    assert socket.response.create.await_count == 2
+    await connection.send_content(user_text("Continue"))
+    assert socket.response.create.await_count == 3
 
 
 @pytest.mark.asyncio

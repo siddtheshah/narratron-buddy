@@ -2819,5 +2819,124 @@ def test_run_downstream_logs_warning_when_user_turn_completes_without_tool_calls
         for record in caplog.records
     )
 
+
+def test_run_downstream_nudges_once_when_turn_returns_plain_text_without_tools() -> None:
+    from collections.abc import AsyncGenerator
+
+    mock_agent = MagicMock()
+    mock_agent.tools = []
+    mock_runner = MagicMock()
+    mock_runner.app_name = "test_app"
+    mock_runner.agent = mock_agent
+    mock_runner.session_service = MagicMock()
+    mock_runner.session_service.get_session = AsyncMock(return_value=MagicMock())
+
+    async def text_only_events() -> AsyncGenerator[Event, None]:
+        yield Event(
+            author="narratron_agent",
+            content=types.Content(role="model", parts=[types.Part(text="I will draw a castle.")]),
+        )
+        yield Event(
+            author="narratron_agent",
+            turn_complete=True,
+            interaction_status=types.InteractionStatus.IDLE,
+        )
+        # Second empty completion in the same user turn must not trigger a second nudge.
+        yield Event(
+            author="narratron_agent",
+            turn_complete=True,
+            interaction_status=types.InteractionStatus.IDLE,
+        )
+
+    provider = MagicMock(spec=LiveAgentProvider)
+    provider.id = "openai"
+    provider.background_content_is_partial = True
+    provider.requires_tool_reminders = False
+    provider.tool_results_bypass_input_window = True
+    provider.run_live.return_value = text_only_events()
+
+    session = LiveAgentSession(
+        theater_id="nudge_text_only",
+        runner=mock_runner,
+        tool_bundle=MagicMock(),
+        canvas_state_manager=canvas_observability_fixture(),
+        provider=provider,
+    )
+    session.broadcast_text = AsyncMock()
+    session.send_notification = MagicMock(return_value=True)
+    session.live_request_queue._user_input_turn_id = 1
+
+    asyncio.run(session._run_downstream())
+
+    session.send_notification.assert_called_once()
+    sent_content = session.send_notification.call_args.args[0]
+    assert "plain text outside a tool call" in sent_content.parts[0].text
+
+
+def test_run_downstream_nudges_on_model_error_and_skips_interrupted_turn() -> None:
+    from collections.abc import AsyncGenerator
+
+    mock_agent = MagicMock()
+    mock_agent.tools = []
+    mock_runner = MagicMock()
+    mock_runner.app_name = "test_app"
+    mock_runner.agent = mock_agent
+    mock_runner.session_service = MagicMock()
+    mock_runner.session_service.get_session = AsyncMock(return_value=MagicMock())
+
+    async def error_then_interrupted_events() -> AsyncGenerator[Event, None]:
+        yield Event(
+            author="narratron_agent",
+            error_code="MALFORMED_FUNCTION_CALL",
+            turn_complete=True,
+            interaction_status=types.InteractionStatus.IDLE,
+        )
+
+    provider = MagicMock(spec=LiveAgentProvider)
+    provider.id = "gemini"
+    provider.background_content_is_partial = False
+    provider.requires_tool_reminders = True
+    provider.tool_results_bypass_input_window = False
+    provider.run_live.return_value = error_then_interrupted_events()
+
+    session = LiveAgentSession(
+        theater_id="nudge_error",
+        runner=mock_runner,
+        tool_bundle=MagicMock(),
+        canvas_state_manager=canvas_observability_fixture(),
+        provider=provider,
+    )
+    session.broadcast_text = AsyncMock()
+    session.send_notification = MagicMock(return_value=True)
+    session.live_request_queue._user_input_turn_id = 1
+
+    asyncio.run(session._run_downstream())
+    session.send_notification.assert_called_once()
+    assert "failed before invoking a tool" in session.send_notification.call_args.args[0].parts[0].text
+
+    # Interrupted zero-tool turn must not nudge.
+    async def interrupted_events() -> AsyncGenerator[Event, None]:
+        yield Event(
+            author="narratron_agent",
+            turn_complete=True,
+            interrupted=True,
+            interaction_status=types.InteractionStatus.IDLE,
+        )
+
+    provider.run_live.return_value = interrupted_events()
+    session2 = LiveAgentSession(
+        theater_id="nudge_interrupted",
+        runner=mock_runner,
+        tool_bundle=MagicMock(),
+        canvas_state_manager=canvas_observability_fixture(),
+        provider=provider,
+    )
+    session2.broadcast_text = AsyncMock()
+    session2.send_notification = MagicMock(return_value=True)
+    session2.live_request_queue._user_input_turn_id = 1
+
+    asyncio.run(session2._run_downstream())
+    session2.send_notification.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
