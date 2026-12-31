@@ -25,6 +25,7 @@ from testing.bootstrap import initialize_test_registry  # noqa: E402
 initialize_test_registry()
 
 import object_registry  # noqa: E402
+from providers.decision_provider import DecisionProvider  # noqa: E402
 from providers.text_response_provider import TextResponseProvider  # noqa: E402
 
 
@@ -79,8 +80,14 @@ def offline_lab_text_providers() -> Generator[MagicMock, None, None]:
     provider.id = "mock-text-provider"
     provider.display_name = "Mock Text Provider"
     provider.generate.side_effect = AssertionError("This test must mock text generation")
+    decision_provider = MagicMock(spec=DecisionProvider)
+    decision_provider.model = "mock-decision-model"
+    decision_provider.decide.side_effect = AssertionError(
+        "Configure a decision provider mock before making decisions in a test."
+    )
     with (
         patch("testlab.labs.adventure_runner.get_text_response_provider", return_value=provider),
+        patch("testlab.labs.adventure_runner.get_configured_decision_provider", return_value=decision_provider),
         patch("testlab.server.get_text_response_provider", return_value=provider),
     ):
         yield provider

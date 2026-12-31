@@ -92,7 +92,7 @@ from services.live_agent import (
 from tools.story import StoryTool, VertexGemini
 from tools.notepad_tool import NotepadTool
 from tools.tool_bundle import ToolBundle
-from providers import get_text_response_provider
+from providers import get_configured_decision_provider, get_text_response_provider
 from providers.text_response_provider import TextResponseProvider, TextResponseRequest, TextResponseResult
 from utils.config_loader import (
     apply_app_config,
@@ -746,9 +746,7 @@ class AdventureSession:
             {"model": responder_model},
         )
         self.text_provider_telemetry = _RecordingTextResponseProvider(story_planning_text_provider)
-        import object_registry
-
-        story_planning_decision_provider = object_registry.decision_provider
+        story_planning_decision_provider = get_configured_decision_provider(get_app_config())
         theater = self.theater_manager.theater(self.session_id)
         canvas_manager = self.canvas_state_service.get(self.session_id)
         self.game = canvas_manager.game
@@ -1238,6 +1236,9 @@ class PlayerTurnDecision(PlayerControlDecision):
         default=None,
         description="A player game button action copied from the current visible game view, with its current revision. Use instead of text action when clicking a game control.",
     )
+
+
+PlayerTurnDecision.model_rebuild(_types_namespace={"GameAction": GameAction})
 
 
 class AutoPlayer:

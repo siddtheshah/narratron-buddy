@@ -11,6 +11,14 @@ from components.story.planner_batch import PlannerDecision
 from components.story.recorder_batch import RecorderDecision
 from components.story.story_session import StoryRole, StorySession
 from components.story.story_response_module import SceneReaction
+from providers.decision_provider import (
+    ChoiceAnswer,
+    DecisionAnswer,
+    DecisionProvider,
+    DecisionRequest,
+    DecisionResult,
+    PredicateAnswer,
+)
 from providers.text_response_provider import TextResponseRequest, TextResponseResult
 from game_engine.game_runtime import GameAction
 from components.reference_manager import Character
@@ -315,15 +323,24 @@ def sample_adventure(
             },
         )
 
-    import object_registry
-    from providers.text_response_decision_provider import TextResponseDecisionProvider
+    def decide(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for question in request.questions:
+            if question.question_type == "predicate":
+                answers[question.name] = PredicateAnswer(name=question.name, probability=0.0)
+            else:
+                answers[question.name] = ChoiceAnswer(name=question.name, choice="none")
+        return DecisionResult(answers=answers, provider="test", model="test")
 
     offline_lab_text_providers.model = "test"
     offline_lab_text_providers.generate.side_effect = generate
+    decision_provider = MagicMock(spec=DecisionProvider)
+    decision_provider.model = "test"
+    decision_provider.decide.side_effect = decide
     monkeypatch.setattr(
-        object_registry,
-        "decision_provider",
-        TextResponseDecisionProvider(offline_lab_text_providers),
+        adventure_runner,
+        "get_configured_decision_provider",
+        lambda _config: decision_provider,
     )
     monkeypatch.setattr(StorySession, "run", run)
     adventures_dir = tmp_path / "adventures"
@@ -1253,3 +1270,34 @@ def test_recording_text_response_provider_and_autoplay_metrics(tmp_path):
     assert summary["cache_hit_pct"] == 60.0
     assert summary["turn_latency"]["mean_s"] == 8.4
     assert summary["by_role"]["responder"]["cache_hit_pct"] == 60.0
+
+
+def test_player_turn_decision_validates_when_run_as_module() -> None:
+    import runpy
+
+    namespace = runpy.run_module("testlab.labs.adventure_runner")
+    decision_cls = namespace["PlayerTurnDecision"]
+    assert decision_cls.__pydantic_complete__ is True
+    validated = decision_cls.model_validate(
+        {
+            "thought": "Check the console.",
+            "action": "I inspect the console.",
+            "game_action": {"name": "basic_attack", "arguments": {}, "revision": 1},
+        }
+    )
+    assert validated.thought == "Check the console."
+    assert validated.game_action is not None
+    assert validated.game_action.name == "basic_attack"
+
+
+def test_adventure_session_does_not_import_object_registry(
+    sample_adventure: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "object_registry", None)
+    session = AdventureSession("synthetic-test-adventure")
+    try:
+        assert session.story_tool is not None
+    finally:
+        session.cleanup()
