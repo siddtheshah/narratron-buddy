@@ -82,6 +82,10 @@ def remote_page(ensure_browser_assets: None, offline_browser_contexts: list[str]
                     "frontend/static/generated/shared/chat-controller.js",
                     "text/javascript",
                 ),
+                "/static/generated/shared/input-replay.js": (
+                    "frontend/static/generated/shared/input-replay.js",
+                    "text/javascript",
+                ),
                 "/static/generated/shared/chat-emotes.js": (
                     "frontend/static/generated/shared/chat-emotes.js",
                     "text/javascript",
