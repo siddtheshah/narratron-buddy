@@ -77,6 +77,7 @@ def browser_program(program: GameProgram) -> dict[str, JsonValue] | None:
             collect_view(child)
 
     definition = program.definition
+    assert program.presentation is not None
     collect_view(program.presentation)
     sources.update(function.expr for function in definition.functions.values())
     sources.update(binding.expr for binding in definition.derived)

@@ -139,7 +139,11 @@ class CanvasEvaluator:
                 from game_engine.game_runtime import GameAction
 
                 view_context = {**context, "canvas": observation_context(snapshot)}
-                view = [node.model_dump(mode="json") for node in execution.render(self.program.presentation, view_context)]
+                view = (
+                    [node.model_dump(mode="json") for node in execution.render(self.program.presentation, view_context)]
+                    if self.program.presentation is not None
+                    else []
+                )
                 shortcut_allows = any(
                     binding.action.permission == "contributor"
                     and binding.action.name == step.name

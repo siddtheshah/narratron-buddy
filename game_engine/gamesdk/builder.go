@@ -165,6 +165,7 @@ type TransitionDefinition struct {
 // GameDefinition is the compiled, validated Narratron v2 game declaration.
 type GameDefinition struct {
 	Version        int                             `json:"version"`
+	Headless       bool                            `json:"headless,omitempty"`
 	LocalPreview   bool                            `json:"local_preview,omitempty"`
 	CanvasAPI      *CanvasAPIDefinition            `json:"canvas_api,omitempty"`
 	Keyboard       *KeyboardDefinition             `json:"keyboard,omitempty"`
@@ -442,6 +443,7 @@ func (a *ActionBuilder) OnErrorFn(guardFn, resultFn any) *ActionBuilder {
 // GameBuilder is a fluent builder for defining Narratron v2 games in Go and compiling
 // them into validated game.json packages.
 type GameBuilder struct {
+	headless       bool
 	localPreview   bool
 	canvasAPI      *CanvasAPIDefinition
 	keyboard       *KeyboardDefinition
@@ -772,6 +774,12 @@ func (g *GameBuilder) Panel() *PanelBuilder {
 func (g *GameBuilder) RenderedCanvas(root ViewNode) *GameBuilder {
 	n := root
 	g.renderedCanvas = &n
+	return g
+}
+
+// Headless marks the game as a backend-only state machine with no UI panel or canvas scene.
+func (g *GameBuilder) Headless() *GameBuilder {
+	g.headless = true
 	return g
 }
 

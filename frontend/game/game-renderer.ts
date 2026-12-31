@@ -19,6 +19,7 @@ export interface GamePlacement {
 export interface GamePayload {
   readonly definition_hash: string;
   readonly revision: number;
+  readonly headless?: boolean;
   readonly state?: GameRecord;
   readonly view?: readonly RenderedGameNode[];
   readonly rendered_canvas?: RenderedGameNode | null;
@@ -234,9 +235,10 @@ export function createGameRenderer({
   const keyLabels: Record<string, string> = {
     ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', ' ': 'Space',
   };
-  const isCanvasGame = (): boolean => game?.rendered_canvas !== undefined;
+  const isHeadlessGame = (): boolean => Boolean(game?.headless);
+  const isCanvasGame = (): boolean => !isHeadlessGame() && game?.rendered_canvas !== undefined;
   const keyboardEnabled = (): boolean =>
-    Boolean(game?.shortcuts) && (!isCanvasGame() || open);
+    Boolean(game?.shortcuts) && !isHeadlessGame() && (!isCanvasGame() || open);
   const interactive = 'a, button, input, select, textarea, iframe, [contenteditable], [tabindex], [role="button"], [role="slider"]';
   if (keyboardCanvas) {
     keyboardCanvas.addEventListener('pointerdown', (event) => {
@@ -414,7 +416,7 @@ export function createGameRenderer({
 
   toggleButton.addEventListener('click', async (event: MouseEvent) => {
     event.stopPropagation();
-    if (!game || closing) return;
+    if (!game || closing || isHeadlessGame()) return;
     if (open || opening) {
       if (isCanvasGame() && typeof canvasPage === 'string' && onCloseCanvasPage && canOpenCanvasPage()) {
         const request = ++openRequest;
@@ -746,10 +748,11 @@ export function createGameRenderer({
 
   function draw(): void {
     panelActions = new Map<string, RenderedGameAction>();
+    const headlessGame = isHeadlessGame();
     const canvasGame = isCanvasGame();
-    if (embedded) open = Boolean(game);
-    if (!game) open = false;
-    toggleButton.hidden = !game;
+    if (embedded) open = Boolean(game) && !headlessGame;
+    if (!game || headlessGame) open = false;
+    toggleButton.hidden = !game || headlessGame;
     toggleButton.setAttribute('aria-expanded', String(open));
     const controlledSurface = canvasGame ? canvasSceneContainer : container;
     if (controlledSurface?.id) toggleButton.setAttribute('aria-controls', controlledSurface.id);
@@ -765,7 +768,7 @@ export function createGameRenderer({
         : open
           ? `Close game${canvasGame ? ' canvas' : ''}`
           : `Open game${canvasGame ? ' canvas' : ''}`;
-    container.hidden = !game || !open || canvasGame;
+    container.hidden = !game || !open || canvasGame || headlessGame;
     const shortcuts = game?.shortcuts?.filter((shortcut) => canAct(shortcut.action));
     if (keyboardCanvas) {
       if (keyboardEnabled()) {
@@ -815,7 +818,7 @@ export function createGameRenderer({
         canvasCommands.remove();
       }
     }
-    if (!game || canvasGame) {
+    if (!game || canvasGame || headlessGame) {
       resetHtmlPanelHost();
       container.replaceChildren();
       return;
@@ -913,7 +916,8 @@ export function createGameRenderer({
         target?.definition_hash !== game?.definition_hash || target?.revision !== game?.revision;
       // Polling, permission changes and placement updates are not new game actions.
       // The first payload establishes the baseline; subsequent revisions signal updates.
-      if (!target) {
+      if (!target || target.headless) {
+        if (target?.headless) open = false;
         unseenUpdate = false;
         highlightUntil = 0;
         if (highlightTimer !== null) {

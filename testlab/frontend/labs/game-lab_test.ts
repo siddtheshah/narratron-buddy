@@ -84,11 +84,12 @@ function makeSampleSnapshot(overrides: Record<string, unknown> = {}): Record<str
 async function setupGameLabRoutes(
   canvas: CanvasHarness,
   page: Page,
+  initialSnapshot?: Record<string, unknown>,
 ): Promise<MockGameLabRoutes> {
   const html = await fs.promises.readFile(GAME_LAB_HTML_PATH, 'utf-8');
   const requests: RecordedRequest[] = [];
   let catalogError: string | null = null;
-  let currentSnapshot = makeSampleSnapshot();
+  let currentSnapshot = initialSnapshot ?? makeSampleSnapshot();
   let actionError: string | null = null;
   let scenarioResult: Record<string, unknown> = {
     passed: true,
@@ -160,7 +161,9 @@ async function setupGameLabRoutes(
       if (pathname === '/api/game-lab/sessions' && route.request().method() === 'POST') {
         const sessionId = `sess-${nextSessionSeq}`;
         nextSessionSeq += 1;
-        currentSnapshot = makeSampleSnapshot({ session_id: sessionId });
+        currentSnapshot = initialSnapshot
+          ? { ...initialSnapshot, session_id: sessionId }
+          : makeSampleSnapshot({ session_id: sessionId });
         await route.fulfill({ json: currentSnapshot });
         return;
       }
@@ -376,4 +379,37 @@ test('Game Testing Lab reports catalog load errors', async ({ canvas, page }) =>
   await page.goto(`${CANVAS_ORIGIN}/game-lab`);
   await expect(page.locator('#status')).toHaveText('Catalog unavailable');
   await expect(page.locator('#status')).toHaveClass(/fail/);
+});
+
+test('Game Testing Lab displays headless notice while supporting state inspection and manual AI actions', async ({
+  canvas,
+  page,
+}) => {
+  await setupGameLabRoutes(
+    canvas,
+    page,
+    makeSampleSnapshot({
+      session_id: 'sess-headless',
+      game: {
+        definition_hash: 'h'.repeat(64),
+        revision: 0,
+        headless: true,
+        view: [],
+      },
+      state: {
+        actions: { move: { description: 'Move north' } },
+        state: { player_level: 0, player_row: 3, player_col: 1 },
+      },
+    }),
+  );
+  await page.goto(`${CANVAS_ORIGIN}/game-lab`);
+  await page.locator('#ai-play').uncheck();
+  await page.locator('#load').click();
+
+  await expect(page.locator('#placeholder')).toBeVisible();
+  await expect(page.locator('#placeholder')).toContainText('Headless game — no UI panel');
+  await expect(page.locator('#game-preview')).toBeHidden();
+  await expect(page.locator('#state')).toContainText('"player_row": 3');
+  await expect(page.locator('#manual-ai-box')).toBeVisible();
+  await expect(page.locator('#manual-ai-actions button')).toHaveText(['Execute move']);
 });

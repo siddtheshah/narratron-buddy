@@ -6,10 +6,11 @@ game rules or game-specific renderer. The example adventure contains a checkers
 implementation; a simple counter can use the same runtime and renderer.
 
 The entry point is mounted by adventure selection, folder import, and ZIP import.
-Each declaration must choose exactly one of two presentations:
+Each declaration must choose exactly one of three presentation modes:
 
 - `panel` opens the authored [`game/panel.html`](game_html_panels.md) in a sandboxed iframe.
 - `rendered_canvas` opens the game-owned SVG on the main canvas.
+- `headless: true` runs the game strictly as an authoritative backend state machine for story modules (`StoryGameModule` / `StoryResponseModule`) with no `game/panel.html`, no canvas Game button, and no player UI (`keyboard` and `local_preview: true` are disallowed).
 
 The canvas game button opens and closes the selected presentation.
 The active orator can submit actions; when the active orator enables collaboration

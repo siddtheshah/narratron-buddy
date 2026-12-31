@@ -168,8 +168,19 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 	if g.renderedCanvas != nil {
 		presentations++
 	}
+	if g.headless {
+		presentations++
+	}
 	if presentations != 1 {
-		allErrs = append(allErrs, errors.New("specify exactly one of Panel or RenderedCanvas"))
+		allErrs = append(allErrs, errors.New("specify exactly one of Panel, RenderedCanvas, or Headless"))
+	}
+	if g.headless {
+		if g.keyboard != nil {
+			allErrs = append(allErrs, errors.New("headless games cannot declare Keyboard shortcuts"))
+		}
+		if g.localPreview {
+			allErrs = append(allErrs, errors.New("headless games cannot enable LocalPreview"))
+		}
 	}
 
 	// Validate canvas_api if set.
@@ -809,6 +820,7 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 
 	def := GameDefinition{
 		Version:        2,
+		Headless:       g.headless,
 		LocalPreview:   g.localPreview,
 		CanvasAPI:      g.canvasAPI,
 		Keyboard:       g.keyboard,

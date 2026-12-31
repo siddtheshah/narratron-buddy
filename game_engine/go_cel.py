@@ -187,7 +187,8 @@ class GoWorker:
 
     def load(self, program: GameProgram, *, package: str = "") -> Prepared:
         definition = program.definition.model_dump(mode="json")
-        definition["view"] = program.presentation.model_dump(mode="json")
+        if program.presentation is not None:
+            definition["view"] = program.presentation.model_dump(mode="json")
         message: dict[str, JsonValue] = {
             "op": "load",
             "definition": definition,

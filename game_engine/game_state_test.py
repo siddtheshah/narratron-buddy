@@ -975,3 +975,104 @@ def test_username_in_transitions_and_per_user_views(tmp_path: Path, backend: str
     assert pending[0][0].username == "alice"
     callback.assert_called_once()
     assert callback.call_args[0][0].username == "alice"
+
+
+@pytest.mark.parametrize("backend", ["python", "go"])
+def test_headless_game_runs_without_panel_and_serves_story_snapshots(
+    tmp_path: Path, backend: Literal["python", "go"],
+) -> None:
+    definition = GameDefinition.model_validate({
+        "version": 2,
+        "headless": True,
+        "instructions": "Advance the hidden counter when events happen.",
+        "model_state": '{"count": state.count, "done": state.count >= 2}',
+        "initial": {"count": 0},
+        "state_schema": {
+            "type": "object",
+            "required": ["count"],
+            "additionalProperties": False,
+            "properties": {"count": {"type": "integer", "minimum": 0, "maximum": 5}},
+        },
+        "transitions": {
+            "tick": {
+                "actor": "narratron",
+                "description": "Increment counter.",
+                "available": "state.count < 5",
+                "parameters": {"type": "object", "additionalProperties": False},
+                "guard": "state.count < 5",
+                "result": '{"count": state.count + 1}',
+            },
+        },
+    })
+    path = tmp_path / f"headless-{backend}"
+    (path / "game").mkdir(parents=True)
+    (path / "game" / "game.json").write_text(definition.model_dump_json(), encoding="utf-8")
+
+    game = GameState(path, Mock(), Mock(), backend=backend)
+    assert game.error == ""
+    assert game.program is not None
+    assert game.program.definition.headless is True
+    assert game.program.panel_html is None
+
+    payload = game.payload()
+    assert payload is not None
+    assert payload["headless"] is True
+    assert payload["view"] == []
+    assert "panel_html" not in payload
+    assert "rendered_canvas" not in payload
+
+    responder_snap = game.story_snapshot("responder")
+    assert responder_snap == {"revision": 0, "state": {"count": 0, "done": False}}
+    narratron_snap = game.story_snapshot("narratron")
+    assert narratron_snap is not None
+    assert narratron_snap["state"] == {"count": 0, "done": False}
+    assert narratron_snap["instructions"] == "Advance the hidden counter when events happen."
+    assert "tick" in narratron_snap["actions"]
+
+    game.act(GameAction(name="tick", arguments={}, revision=0), actor="narratron")
+    assert game.revision == 1
+    assert game.state == {"count": 1}
+    assert game.story_snapshot("responder") == {"revision": 1, "state": {"count": 1, "done": False}}
+
+
+def test_headless_validation_rejects_invalid_combinations() -> None:
+    base: dict[str, JsonValue] = {
+        "version": 2,
+        "initial": {"count": 0},
+        "state_schema": {
+            "type": "object",
+            "required": ["count"],
+            "additionalProperties": False,
+            "properties": {"count": {"type": "integer"}},
+        },
+        "transitions": {
+            "noop": {
+                "actor": "narratron",
+                "parameters": {"type": "object", "additionalProperties": False},
+                "result": "state",
+            },
+        },
+    }
+    with pytest.raises(ValueError, match="exactly one"):
+        GameDefinition.model_validate(base)
+    with pytest.raises(ValueError, match="exactly one"):
+        GameDefinition.model_validate({**base, "headless": True, "panel": {"parameters": {}}})
+    with pytest.raises(ValueError, match="exactly one"):
+        GameDefinition.model_validate({**base, "headless": True, "rendered_canvas": {"kind": "svg"}})
+    with pytest.raises(ValueError, match="local_preview"):
+        GameDefinition.model_validate({**base, "headless": True, "local_preview": True})
+    with pytest.raises(ValueError, match="keyboard"):
+        GameDefinition.model_validate({
+            **base,
+            "headless": True,
+            "canvas_api": {"version": 1, "effects": []},
+            "keyboard": {
+                "enabled": "true",
+                "bindings": [{
+                    "id": "step",
+                    "key": "ArrowRight",
+                    "label": "Step",
+                    "action": {"name": '"noop"', "arguments": "{}"},
+                }],
+            },
+        })

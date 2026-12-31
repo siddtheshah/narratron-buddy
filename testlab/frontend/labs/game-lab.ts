@@ -286,7 +286,15 @@ export function initGameLab(): GameLabController | null {
   function show(data: GameLabSessionSnapshot): void {
     snapshot = data;
     renderer.render(data.game);
-    placeholder.hidden = true;
+    const isHeadless = Boolean(data.game.headless);
+    if (isHeadless) {
+      placeholder.textContent =
+        'Headless game — no UI panel. Inspect state and trigger AI actions on the right.';
+      placeholder.hidden = false;
+    } else {
+      placeholder.textContent = 'The game board will appear here.';
+      placeholder.hidden = true;
+    }
     closeBtn.disabled = false;
     downloadBtn.hidden = false;
     statePre.textContent = JSON.stringify(data.state, null, 2);
@@ -301,7 +309,13 @@ export function initGameLab(): GameLabController | null {
         repliesEl.append(paragraph);
       }
     }
-    setStatus(data.game.error || 'Ready for your next move.', Boolean(data.game.error));
+    setStatus(
+      data.game.error ||
+        (isHeadless
+          ? 'Headless game loaded — inspect state or trigger manual AI actions.'
+          : 'Ready for your next move.'),
+      Boolean(data.game.error),
+    );
     updateRoleUI();
     renderManualAiActions(data);
   }
@@ -423,7 +437,7 @@ export function initGameLab(): GameLabController | null {
       loading = false;
       renderer.render(null);
       show(data);
-      if (gamePreview.hidden) toggleBtn.click();
+      if (gamePreview.hidden && !data.game.headless) toggleBtn.click();
     } catch (error: unknown) {
       setStatus(error instanceof Error ? error.message : String(error), true);
     } finally {
@@ -446,6 +460,7 @@ export function initGameLab(): GameLabController | null {
       sessionId = null;
       snapshot = null;
       renderer.render(null);
+      placeholder.textContent = 'The game board will appear here.';
       placeholder.hidden = false;
       closeBtn.disabled = true;
       downloadBtn.hidden = true;

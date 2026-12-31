@@ -31,7 +31,7 @@ func TestAggregateSVGAndModelState(t *testing.T) {
 	pkg, err := compile(request{
 		Sources: map[string][]string{source: {}, "state": {}},
 		Assets:  map[string]rendered{"asset.svg": {Kind: "svg"}},
-		Definition: definition{ModelState: stringPointer("state"), View: view{
+		Definition: definition{ModelState: stringPointer("state"), View: &view{
 			Kind: "svg", Props: map[string]string{"src": source},
 		}},
 	})
@@ -50,3 +50,41 @@ func TestAggregateSVGAndModelState(t *testing.T) {
 }
 
 func stringPointer(value string) *string { return &value }
+
+func TestHeadlessPrepareAndAct(t *testing.T) {
+	pkg, err := compile(request{
+		Sources: map[string][]string{
+			"state":                         {},
+			"true":                          {},
+			`{"count": state.count + 1}`:    {"state"},
+		},
+		Definition: definition{
+			Headless:   true,
+			Initial:    map[string]interface{}{"count": int64(0)},
+			ModelState: stringPointer("state"),
+			Transitions: map[string]transition{
+				"tick": {
+					Actor:     "narratron",
+					Available: "true",
+					Guard:     "true",
+					Result:    `{"count": state.count + 1}`,
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &execution{ctx: context.Background(), pkg: pkg, cache: map[string]ref.Val{}, costLimit: defaultCostLimit}
+	pkg.active = e
+	out, err := e.prepare(map[string]interface{}{"count": int64(0)})
+	if err != nil {
+		t.Fatalf("headless prepare failed: %v", err)
+	}
+	if len(out.View) != 0 {
+		t.Fatalf("expected empty view for headless game, got %d nodes", len(out.View))
+	}
+	if _, ok := out.Actions["tick"]; !ok {
+		t.Fatalf("expected narratron action 'tick' to be available")
+	}
+}

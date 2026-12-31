@@ -243,7 +243,63 @@ func TestCompileCatchesErrors(t *testing.T) {
 				g.RenderedCanvas(SVG("0 0 10 10"))
 				return g
 			},
-			wantSub: "specify exactly one of Panel or RenderedCanvas",
+			wantSub: "specify exactly one of Panel, RenderedCanvas, or Headless",
+		},
+		{
+			name: "no presentation rejected",
+			build: func() *GameBuilder {
+				g := NewGame()
+				g.StateInt("count", 0)
+				g.Action("noop").ResetToInitial()
+				return g
+			},
+			wantSub: "specify exactly one of Panel, RenderedCanvas, or Headless",
+		},
+		{
+			name: "headless combined with panel rejected",
+			build: func() *GameBuilder {
+				g := minimalCounterGame()
+				g.Headless()
+				return g
+			},
+			wantSub: "specify exactly one of Panel, RenderedCanvas, or Headless",
+		},
+		{
+			name: "headless combined with rendered_canvas rejected",
+			build: func() *GameBuilder {
+				g := NewGame()
+				g.StateInt("count", 0)
+				g.Action("noop").ResetToInitial()
+				g.Headless()
+				g.RenderedCanvas(SVG("0 0 10 10"))
+				return g
+			},
+			wantSub: "specify exactly one of Panel, RenderedCanvas, or Headless",
+		},
+		{
+			name: "headless combined with local_preview rejected",
+			build: func() *GameBuilder {
+				g := NewGame()
+				g.StateInt("count", 0)
+				g.Action("noop").ResetToInitial()
+				g.Headless().LocalPreview(true)
+				return g
+			},
+			wantSub: "headless games cannot enable LocalPreview",
+		},
+		{
+			name: "headless combined with keyboard rejected",
+			build: func() *GameBuilder {
+				g := NewGame()
+				g.StateInt("count", 0)
+				g.Action("noop").ResetToInitial()
+				g.CanvasAPI().Keyboard("true", KeyboardBinding{
+					ID: "step", Key: "ArrowRight", Label: "Step", Enabled: "true",
+					Action: NewViewAction("noop", "{}"),
+				}).Headless()
+				return g
+			},
+			wantSub: "headless games cannot declare Keyboard shortcuts",
 		},
 	}
 
@@ -288,5 +344,40 @@ func TestCanvasAPIEmptyEffectsSerializesAsEmptyArray(t *testing.T) {
 	}
 	if !strings.Contains(string(compiled.JSON), `"effects":[]`) {
 		t.Fatalf("expected empty effects array in JSON, got:\n%s", string(compiled.JSON))
+	}
+}
+
+func TestHeadlessGameCompiles(t *testing.T) {
+	g := NewGame()
+	g.StateInt("step", 0, Min(0), Max(10))
+	g.ModelState(`{"step": state.step}`)
+	g.Action("advance").
+		Actor("narratron").
+		Guard(`state.step < 10`).
+		PatchResult(map[string]string{"step": "state.step + 1"})
+	g.Headless()
+
+	compiled, err := g.Compile()
+	if err != nil {
+		t.Fatalf("expected valid headless game, got error: %v", err)
+	}
+	if !compiled.Definition.Headless {
+		t.Fatalf("expected Definition.Headless to be true")
+	}
+	if compiled.Definition.Panel != nil || compiled.Definition.RenderedCanvas != nil {
+		t.Fatalf("expected Panel and RenderedCanvas to be nil for headless game")
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(compiled.JSON, &parsed); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if parsed["headless"] != true {
+		t.Fatalf("expected headless=true in JSON, got %v", parsed["headless"])
+	}
+	if _, hasPanel := parsed["panel"]; hasPanel {
+		t.Fatalf("expected panel to be omitted in headless JSON")
+	}
+	if _, hasCanvas := parsed["rendered_canvas"]; hasCanvas {
+		t.Fatalf("expected rendered_canvas to be omitted in headless JSON")
 	}
 }

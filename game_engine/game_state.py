@@ -395,7 +395,10 @@ class GameState:
                         # viewer's cached content.
                         "error": str(exc),
                     }
-                    if self.program.definition.rendered_canvas is not None:
+                    if self.program.definition.headless:
+                        payload_err["headless"] = True
+                        payload_err["view"] = []
+                    elif self.program.definition.rendered_canvas is not None:
                         payload_err["rendered_canvas"] = None
                     else:
                         payload_err["view"] = []
@@ -424,7 +427,10 @@ class GameState:
                     if username != self._view_username:
                         view = []
                     payload["error"] = str(exc)
-            if self.program.definition.rendered_canvas is not None:
+            if self.program.definition.headless:
+                payload["headless"] = True
+                payload["view"] = []
+            elif self.program.definition.rendered_canvas is not None:
                 payload["rendered_canvas"] = view[0] if view else None
             else:
                 payload["view"] = view
@@ -812,6 +818,8 @@ class GameState:
         if (actor == "narratron") != (transition.actor == "narratron"):
             raise InvalidGameInput("This actor cannot take that game action.")
         if actor == "contributor" and not transition.allows_contributor:
+            if self.program.presentation is None:
+                raise UnauthorizedGameAction("Only the active orator can take this game action.")
             view_execution = self.program.execution(username=self._active_username)
             view_execution.budget = budget
             budget.nodes = 0

@@ -178,6 +178,7 @@ def _omit_absent_view(view: ViewNode | None) -> bool:
 
 class GameDefinition(GameModel):
     version: Literal[2]
+    headless: bool = False
     local_preview: bool = False
     canvas_api: CanvasAPI | None = None
     keyboard: KeyboardDefinition | None = None
@@ -210,16 +211,25 @@ class GameDefinition(GameModel):
 
     @model_validator(mode="after")
     def one_presentation(self) -> Self:
-        if sum(surface is not None for surface in (self.panel, self.rendered_canvas)) != 1:
-            raise ValueError("Specify exactly one of panel or rendered_canvas.")
+        presentations = sum(
+            [self.panel is not None, self.rendered_canvas is not None, self.headless]
+        )
+        if presentations != 1:
+            raise ValueError("Specify exactly one of panel, rendered_canvas, or headless: true.")
+        if self.headless:
+            if self.keyboard is not None:
+                raise ValueError("Headless games cannot declare keyboard shortcuts.")
+            if self.local_preview:
+                raise ValueError("Headless games cannot enable local_preview.")
         return self
 
     @property
-    def presentation(self) -> ViewNode:
+    def presentation(self) -> ViewNode | None:
         if self.panel is not None:
             return self.panel.as_view()
-        assert self.rendered_canvas is not None
-        return self.rendered_canvas
+        if self.rendered_canvas is not None:
+            return self.rendered_canvas
+        return None
 
 
 class GameStep(GameModel):
@@ -565,8 +575,9 @@ class GameProgram:
                 self.compile_scoped(shortcut.enabled, allowed_functions, canvas=True)
                 self.compile_scoped(shortcut.action.name, allowed_functions, canvas=True)
                 self.compile_scoped(shortcut.action.arguments, allowed_functions, canvas=True)
-        self.presentation = definition.presentation
-        self.compile_view(self.presentation, allowed_functions, 0)
+        self.presentation: ViewNode | None = definition.presentation
+        if self.presentation is not None:
+            self.compile_view(self.presentation, allowed_functions, 0)
         self.uses_user: bool = any("user" in deps for deps in self.dependencies.values())
 
     def validate_canvas_size(self, presentation: list[JsonValue]) -> None:
@@ -748,6 +759,8 @@ class Execution:
         return model_state, actions
 
     def render_presentation(self, context: dict[str, JsonValue]) -> list[JsonValue]:
+        if self.program.presentation is None:
+            return []
         presentation: list[JsonValue] = [
             node.model_dump(mode="json") for node in self.render(self.program.presentation, context)
         ]

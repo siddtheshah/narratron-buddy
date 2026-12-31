@@ -71,13 +71,14 @@ type view struct {
 	Action   *viewAction
 }
 type definition struct {
+	Headless           bool `json:"headless"`
 	Initial, Constants map[string]interface{}
 	Functions          map[string]function
 	Derived            []binding
 	Invariants         []string
 	ModelState         *string `json:"model_state"`
 	Transitions        map[string]transition
-	View               view
+	View               *view
 	CanvasAPI          *canvasAPI `json:"canvas_api"`
 	Keyboard           *keyboard
 }
@@ -858,9 +859,13 @@ func (e *execution) prepare(state map[string]interface{}) (prepared, error) {
 	}
 	e.nodes = 0
 	svgStart := e.svgBytes
-	out.View, err = e.render(e.pkg.def.View, s)
-	if err != nil {
-		return out, err
+	if e.pkg.def.View != nil && !e.pkg.def.Headless {
+		out.View, err = e.render(*e.pkg.def.View, s)
+		if err != nil {
+			return out, err
+		}
+	} else {
+		out.View = []rendered{}
 	}
 	out.SVGExpandedBytes = e.svgBytes - svgStart
 	out.ModelState = state
@@ -952,9 +957,12 @@ func (e *execution) operate(req request) (interface{}, error) {
 			if err != nil {
 				return nil, err
 			}
-			viewNodes, err := e.render(e.pkg.def.View, viewScope)
-			if err != nil {
-				return nil, err
+			var viewNodes []rendered
+			if e.pkg.def.View != nil && !e.pkg.def.Headless {
+				viewNodes, err = e.render(*e.pkg.def.View, viewScope)
+				if err != nil {
+					return nil, err
+				}
 			}
 			allowed := viewNodesAllowContributor(viewNodes, action.Name, action.Arguments)
 			shortcuts, err := e.shortcuts(viewScope)

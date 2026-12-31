@@ -931,3 +931,56 @@ test('open game panel layers above canvas narration text while keeping toggle bu
   expect(layering.toggleBtnZ).toBeGreaterThan(layering.gameLayerZ);
   expect(layering.topInsidePanel).toBe(true);
 });
+
+test('headless game keeps toggle button hidden and renders no panel', async ({ canvas, page }) => {
+  const headlessGame: GamePayload = {
+    definition_hash: 'h'.repeat(64),
+    revision: 0,
+    headless: true,
+    view: [],
+  };
+  await canvas.mount({
+    html: `
+      <button id="game-state-toggle-btn" hidden aria-label="Toggle game" aria-expanded="false"></button>
+      <div id="game-state-layer" hidden></div>
+    `,
+    moduleScripts: [
+      `
+      import { createGameRenderer } from '${RENDERER_MODULE_URL}';
+      const renderer = createGameRenderer({
+        container: document.getElementById('game-state-layer'),
+        toggleButton: document.getElementById('game-state-toggle-btn'),
+        actionUrl: () => '/action',
+        canEdit: () => true,
+        refresh: () => {},
+        initiallyOpen: true,
+      });
+      window.renderer = renderer;
+      renderer.render(${JSON.stringify(headlessGame)});
+      `,
+    ],
+  });
+
+  const toggle = page.locator('#game-state-toggle-btn');
+  const layer = page.locator('#game-state-layer');
+  await expect(toggle).toBeHidden();
+  await expect(layer).toBeHidden();
+  await expect(page.locator('.game-panel')).toHaveCount(0);
+
+  // Clicking the button programmatically must not open a panel or show the layer.
+  await page.evaluate(() => {
+    document.getElementById('game-state-toggle-btn')?.click();
+  });
+  await expect(toggle).toBeHidden();
+  await expect(layer).toBeHidden();
+  await expect(page.locator('.game-panel')).toHaveCount(0);
+
+  // Subsequent state updates must keep the toggle button and layer hidden.
+  await page.evaluate((raw: string) => {
+    const next = JSON.parse(raw) as GamePayload;
+    (window as unknown as RendererTestWindow).renderer.render(next);
+  }, JSON.stringify({ ...headlessGame, revision: 1 }));
+  await expect(toggle).toBeHidden();
+  await expect(layer).toBeHidden();
+  await expect(page.locator('.game-panel')).toHaveCount(0);
+});

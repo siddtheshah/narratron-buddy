@@ -173,3 +173,32 @@ def test_package_cel_declares_wins_draws_and_reset(tmp_path: Path) -> None:
     set_position(game, {42: 2, 1: -2}, quiet=79)
     move(game, 42, 33)
     assert game.state["draw"] is True
+
+
+def test_headless_game_zip_import_requires_no_panel_html(tmp_path: Path) -> None:
+    content = (
+        '{"version":2,"headless":true,"initial":{"step":0},'
+        '"state_schema":{"type":"object","required":["step"],"additionalProperties":false,'
+        '"properties":{"step":{"type":"integer"}}},'
+        '"transitions":{"advance":{"actor":"narratron",'
+        '"parameters":{"type":"object","additionalProperties":false},'
+        '"result":"{\\"step\\": state.step + 1}"}}}'
+    ).encode("utf-8")
+    archive = BytesIO()
+    with ZipFile(archive, "w") as package:
+        package.writestr("headless/game/game.json", content)
+    references, _, _, _ = extract_asset_package(archive.getvalue())
+    manager = TheaterManager(tmp_path)
+    manager.create_theater("Headless", "headless", reference_files=references)
+    assert (tmp_path / "headless" / "game" / "game.json").read_bytes() == content
+    assert not (tmp_path / "headless" / "game" / "panel.html").exists()
+
+    game = GameState(tmp_path / "headless", Mock(), Mock())
+    assert game.error == ""
+    assert game.program is not None
+    assert game.program.definition.headless is True
+    payload = game.payload()
+    assert payload is not None
+    assert payload["headless"] is True
+    game.act(GameAction(name="advance", arguments={}, revision=0), actor="narratron")
+    assert game.state == {"step": 1}
