@@ -24,6 +24,10 @@ import { createBatonManager, type BatonState, type BatonUser } from './baton-man
 import { initializeBeyond20Listener } from './beyond20-listener.js';
 import { initializeCanvasBookmarks, type CanvasBookmarksController } from './bookmarks.js';
 import { initializeChatController } from '../shared/chat-controller.js';
+import {
+  buildVisibleStateSignature,
+  createInputReplayController,
+} from '../shared/input-replay.js';
 import { createClipShareController } from './clip-share.js';
 import { createCollabBarController } from './collab-bar.js';
 import {
@@ -651,6 +655,27 @@ function getActiveAgentSocket(): WebSocket | null {
   return isCurrentOrator() && agentWs ? agentWs : null;
 }
 
+function hasActiveToolActivity(activity: ToolActivitySnapshot | null | undefined): boolean {
+  if (!activity) return false;
+  return Boolean(
+    activity.image_generating ||
+    activity.animation_generating ||
+    activity.user_action_processing ||
+    activity.music_generating ||
+    activity.sound_effect_generating ||
+    activity.dice_rolling ||
+    activity.reference_generating,
+  );
+}
+
+const inputReplay = createInputReplayController({
+  getSocket: () => agentConnection?.getAgentWs() ?? null,
+  canReplay: () => isCurrentOrator() && Boolean(agentConnection?.isAgentStarted()),
+  onReplay: (input, attempt) => {
+    console.info(`[InputReplay] Replaying buffered ${input.kind} input (attempt ${attempt}).`);
+  },
+});
+
 chatInput?.addEventListener('focus', () => stopSceneSpeech());
 const chatController = initializeChatController({
   messagesContainer: chatMessages,
@@ -674,6 +699,7 @@ const chatController = initializeChatController({
     await agentConnection?.checkAgentStatus();
   },
   getAgentWs: getActiveAgentSocket,
+  onAgentTextSent: (text) => inputReplay.recordTextInput(text),
   getAuthState: () => getCanvasAuthState(),
 });
 
@@ -1032,6 +1058,21 @@ async function fetchLatestImage(): Promise<void> {
 
     updateAgentActivity(data.tool_activity ?? {});
     updateAgentThought(data.agent_thought);
+    inputReplay.observeVisibleState(
+      buildVisibleStateSignature({
+        imageKey: `${data.latest ?? ''}:${data.time ?? ''}`,
+        animationKey: data.animation ? JSON.stringify(data.animation) : '',
+        agentThoughtText: data.agent_thought?.text ?? '',
+        agentThoughtTime: data.agent_thought?.time ?? 0,
+        narrationKey: `${data.narration ?? ''}|${data.committed_scene_speech_generation ?? ''}|${data.scene_dialogue?.length ?? 0}`,
+        musicKey: `${data.music?.music_id ?? data.music?.playlist ?? ''}|${Boolean(data.music?.paused)}`,
+        soundEffectKey: data.sound_effects ? JSON.stringify(data.sound_effects) : '',
+        interactiveKey: data.interactive_surfaces ? JSON.stringify(data.interactive_surfaces) : '',
+        stickyNotesKey: data.sticky_notes ? JSON.stringify(data.sticky_notes) : '',
+        gameRevision: data.game_state?.canvas_revision ?? '',
+      }),
+      hasActiveToolActivity(data.tool_activity),
+    );
     if (typeof data.agent_running === 'boolean') {
       setAgentSummoned(data.agent_running);
     }
@@ -1587,6 +1628,7 @@ agentConnection = createAgentConnectionController({
   setPcmBroadcasting,
   stopSceneSpeech,
   onAgentRunningChange: setAgentSummoned,
+  inputReplay,
 });
 
 // Expose helper functions on window for automated evaluation.

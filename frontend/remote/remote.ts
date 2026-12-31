@@ -5,6 +5,10 @@ import {
     type ChatController,
 } from '../shared/chat-controller.js';
 import {
+    buildVisibleStateSignature,
+    createInputReplayController,
+} from '../shared/input-replay.js';
+import {
     initializeStoryLogInspector,
     type StoryLogInspectorController,
 } from '../shared/story-log-inspector.js';
@@ -182,6 +186,7 @@ interface DoodleSocketPayload {
 interface AgentSocketPayload {
     readonly type?: string;
     readonly detail?: string;
+    readonly setupComplete?: boolean;
 }
 
 interface SwipeStart {
@@ -1358,6 +1363,19 @@ export function initializeRemote(): RemoteController {
             agentToggle.setAttribute('aria-label', agentLabel);
             agentToggle.title = agentLabel;
         }
+        if (state) {
+            inputReplay.observeVisibleState(
+                buildVisibleStateSignature({
+                    imageKey: state.preview_url ?? '',
+                    agentThoughtText: state.agent_thought?.text ?? '',
+                    agentThoughtTime: state.agent_thought?.time ?? 0,
+                    narrationKey: String(state.committed_scene_speech_generation ?? ''),
+                    musicKey: `${state.music?.music_id ?? ''}|${Boolean(state.music?.paused)}`,
+                    soundEffectKey: state.sound_effects ? JSON.stringify(state.sound_effects) : '',
+                    gameRevision: state.game_state?.canvas_revision ?? '',
+                }),
+            );
+        }
         renderTabsVisibility();
         renderView();
     }
@@ -2294,6 +2312,13 @@ export function initializeRemote(): RemoteController {
     let micEncoder: AudioEncoder | null = null;
     let micTimestampUs = 0;
     let agentPingTimer: number | null = null;
+    const inputReplay = createInputReplayController({
+        getSocket: () => agentWs,
+        canReplay: () => isOratorUser() && Boolean(state?.agent_running),
+        onReplay: (input, attempt) => {
+            console.info(`[InputReplay] Replaying buffered ${input.kind} input (attempt ${attempt}).`);
+        },
+    });
 
     function updateMicUI(): void {
         if (!micBtn) return;
@@ -2379,11 +2404,17 @@ export function initializeRemote(): RemoteController {
                 try {
                     const data = JSON.parse(event.data) as AgentSocketPayload;
                     if (data.type === 'insufficient_credits') {
+                        inputReplay.clear();
                         void stopMicrophone('insufficient_credits');
                         showToast(data.detail || 'The theater owner has insufficient credits.', 'error');
                     } else if (data.type === 'agent_failed') {
+                        inputReplay.clear();
                         void stopMicrophone('agent_failed');
                         showToast('Agent session failed.', 'error');
+                    } else if (data.type === 'input_queued') {
+                        inputReplay.markInputQueued();
+                    } else if (data.setupComplete) {
+                        inputReplay.onSocketReady();
                     }
                 } catch {
                     // Ignore non-JSON messages.
@@ -2463,6 +2494,7 @@ export function initializeRemote(): RemoteController {
                     const buffer = new Uint8Array(chunk.byteLength);
                     chunk.copyTo(buffer);
                     agentWs.send(buffer.buffer);
+                    inputReplay.appendVoiceChunk(buffer.buffer);
                 },
                 error: (err: DOMException) => {
                     console.error('[RemoteMic] Opus encoder error:', err);
@@ -2478,6 +2510,7 @@ export function initializeRemote(): RemoteController {
             });
             micEncoder = encoder;
 
+            inputReplay.beginVoiceClip();
             socket.send(JSON.stringify({
                 type: 'activity_start',
                 reason: 'remote_mic',
@@ -2530,6 +2563,7 @@ export function initializeRemote(): RemoteController {
             micStarting = false;
             micTransmitting = false;
             micBtn?.removeAttribute('aria-busy');
+            inputReplay.endVoiceClip(false);
             cleanupMicCapture();
             updateMicUI();
             const msg = isPermissionDeniedError(err)
@@ -2567,6 +2601,14 @@ export function initializeRemote(): RemoteController {
             }
         }
 
+        const nonReplayStopReasons = new Set([
+            'agent_failed',
+            'insufficient_credits',
+            'agent_stopped',
+            'connection_closed',
+            'encoder_error',
+        ]);
+        inputReplay.endVoiceClip(!nonReplayStopReasons.has(reason));
         cleanupMicCapture();
     }
 
@@ -2667,6 +2709,7 @@ export function initializeRemote(): RemoteController {
                 getAuthState: async () => ({ authenticated: Boolean(currentUser), user: currentUser }),
                 isCurrentOrator: isOratorUser,
                 getAgentWs: () => agentWs,
+                onAgentTextSent: (text: string) => inputReplay.recordTextInput(text),
                 getBlockedUsernames: getBlockedUsernameSet,
                 onBlockUser: async (username: string) => {
                     await blockUser({ username });
@@ -2718,6 +2761,7 @@ export function initializeRemote(): RemoteController {
             document.removeEventListener('visibilitychange', handleVisibilityChange);
             disposeRemoteAvatar();
             handlePageHide();
+            inputReplay.destroy();
             clipRecording?.destroy();
             if (agentWs) {
                 try { agentWs.close(); } catch { /* Ignore close errors. */ }

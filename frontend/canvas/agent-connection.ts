@@ -1,5 +1,6 @@
 import type { ToolActivitySnapshot } from './agent-activity.js';
 import type { AgentSocket, AudioRecorderStartResult, OpusPacketHandler } from '../audio/audio-recorder.js';
+import type { InputReplayController } from '../shared/input-replay.js';
 import { isActiveCanvasWindow as defaultIsActiveCanvasWindow } from './doodle-session.js';
 import type { MicMode } from './mic-config.js';
 
@@ -31,6 +32,7 @@ export interface StartAgentResponse {
 
 export interface AgentThoughtPayload {
   readonly text: string;
+  readonly time?: number;
   readonly highlighted?: boolean;
 }
 
@@ -64,6 +66,7 @@ export interface CreateAgentConnectionOptions {
   readonly setPcmBroadcasting: (isBroadcasting: boolean) => void;
   readonly stopSceneSpeech: () => void;
   readonly onAgentRunningChange?: (running: boolean) => void;
+  readonly inputReplay?: InputReplayController | null;
   readonly navigateTo?: (url: string) => void;
   readonly alertUser?: (message: string) => void;
 }
@@ -158,6 +161,7 @@ export function createAgentConnectionController(
     setPcmBroadcasting,
     stopSceneSpeech,
     onAgentRunningChange,
+    inputReplay = null,
     navigateTo = (url: string): void => {
       window.location.href = url;
     },
@@ -205,6 +209,7 @@ export function createAgentConnectionController(
       );
     }
     agentWs.send(opusBuffer);
+    inputReplay?.appendVoiceChunk(opusBuffer);
   }
 
   function showInsufficientCreditsModal(message?: string): void {
@@ -354,6 +359,7 @@ export function createAgentConnectionController(
 
   async function stopAgentTheater(): Promise<void> {
     // Prevent the socket close handler from reconnecting while a stop is in flight.
+    inputReplay?.clear();
     setAgentStartedUI(false);
     cleanupAgentConnection();
     if (agentStartStopBtn) {
@@ -436,16 +442,24 @@ export function createAgentConnectionController(
         try {
           const data = JSON.parse(e.data) as AgentSocketMessage;
           if (data.type === 'insufficient_credits') {
+            inputReplay?.clear();
             cleanupAgentConnection();
             setAgentStartedUI(false);
             showInsufficientCreditsModal(data.detail || DEFAULT_INSUFFICIENT_CREDITS_WS_MSG);
           } else if (data.type === 'agent_failed') {
+            inputReplay?.clear();
             updateAgentThought({ text: 'wandering' });
+            showShareToast(data.detail || 'Narratron lost its train of thought and stopped.');
             cleanupAgentConnection();
             setAgentStartedUI(false);
+          } else if (data.type === 'input_queued') {
+            inputReplay?.markInputQueued();
           } else if (data.setupComplete || data.type === 'pong') {
             window.isSetupComplete = true;
             updateAgentActivity?.({ live_ready: true });
+            if (data.setupComplete) {
+              inputReplay?.onSocketReady();
+            }
           }
         } catch {
           // Ignore non-JSON frames.
@@ -697,6 +711,15 @@ export function createAgentConnectionController(
   window.addEventListener('blur', onWindowBlur);
   document.addEventListener('visibilitychange', onPttVisibilityChange);
 
+  const onVadStart = (): void => {
+    inputReplay?.beginVoiceClip();
+  };
+  const onVadStop = (): void => {
+    inputReplay?.endVoiceClip(true);
+  };
+  window.addEventListener('narratron:vad-start', onVadStart);
+  window.addEventListener('narratron:vad-stop', onVadStop);
+
   window.showInsufficientCreditsModal = showInsufficientCreditsModal;
   window.hideInsufficientCreditsModal = hideInsufficientCreditsModal;
   window.startAgentTheater = startAgentTheater;
@@ -731,7 +754,10 @@ export function createAgentConnectionController(
     getMicPressSource: (): MicPressSource | null => micPressSource,
     destroy: (): void => {
       destroyed = true;
+      inputReplay?.destroy();
       cleanupAgentConnection();
+      window.removeEventListener('narratron:vad-start', onVadStart);
+      window.removeEventListener('narratron:vad-stop', onVadStop);
       creditsModalDeployBtn?.removeEventListener('click', onDeployBtnClick);
       creditsModalDismissBtn?.removeEventListener('click', hideInsufficientCreditsModal);
       creditsModalCloseBtn?.removeEventListener('click', hideInsufficientCreditsModal);

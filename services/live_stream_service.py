@@ -208,7 +208,13 @@ async def handle_live_websocket_connection(
                     user_text = json_message.get("text", "")
                     if user_text and user_text.strip():
                         content = types.Content(parts=[types.Part(text=user_text)])
-                        agent_session.send_user_content(content)
+                        if agent_session.send_user_content(content):
+                            try:
+                                await websocket.send_text(
+                                    json.dumps({"type": "input_queued", "kind": "text"})
+                                )
+                            except Exception:
+                                pass
 
                 elif msg_type == "mic_detect":
                     rms = json_message.get("rms")
@@ -235,8 +241,13 @@ async def handle_live_websocket_connection(
                     # turn, so deliver it before closing the activity rather
                     # than leaving it buffered until another frame arrives.
                     flush_audio_buffer(force_all=True)
-                    if hasattr(agent_session, "send_activity_end"):
-                        agent_session.send_activity_end()
+                    if agent_session.send_activity_end():
+                        try:
+                            await websocket.send_text(
+                                json.dumps({"type": "input_queued", "kind": "voice"})
+                            )
+                        except Exception:
+                            pass
 
                 elif msg_type == "ping":
                     if agent_session.canvas_state_manager:

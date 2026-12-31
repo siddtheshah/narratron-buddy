@@ -2709,5 +2709,115 @@ def test_flush_usage_stops_session_on_credit_exhaustion(
     # Verify close was invoked due to 0 remaining credits
     session.close.assert_called_once()
 
+
+def test_run_downstream_unexpected_eof_notifies_ui_and_closes_session() -> None:
+    from collections.abc import AsyncGenerator
+
+    mock_agent = MagicMock()
+    mock_agent.tools = []
+    mock_runner = MagicMock()
+    mock_runner.app_name = "test_app"
+    mock_runner.agent = mock_agent
+    mock_runner.session_service = MagicMock()
+    mock_runner.session_service.get_session = AsyncMock(return_value=MagicMock())
+
+    async def finite_events() -> AsyncGenerator[Event, None]:
+        if False:
+            yield Event(author="narratron_agent")
+
+    provider = MagicMock(spec=LiveAgentProvider)
+    provider.id = "test"
+    provider.background_content_is_partial = False
+    provider.requires_tool_reminders = False
+    provider.tool_results_bypass_input_window = False
+    provider.run_live.return_value = finite_events()
+
+    canvas_state_manager = MagicMock()
+    session = LiveAgentSession(
+        theater_id="eof_theater",
+        runner=mock_runner,
+        tool_bundle=MagicMock(),
+        canvas_state_manager=canvas_state_manager,
+        provider=provider,
+    )
+    session.broadcast_text = AsyncMock()
+
+    asyncio.run(session._run_downstream())
+
+    canvas_state_manager.tool_response.set_agent_thought.assert_called_once_with("wandering")
+    session.broadcast_text.assert_awaited_once_with(json.dumps({
+        "type": "agent_failed",
+        "detail": "Narratron lost its train of thought and stopped.",
+    }))
+    assert session.status == "stopped"
+
+
+def test_stopped_session_rejects_realtime_and_activity_input_even_with_socket() -> None:
+    mock_agent = MagicMock()
+    mock_agent.tools = []
+    mock_runner = MagicMock()
+    mock_runner.app_name = "test_app"
+    mock_runner.agent = mock_agent
+    mock_runner.session_service = MagicMock()
+
+    session = LiveAgentSession(
+        theater_id="stopped_input",
+        runner=mock_runner,
+        tool_bundle=MagicMock(),
+        canvas_state_manager=canvas_observability_fixture(),
+    )
+    session.websockets.add(MagicMock())
+    session.status = "stopped"
+
+    assert session.send_activity_start() is False
+    assert session.send_realtime(types.Blob(mime_type="audio/pcm;rate=16000", data=b"\x00\x00")) is False
+    assert session.send_activity_end() is False
+
+
+def test_run_downstream_logs_warning_when_user_turn_completes_without_tool_calls(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from collections.abc import AsyncGenerator
+
+    mock_agent = MagicMock()
+    mock_agent.tools = []
+    mock_runner = MagicMock()
+    mock_runner.app_name = "test_app"
+    mock_runner.agent = mock_agent
+    mock_runner.session_service = MagicMock()
+    mock_runner.session_service.get_session = AsyncMock(return_value=MagicMock())
+
+    async def no_tool_turn_events() -> AsyncGenerator[Event, None]:
+        yield Event(
+            author="narratron_agent",
+            turn_complete=True,
+            interaction_status=types.InteractionStatus.IDLE,
+        )
+
+    provider = MagicMock(spec=LiveAgentProvider)
+    provider.id = "test"
+    provider.background_content_is_partial = False
+    provider.requires_tool_reminders = False
+    provider.tool_results_bypass_input_window = False
+    provider.run_live.return_value = no_tool_turn_events()
+
+    session = LiveAgentSession(
+        theater_id="silent_turn",
+        runner=mock_runner,
+        tool_bundle=MagicMock(),
+        canvas_state_manager=canvas_observability_fixture(),
+        provider=provider,
+    )
+    session.broadcast_text = AsyncMock()
+    session.live_request_queue._user_input_turn_id = 1
+
+    with caplog.at_level("WARNING", logger="services.live_agent_manager"):
+        asyncio.run(session._run_downstream())
+
+    assert any(
+        "completed with no tool calls" in record.getMessage()
+        for record in caplog.records
+    )
+
 if __name__ == "__main__":
     unittest.main()

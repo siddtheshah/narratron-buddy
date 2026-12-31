@@ -117,6 +117,7 @@ export interface ChatControllerOptions {
   readonly isTheaterOwner?: () => boolean;
   readonly onSettingsApplied?: ((result: ChatApplySettingsResult) => Promise<void> | void) | null;
   readonly getAgentWs?: () => ChatAgentSocket | null;
+  readonly onAgentTextSent?: ((text: string) => void) | null;
   readonly getAuthState?: () => Promise<ChatAuthState>;
   readonly popoutBroadcast?: ChatPopoutBroadcast | null;
   readonly getBlockedUsernames?: () => ReadonlySet<string>;
@@ -316,6 +317,7 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
     isTheaterOwner = () => false,
     onSettingsApplied = null,
     getAgentWs = () => null,
+    onAgentTextSent = null,
     getAuthState = () => Promise.resolve({ authenticated: false }),
     popoutBroadcast = null,
     getBlockedUsernames = () => new Set<string>(),
@@ -1161,6 +1163,7 @@ export function initializeChatController(options: ChatControllerOptions = {}): C
               text,
             }),
           );
+          onAgentTextSent?.(text);
         }
       } catch (err: unknown) {
         chatInput.value = text.replace(/^\/help\s*/i, '');

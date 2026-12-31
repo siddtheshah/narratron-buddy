@@ -250,6 +250,8 @@ class LiveAgentSession:
         self._chat_turn_id = -1
         self._turn_chat_succeeded = False
         self._turn_other_tool_succeeded = False
+        self._tool_turn_id: int = -1
+        self._turn_tool_calls: int = 0
 
     @property
     def notepad(self) -> Notepad:
@@ -394,27 +396,25 @@ class LiveAgentSession:
 
     def send_realtime(self, blob: types.Blob) -> bool:
         """Send realtime audio/image blob to live_request_queue if user is connected; suppress otherwise."""
-        if not self.websocket_connected:
-            logger.debug(f"[LiveAgentSession] User disconnected; suppressing realtime input for session {self.theater_id}.")
+        if not self.is_alive or not self.websocket_connected:
+            logger.debug(f"[LiveAgentSession] Session inactive or user disconnected; suppressing realtime input for session {self.theater_id}.")
             return False
         self.live_request_queue.send_realtime(blob)
         return True
 
     def send_activity_start(self) -> bool:
         """Send activity_start to live_request_queue if user is connected."""
-        if not self.websocket_connected:
+        if not self.is_alive or not self.websocket_connected:
             return False
         self.record_user_input()
-        if hasattr(self.live_request_queue, "send_activity_start"):
-            self.live_request_queue.send_activity_start()
+        self.live_request_queue.send_activity_start()
         return True
 
     def send_activity_end(self) -> bool:
         """Send activity_end to live_request_queue if user is connected."""
-        if not self.websocket_connected:
+        if not self.is_alive or not self.websocket_connected:
             return False
-        if hasattr(self.live_request_queue, "send_activity_end"):
-            self.live_request_queue.send_activity_end()
+        self.live_request_queue.send_activity_end()
         return True
 
     def record_user_input(self) -> None:
@@ -1009,6 +1009,54 @@ class LiveAgentSession:
         else:
             enqueue()
 
+    def _log_turn_diagnostics(self, event: Event, tool_call_count: int) -> None:
+        """Log model-level errors and user turns that complete without tool calls."""
+        if (
+            event.error_code is not None
+            or event.error_message is not None
+            or event.finish_reason == types.FinishReason.MALFORMED_FUNCTION_CALL
+        ):
+            logger.warning(
+                "[LiveAgentSession] Model error event for theater_id=%s: error_code=%s finish_reason=%s error_message=%s",
+                self.theater_id,
+                event.error_code,
+                event.finish_reason,
+                event.error_message,
+            )
+        turn_id = self.live_request_queue.user_input_turn_id
+        if turn_id != self._tool_turn_id:
+            self._tool_turn_id = turn_id
+            self._turn_tool_calls = 0
+        self._turn_tool_calls += tool_call_count
+        if (
+            event.turn_complete
+            and event.interaction_status != types.InteractionStatus.IN_PROGRESS
+            and turn_id > 0
+            and self._turn_tool_calls == 0
+        ):
+            logger.warning(
+                "[LiveAgentSession] User turn %d completed with no tool calls for theater_id=%s (interrupted=%s, reason=%s)",
+                turn_id,
+                self.theater_id,
+                event.interrupted,
+                event.turn_complete_reason,
+            )
+
+    async def _handle_downstream_stopped(self) -> None:
+        """Notify connected clients and close the session after an unexpected stream end."""
+        if self.canvas_state_manager is not None:
+            try:
+                self.canvas_state_manager.tool_response.set_agent_thought("wandering")
+            except Exception:
+                logger.exception("[LiveAgentSession] Could not update failed agent thought for theater_id=%s", self.theater_id)
+        try:
+            await self.broadcast_text(json.dumps({
+                "type": "agent_failed",
+                "detail": "Narratron lost its train of thought and stopped.",
+            }))
+        finally:
+            self.close()
+
     async def _run_downstream(self) -> None:
         """Consume backend events and broadcast them to attached WebSockets."""
         logger.info("[LiveAgentSession] Starting %s backend for theater_id=%s", self.provider.id, self.theater_id)
@@ -1042,6 +1090,7 @@ class LiveAgentSession:
                             logger.info(f"[Agent Tool Call] Function: {call.name}, Args: {call.args}")
                             if self.scene_staging_reminders is not None and call.name:
                                 self.scene_staging_reminders.on_tool_called(call.name)
+                    self._log_turn_diagnostics(event, len(function_calls))
 
                     event_dict = json.loads(event.model_dump_json(exclude_none=True, by_alias=True))
                     if "content" in event_dict and "parts" in event_dict["content"]:
@@ -1052,22 +1101,18 @@ class LiveAgentSession:
 
                     event_json = json.dumps(event_dict)
                     await self.broadcast_text(event_json)
+
+            if self.status != "stopped":
+                logger.warning(
+                    "[LiveAgentSession] Live stream ended unexpectedly for theater_id=%s",
+                    self.theater_id,
+                )
+                await self._handle_downstream_stopped()
         except asyncio.CancelledError:
             logger.debug(f"[LiveAgentSession] downstream_task cancelled for theater_id={self.theater_id}")
         except Exception as e:
             logger.error(f"[LiveAgentSession] Exception in downstream_task for theater_id={self.theater_id}: {e}", exc_info=True)
-            if self.canvas_state_manager:
-                try:
-                    self.canvas_state_manager.tool_response.set_agent_thought("wandering")
-                except Exception:
-                    logger.exception("[LiveAgentSession] Could not update failed agent thought for theater_id=%s", self.theater_id)
-            try:
-                await self.broadcast_text(json.dumps({
-                    "type": "agent_failed",
-                    "detail": "Narratron lost its train of thought and stopped.",
-                }))
-            finally:
-                self.close()
+            await self._handle_downstream_stopped()
 
     async def _run_canvas_refresh(self):
         try:

@@ -520,3 +520,28 @@ async def test_system_role_content_creates_system_message() -> None:
     assert item["role"] == "system"
     assert item["content"] == [{"type": "input_text", "text": "[System Notification] Cooldown expired"}]
 
+
+@pytest.mark.asyncio
+async def test_invalid_tool_call_arguments_raise_provider_error() -> None:
+    socket = make_socket([
+        {
+            "type": "response.done",
+            "response": {
+                "id": "resp-bad-args",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "function_call",
+                        "call_id": "call-1",
+                        "name": "create_image",
+                        "arguments": "{not valid json",
+                    }
+                ],
+            },
+        }
+    ])
+    connection = OpenAIRealtimeConnection(socket, "test-model", OpenAIRealtimeConfig())
+    with pytest.raises(LiveAgentProviderError, match="create_image"):
+        await anext(connection.receive())
+
+

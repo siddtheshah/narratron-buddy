@@ -387,6 +387,11 @@ class OpenAIRealtimeConnection(BaseLlmConnection):
             self._speaking = False
             # The API requires at least 100 ms. Discard empty/short VAD glitches.
             if self._audio_bytes < 4800:
+                logger.info(
+                    "OpenAI Realtime discarded short audio clip session=%s bytes=%d",
+                    self._session_id,
+                    self._audio_bytes,
+                )
                 await self._socket.input_audio_buffer.clear()
                 await self._start_response_if_ready()
                 return
@@ -463,6 +468,12 @@ class OpenAIRealtimeConnection(BaseLlmConnection):
                         self._raise_error(
                             details.error if details else _Error(code=response.status)
                         )
+                    if response.status == "cancelled":
+                        logger.info(
+                            "OpenAI Realtime response cancelled session=%s response=%s",
+                            self._session_id,
+                            response.id,
+                        )
                     parts: list[types.Part] = []
                     if response.status == "completed":
                         for item in response.output:
@@ -471,15 +482,21 @@ class OpenAIRealtimeConnection(BaseLlmConnection):
                                     raise LiveAgentProviderError(
                                         "OpenAI tool call missing ID or name"
                                     )
+                                try:
+                                    parsed_args = _ARGUMENTS.validate_json(
+                                        item.arguments
+                                    )
+                                except ValidationError as exc:
+                                    raise LiveAgentProviderError(
+                                        f"OpenAI tool call '{item.name}' had invalid JSON arguments"
+                                    ) from exc
                                 self._pending_calls.add(item.call_id)
                                 parts.append(
                                     types.Part(
                                         function_call=types.FunctionCall(
                                             id=item.call_id,
                                             name=item.name,
-                                            args=_ARGUMENTS.validate_json(
-                                                item.arguments
-                                            ),
+                                            args=parsed_args,
                                         )
                                     )
                                 )

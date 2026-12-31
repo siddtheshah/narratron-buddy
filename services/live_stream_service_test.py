@@ -1,6 +1,7 @@
 from components.lore_library import LoreLibrary
 from providers import DecisionProvider
 import asyncio
+import json
 import os
 import unittest
 from io import BytesIO
@@ -671,6 +672,75 @@ class TestLiveStreamServiceAudioChunking(unittest.TestCase):
         )
 
         mock_session.send_realtime.assert_not_called()
+
+    def test_acknowledges_queued_text_and_voice_inputs(self) -> None:
+        mock_ws = AsyncMock()
+        mock_ws.accept = AsyncMock()
+        mock_ws.send_text = AsyncMock()
+        mock_ws.receive = AsyncMock(side_effect=[
+            {"text": json.dumps({"type": "text", "text": "Look around"})},
+            {"text": json.dumps({"type": "activity_end", "reason": "speech_end"})},
+            WebSocketDisconnect(),
+        ])
+
+        mock_session = MagicMock()
+        mock_session.add_websocket = AsyncMock()
+        mock_session.remove_websocket = AsyncMock()
+        mock_session.can_accept_controller_input.return_value = True
+        mock_session.send_user_content.return_value = True
+        mock_session.send_activity_end.return_value = True
+
+        mock_live_agent_manager = MagicMock()
+        mock_live_agent_manager.get_or_create_session.return_value = mock_session
+
+        asyncio.run(
+            handle_live_websocket_connection(
+                websocket=mock_ws,
+                theater_id="test_input_queued_ack",
+                live_agent_manager=mock_live_agent_manager,
+                send_setup_complete_immediately=False,
+            )
+        )
+
+        sent_payloads = [json.loads(call.args[0]) for call in mock_ws.send_text.call_args_list]
+        self.assertEqual(
+            sent_payloads,
+            [
+                {"type": "input_queued", "kind": "text"},
+                {"type": "input_queued", "kind": "voice"},
+            ],
+        )
+
+    def test_does_not_acknowledge_when_session_rejects_input(self) -> None:
+        mock_ws = AsyncMock()
+        mock_ws.accept = AsyncMock()
+        mock_ws.send_text = AsyncMock()
+        mock_ws.receive = AsyncMock(side_effect=[
+            {"text": json.dumps({"type": "text", "text": "Look around"})},
+            {"text": json.dumps({"type": "activity_end", "reason": "speech_end"})},
+            WebSocketDisconnect(),
+        ])
+
+        mock_session = MagicMock()
+        mock_session.add_websocket = AsyncMock()
+        mock_session.remove_websocket = AsyncMock()
+        mock_session.can_accept_controller_input.return_value = True
+        mock_session.send_user_content.return_value = False
+        mock_session.send_activity_end.return_value = False
+
+        mock_live_agent_manager = MagicMock()
+        mock_live_agent_manager.get_or_create_session.return_value = mock_session
+
+        asyncio.run(
+            handle_live_websocket_connection(
+                websocket=mock_ws,
+                theater_id="test_input_rejected_no_ack",
+                live_agent_manager=mock_live_agent_manager,
+                send_setup_complete_immediately=False,
+            )
+        )
+
+        mock_ws.send_text.assert_not_awaited()
 
 
 if __name__ == "__main__":
