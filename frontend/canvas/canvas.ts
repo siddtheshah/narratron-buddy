@@ -522,6 +522,7 @@ const chatMessages = document.getElementById('chat-messages');
 const chatForm = getFormElement('chat-form');
 const chatInput = readChatInputElement('chat-input');
 const agentThoughtText = document.getElementById('agent-thought-text');
+const chatSideToggleBtn = document.getElementById('chat-side-toggle-btn');
 const narrationPane = await createNarrationPane(document.getElementById('narration-pane-mount'));
 const a2uiCanvasLayer = document.getElementById('a2ui-canvas-layer');
 const gameStateLayer = document.getElementById('game-state-layer');
@@ -982,9 +983,11 @@ function updateAvatarAction(avatarState: AvatarStatePayload | null | undefined):
 
 function updateAgentThought(thought: AgentThoughtPayload | null | undefined): void {
   const text = thought && thought.text ? thought.text.trim() : '';
+  const isHighlighted = Boolean(thought && thought.highlighted && text);
   agentThoughtText
     ?.closest('.agent-thought-card')
-    ?.classList.toggle('is-highlighted', Boolean(thought && thought.highlighted && text));
+    ?.classList.toggle('is-highlighted', isHighlighted);
+  chatSideToggleBtn?.classList.toggle('is-highlighted', isHighlighted);
   if (text === lastAgentThought) return;
   const isWandering = text.toLowerCase() === 'wandering';
   if (agentThoughtText) {
@@ -1736,7 +1739,7 @@ const fullscreenControls = createFullscreenControlsController({
   container: imgContainer,
   sidebar: document.getElementById('chat-sidebar'),
   expandButton: document.getElementById('popout-expand-btn'),
-  sideToggleButton: document.getElementById('chat-side-toggle-btn'),
+  sideToggleButton: chatSideToggleBtn,
   bottomBar: document.getElementById('bottom-bar'),
   doodleToolbar: document.getElementById('doodle-toolbar'),
   onResizeCanvases: () => {
