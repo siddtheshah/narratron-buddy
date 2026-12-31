@@ -623,9 +623,23 @@ class TestImageTools(BaseTestCase):
 
     @patch("tools.image.image_tool.get_image_provider")
     def test_missing_reference_in_image_prompt_generates_reference_and_continues(self, mock_get_provider):
+        import json
+        from providers import TextResponseProvider, TextResponseResult
+
         provider = mock_get_provider.return_value
         provider.generate.return_value = self._provider_result()
         tools = self.make_image_tools(self.config, theater_id="missing_ref_gen", theater_manager=self.manager)
+        text_provider = MagicMock(spec=TextResponseProvider)
+        text_provider.generate.return_value = TextResponseResult(
+            text=json.dumps({
+                "classifications": [
+                    {"name": "Sir Galahad", "type": "character", "description": "A noble knight."},
+                ]
+            }),
+            provider="fake",
+            model="test",
+        )
+        tools.reference_manager.text_response_provider = text_provider
 
         result = tools.create_image("a castle with <Sir Galahad>", image_name="castle", display=False)
         tools.join_generation()
@@ -638,9 +652,23 @@ class TestImageTools(BaseTestCase):
 
     @patch("tools.image.image_tool.get_image_provider")
     def test_missing_scene_reference_in_image_prompt_generates_scene_reference(self, mock_get_provider):
+        import json
+        from providers import TextResponseProvider, TextResponseResult
+
         provider = mock_get_provider.return_value
         provider.generate.return_value = self._provider_result()
         tools = self.make_image_tools(self.config, theater_id="missing_scene_gen", theater_manager=self.manager)
+        text_provider = MagicMock(spec=TextResponseProvider)
+        text_provider.generate.return_value = TextResponseResult(
+            text=json.dumps({
+                "classifications": [
+                    {"name": "Misty Mountains", "type": "scene", "description": "Towering foggy peaks."},
+                ]
+            }),
+            provider="fake",
+            model="test",
+        )
+        tools.reference_manager.text_response_provider = text_provider
 
         result = tools.create_image("The hero arrives at <Misty Mountains>", image_name="mountain_arrival", display=False)
         tools.join_generation()
@@ -653,9 +681,23 @@ class TestImageTools(BaseTestCase):
 
     @patch("tools.image.image_tool.get_image_provider")
     def test_missing_reference_returns_error_when_provider_fails(self, mock_get_provider):
+        import json
+        from providers import TextResponseProvider, TextResponseResult
+
         provider = mock_get_provider.return_value
         provider.generate.side_effect = ImageProviderError("Provider failure")
         tools = self.make_image_tools(self.config, theater_id="missing_ref_fail", theater_manager=self.manager)
+        text_provider = MagicMock(spec=TextResponseProvider)
+        text_provider.generate.return_value = TextResponseResult(
+            text=json.dumps({
+                "classifications": [
+                    {"name": "not-here", "type": "character", "description": "Missing character."},
+                ]
+            }),
+            provider="fake",
+            model="test",
+        )
+        tools.reference_manager.text_response_provider = text_provider
 
         result = tools.create_image("a castle with <not-here>", image_name="castle", display=False)
 
@@ -1549,7 +1591,11 @@ class TestImageTools(BaseTestCase):
         spy_set_activity = MagicMock(wraps=tools.canvas_manager.tool_response.set_activity)
         tools.canvas_manager.tool_response.set_activity = spy_set_activity
 
-        def mock_generate_refs(context: str, visual: Optional[VisualState] = None) -> dict[str, str]:
+        def mock_generate_refs(
+            context: str,
+            visual: Optional[VisualState] = None,
+            skipped_tags: Optional[set[str]] = None,
+        ) -> dict[str, str]:
             activity_during_ref_gen.append(tools.is_generating)
             return {}
 
@@ -1565,6 +1611,87 @@ class TestImageTools(BaseTestCase):
         self.assertFalse(tools.canvas_manager.tool_response.image_generation_active)
         spy_set_activity.assert_any_call("image", active=True)
         spy_set_activity.assert_any_call("image", active=False)
+
+    @patch("tools.image.image_tool.get_image_provider")
+    def test_create_image_skips_reference_generation_when_disabled(
+        self, mock_get_provider: MagicMock
+    ) -> None:
+        mock_get_provider.return_value.generate.return_value = self._provider_result()
+        ref_manager = MagicMock()
+        ref_manager.reference_generation_enabled = False
+        ref_manager.reconcile_prompt_references.side_effect = lambda prompt, visual=None: (prompt, {})
+        ref_manager.resolve_provider_references.return_value = ([], None)
+
+        tools = self.make_image_tools(
+            self.config,
+            theater_id="ref_disabled_test",
+            theater_manager=self.manager,
+            reference_manager=ref_manager,
+        )
+        res = tools.create_image("<Town Guard> stands by the gate", image_name="gate_guard")
+        tools.join_generation()
+
+        self.assertIn("background", res)
+        ref_manager.generate_references_from_context.assert_not_called()
+
+    @patch("tools.image.image_tool.get_image_provider")
+    def test_create_image_skips_reference_generation_in_adventure_mode(
+        self, mock_get_provider: MagicMock
+    ) -> None:
+        mock_get_provider.return_value.generate.return_value = self._provider_result()
+        ref_manager = MagicMock()
+        ref_manager.reference_generation_enabled = True
+        ref_manager.reconcile_prompt_references.side_effect = lambda prompt, visual=None: (prompt, {})
+        ref_manager.resolve_provider_references.return_value = ([], None)
+
+        tools = self.make_image_tools(
+            self.config,
+            theater_id="ref_adventure_mode_test",
+            theater_manager=self.manager,
+            reference_manager=ref_manager,
+            adventure_mode=True,
+        )
+        tools.record_story_plan_completed()
+        res = tools.create_image("<Aldric> stands by the gate", image_name="aldric_gate")
+        tools.join_generation()
+
+        self.assertIn("background", res)
+        ref_manager.generate_references_from_context.assert_not_called()
+
+    @patch("tools.image.image_tool.get_image_provider")
+    def test_create_image_unwraps_skipped_generic_tags_in_prompt(
+        self, mock_get_provider: MagicMock
+    ) -> None:
+        mock_get_provider.return_value.generate.return_value = self._provider_result()
+        ref_manager = MagicMock()
+        ref_manager.reference_generation_enabled = True
+        ref_manager.reconcile_prompt_references.side_effect = lambda prompt, visual=None: (prompt, {})
+        ref_manager.resolve_provider_references.return_value = ([], None)
+
+        def mock_generate_refs(
+            context: str,
+            visual: Optional[VisualState] = None,
+            skipped_tags: Optional[set[str]] = None,
+        ) -> dict[str, str]:
+            if skipped_tags is not None:
+                skipped_tags.add("Town Guard")
+            return {}
+
+        ref_manager.generate_references_from_context.side_effect = mock_generate_refs
+
+        tools = self.make_image_tools(
+            self.config,
+            theater_id="ref_skip_unwrap_test",
+            theater_manager=self.manager,
+            reference_manager=ref_manager,
+        )
+        res = tools.create_image("<Town Guard> stands watch", image_name="watch")
+        tools.join_generation()
+
+        self.assertIn("Town Guard stands watch", res)
+        self.assertNotIn("<Town Guard>", res)
+        _, resolve_kwargs = ref_manager.resolve_provider_references.call_args
+        self.assertEqual(resolve_kwargs["ignored_tags"], {"Town Guard"})
 
     @patch("tools.image.image_tool.get_image_provider")
     def test_create_image_indicator_cleared_on_reference_resolution_error(

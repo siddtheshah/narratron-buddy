@@ -1732,7 +1732,7 @@ class TestReferenceManager(unittest.TestCase):
             self.assertIsNotNone(manager.get_character_visual_path("Sir Galahad"))
             self.assertIsNotNone(manager.get_scene_visual_path("Castle Courtyard"))
 
-    def test_generate_references_from_context_heuristic_fallback(self) -> None:
+    def test_generate_references_from_context_skips_without_classifier(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             theater = self._make_theater(directory)
             payload = BytesIO()
@@ -1742,13 +1742,15 @@ class TestReferenceManager(unittest.TestCase):
                 image_bytes=payload.getvalue(), mime_type="image/png", provider="fake", model="gen",
             )
             manager = ReferenceManager(theater, text_response_provider=None, story_state=StoryState(), image_provider=image_provider)
+            skipped: set[str] = set()
             prompt = "<Morgana> looks across <Dark Forest>."
-            generated = manager.generate_references_from_context(prompt)
+            generated = manager.generate_references_from_context(prompt, skipped_tags=skipped)
 
-            self.assertIn("Morgana", generated)
-            self.assertIn("Dark Forest", generated)
-            self.assertIsNotNone(manager.get_character_visual_path("Morgana"))
-            self.assertIsNotNone(manager.get_scene_visual_path("Dark Forest"))
+            self.assertEqual(generated, {})
+            self.assertEqual(skipped, {"Morgana", "Dark Forest"})
+            image_provider.generate.assert_not_called()
+            self.assertIsNone(manager.get_character_visual_path("Morgana"))
+            self.assertIsNone(manager.get_scene_visual_path("Dark Forest"))
 
     def test_generate_references_from_context_parallelized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1768,7 +1770,19 @@ class TestReferenceManager(unittest.TestCase):
                 )
 
             image_provider.generate.side_effect = fake_generate
-            manager = ReferenceManager(theater, text_response_provider=None, story_state=StoryState(), image_provider=image_provider)
+            text_provider = MagicMock(spec=TextResponseProvider)
+            text_provider.generate.return_value = TextResponseResult(
+                text=json.dumps({
+                    "classifications": [
+                        {"name": "Galahad", "type": "character", "description": "Knight."},
+                        {"name": "Lancelot", "type": "character", "description": "Knight."},
+                        {"name": "Whispering Woods", "type": "scene", "description": "Misty forest."},
+                    ]
+                }),
+                provider="fake",
+                model="test",
+            )
+            manager = ReferenceManager(theater, text_response_provider=text_provider, story_state=StoryState(), image_provider=image_provider)
             prompt = "<Galahad> and <Lancelot> travel through <Whispering Woods>."
             generated = manager.generate_references_from_context(prompt)
 
@@ -2282,6 +2296,89 @@ class TestReferenceManager(unittest.TestCase):
             self.assertEqual(len(refs), 1)
             self.assertEqual(refs[0].label, "Captain Vane")
             self.assertEqual(refs[0].kind, "character")
+
+    def test_generate_references_from_context_skips_generic_tags_via_decision_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            theater = self._make_theater(directory)
+            payload = BytesIO()
+            Image.new("RGB", (8, 8), "green").save(payload, "PNG")
+            image_provider = MagicMock(spec=ImageProvider)
+            image_provider.generate.return_value = ImageGenerationResult(
+                image_bytes=payload.getvalue(), mime_type="image/png", provider="fake", model="gen",
+            )
+            mock_decision_provider = MagicMock(spec=DecisionProvider)
+            mock_decision_provider.decide.return_value = DecisionResult(
+                provider="test_provider",
+                model="test_model",
+                answers={
+                    "tag_Guard": ChoiceAnswer(name="tag_Guard", choice="skip"),
+                    "Guard_gender": ChoiceAnswer(name="Guard_gender", choice="male"),
+                    "Guard_pitch": ChoiceAnswer(name="Guard_pitch", choice="low"),
+                    "Guard_quirk": ChoiceAnswer(
+                        name="Guard_quirk", choice="Clips every sentence with icy precision"
+                    ),
+                    "tag_Aldric": ChoiceAnswer(name="tag_Aldric", choice="character"),
+                    "Aldric_gender": ChoiceAnswer(name="Aldric_gender", choice="male"),
+                    "Aldric_pitch": ChoiceAnswer(name="Aldric_pitch", choice="medium"),
+                    "Aldric_quirk": ChoiceAnswer(
+                        name="Aldric_quirk", choice="Speaks in hushed, measured cadences"
+                    ),
+                },
+            )
+            manager = ReferenceManager(
+                theater,
+                story_state=StoryState(),
+                decision_provider=mock_decision_provider,
+                image_provider=image_provider,
+            )
+            skipped: set[str] = set()
+            generated = manager.generate_references_from_context(
+                "<Aldric> slips past the <Guard>.", skipped_tags=skipped
+            )
+
+            self.assertEqual(list(generated.keys()), ["Aldric"])
+            self.assertEqual(skipped, {"Guard"})
+            self.assertEqual(image_provider.generate.call_count, 1)
+            self.assertIsNone(manager.get_character_visual_path("Guard"))
+            decision_request: DecisionRequest = mock_decision_provider.decide.call_args[0][0]
+            tag_q = next(q for q in decision_request.questions if q.name == "tag_Guard")
+            self.assertIn("skip", tag_q.choices)
+
+    def test_generate_references_from_context_skips_generic_tags_via_text_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            theater = self._make_theater(directory)
+            payload = BytesIO()
+            Image.new("RGB", (8, 8), "yellow").save(payload, "PNG")
+            image_provider = MagicMock(spec=ImageProvider)
+            image_provider.generate.return_value = ImageGenerationResult(
+                image_bytes=payload.getvalue(), mime_type="image/png", provider="fake", model="gen",
+            )
+            text_provider = MagicMock(spec=TextResponseProvider)
+            text_provider.generate.return_value = TextResponseResult(
+                text=json.dumps({
+                    "classifications": [
+                        {"name": "Bystander", "type": "skip", "description": "Generic passerby."},
+                        {"name": "Lyra", "type": "character", "description": "A silver-haired bard."},
+                    ]
+                }),
+                provider="fake",
+                model="test",
+            )
+            manager = ReferenceManager(
+                theater,
+                text_response_provider=text_provider,
+                story_state=StoryState(),
+                image_provider=image_provider,
+            )
+            skipped: set[str] = set()
+            generated = manager.generate_references_from_context(
+                "<Lyra> waves at a <Bystander>.", skipped_tags=skipped
+            )
+
+            self.assertEqual(list(generated.keys()), ["Lyra"])
+            self.assertEqual(skipped, {"Bystander"})
+            self.assertEqual(image_provider.generate.call_count, 1)
+            self.assertIsNone(manager.get_character_visual_path("Bystander"))
 
 
 if __name__ == "__main__":

@@ -340,19 +340,33 @@ class ImageTools(BaseTools):
                     self._trigger_after_tool_call("create_image")
                     self._on_cycle_tool_completed("image_cycle")
                     return f"Error: {exc}"
-                if self.reference_manager.image_provider is None:
-                    self.reference_manager.image_provider = self._get_image_provider()
-                generated_refs = self.reference_manager.generate_references_from_context(
-                    context=reconciled_image_prompt,
-                    visual=self.visual,
-                )
-                if self.visual is not None and generated_refs:
-                    for ref_name, ref_path in generated_refs.items():
-                        self.visual.register_image(ref_path, ref_name)
+                skipped_tags: set[str] = set()
+                # Direct reference generation from image prompts only runs outside adventure mode;
+                # in adventure mode, the story pipeline owns character and scene records.
+                if not self.adventure_mode and self.reference_manager.reference_generation_enabled:
+                    if self.reference_manager.image_provider is None:
+                        self.reference_manager.image_provider = self._get_image_provider()
+                    generated_refs = self.reference_manager.generate_references_from_context(
+                        context=reconciled_image_prompt,
+                        visual=self.visual,
+                        skipped_tags=skipped_tags,
+                    )
+                    if self.visual is not None and generated_refs:
+                        for ref_name, ref_path in generated_refs.items():
+                            self.visual.register_image(ref_path, ref_name)
+                if skipped_tags:
+                    skipped_cf = {t.strip().casefold() for t in skipped_tags}
+
+                    def _unwrap_skipped_tag(match: re.Match[str]) -> str:
+                        inner = match.group(1).strip()
+                        return inner if inner.casefold() in skipped_cf else match.group(0)
+
+                    effective_prompt = re.sub(r"<([^<>]+)>", _unwrap_skipped_tag, effective_prompt)
                 provider_references, ref_error = self.reference_manager.resolve_provider_references(
                     prompt=reconciled_image_prompt,
                     visual=self.visual,
                     caller_label="ImageTools",
+                    ignored_tags=skipped_tags or None,
                 )
             else:
                 provider_references, ref_error = [], None

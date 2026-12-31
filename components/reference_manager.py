@@ -495,6 +495,16 @@ Always include `gender=<gender>` in voice_tags. You may include additional appli
 Return ONLY a JSON object with keys 'personality' (string), 'motivation' (string), 'gender' (string: 'male', 'female', or 'nonbinary'), and 'voice_tags' (list of strings)."""
 )
 
+_REF_SKIP_CRITERIA: str = (
+    "Choose 'skip' for any tag that is NOT a specific, named entity warranting a persistent reference image. "
+    "Always skip: "
+    "(1) generic or unnamed roles/archetypes (e.g., 'guard', 'town guard', 'merchant', 'innkeeper', 'soldier', 'bandit'); "
+    "(2) collective/plural groups or crowds (e.g., 'villagers', 'crowd', 'patrol', 'bandits', 'goblins'); "
+    "(3) unnamed descriptive silhouettes or figures (e.g., 'hooded figure', 'mysterious stranger', 'old man', 'cloaked rider'); "
+    "(4) unnamed animals, monsters, or background extras (e.g., 'goblin', 'wolf', 'horse', 'skeleton', 'passerby'). "
+    "When in doubt, choose 'skip'."
+)
+
 _REF_CLASSIFICATION_PROMPT_TEMPLATE = Template(
     """Context:
 {{ context }}
@@ -504,11 +514,12 @@ New reference tags found in the context:
 - <{{ tag }}>
 {% endfor %}
 
-For each reference tag, classify whether it refers to:
-- "character": a person, creature, animal, humanoid, entity, or individual
-- "scene": a location, setting, environment, room, landscape, building, or place
+For each reference tag, classify it as exactly one of:
+- "character": a specific, named individual (proper name, unique title + name, or explicitly recurring named creature/entity) that warrants a persistent portrait reference
+- "scene": a specific, named location or distinct setting that warrants a reusable environment reference
+- "skip": {{ skip_criteria }}
 
-Also provide a brief visual description (1-2 sentences) derived from the context for each reference to guide image generation.
+Also provide a brief visual description (1-2 sentences) derived from the context for each character or scene reference to guide image generation.
 
 Return ONLY a JSON object in this format:
 {
@@ -3093,50 +3104,24 @@ class ReferenceManager:
 
         return ""
 
-    def _heuristic_classify_reference_tag(
-        self,
-        tag: str,
-        context: str,
-    ) -> tuple[Literal["character", "scene"], str]:
-        """Classify a reference tag as character or scene using naming and context heuristics."""
+    @staticmethod
+    def _extract_tag_description(tag: str, context: str) -> str:
+        """Extract the sentence containing <tag> from context as a plain description."""
         escaped_tag = re.escape(tag)
         pattern = re.compile(rf"([^.!?\n]*<[\s_]*{escaped_tag}[\s_]*>[^.!?\n]*)", re.IGNORECASE)
         match = pattern.search(context)
         if match is not None:
             raw_desc = match.group(1).strip()
-            clean_desc = re.sub(r"<([^<>]+)>", r"\1", raw_desc).strip()
-        else:
-            clean_desc = tag
-
-        scene_keywords = {
-            "room", "hall", "street", "road", "forest", "mountain", "cave", "cavern",
-            "dungeon", "castle", "city", "tavern", "camp", "office", "corridor", "bridge",
-            "tower", "garden", "landscape", "interior", "exterior", "alley", "chamber",
-            "ruins", "ruin", "shrine", "temple", "beach", "ocean", "sea", "desert",
-            "scene", "palace", "village", "town", "valley", "lake", "river", "shore",
-            "deck", "space", "station", "planet", "plaza", "library", "docks", "swamp",
-            "woods", "sky", "path", "sanctuary", "inn", "courtyard", "gate", "wall",
-            "tunnel", "mine", "field", "meadow", "island", "harbor", "port", "cliff",
-            "wasteland", "fortress", "glade", "sanctum", "citadel", "lair", "vault",
-            "overview", "view", "vista", "clearing", "grove", "realm",
-        }
-        tag_words = {word.lower() for word in re.findall(r"\b\w+\b", tag)}
-        is_scene = bool(tag_words.intersection(scene_keywords))
-
-        if not is_scene:
-            prep_pattern = rf"\b(?:in|at|into|inside|outside|through|around|towards|near|entering|enters|arrived at|stands in|backdrop of|background of|setting of|view of|landscape of)\s+<[\s_]*{escaped_tag}[\s_]*>"
-            if re.search(prep_pattern, context, re.IGNORECASE) is not None:
-                is_scene = True
-
-        tag_type: Literal["character", "scene"] = "scene" if is_scene else "character"
-        return tag_type, clean_desc
+            return re.sub(r"<([^<>]+)>", r"\1", raw_desc).strip()
+        return tag
 
     def generate_references_from_context(
         self,
         context: str,
         visual: Optional[ImagePathResolver] = None,
+        skipped_tags: Optional[set[str]] = None,
     ) -> dict[str, str]:
-        """Extract missing reference tags from context, classify as characters or scenes, and generate them immediately."""
+        """Extract missing reference tags from context, classify as characters, scenes, or skip, and generate them immediately."""
         if type(context) is not str:
             raise ValueError("context must be a string.")
         if not self.reference_generation_enabled:
@@ -3178,8 +3163,12 @@ class ReferenceManager:
                 questions.append(
                     ChoiceQuestion(
                         name=f"tag_{clean}",
-                        instructions=f"Classify whether <{tag}> refers to a character/creature or a location/scene.",
-                        choices=("character", "scene"),
+                        instructions=(
+                            f"Classify <{tag}>: choose 'character' only for a specific, named individual "
+                            "(proper name or unique title + name) that warrants a persistent portrait; "
+                            f"choose 'scene' only for a specific, named location/setting; {_REF_SKIP_CRITERIA}"
+                        ),
+                        choices=("character", "scene", "skip"),
                     )
                 )
                 questions.append(
@@ -3215,9 +3204,9 @@ class ReferenceManager:
             )
             decision_result = self._decision_provider.decide(request)
 
-            def _register_decision_reference(tag: str) -> tuple[str, Optional[str]]:
+            def _register_decision_reference(tag: str) -> tuple[str, Optional[str], bool]:
                 clean = clean_tags[tag]
-                _, desc = self._heuristic_classify_reference_tag(tag, context)
+                desc = self._extract_tag_description(tag, context)
                 tag_choice = decision_result.get_choice(f"tag_{clean}").choice.strip().lower()
                 if tag_choice == "character":
                     gender = decision_result.get_choice(f"{clean}_gender").choice
@@ -3233,8 +3222,8 @@ class ReferenceManager:
                         voice_tags=[gender, pitch],
                     )
                     if char is not None:
-                        return tag, self.get_character_visual_path(char.name)
-                    return tag, None
+                        return tag, self.get_character_visual_path(char.name), False
+                    return tag, None, False
                 elif tag_choice == "scene":
                     entry = self.create_or_update_scene(name=tag, description=desc)
                     path: Optional[str] = None
@@ -3242,65 +3231,82 @@ class ReferenceManager:
                         path = entry.get("path")
                         if path is None:
                             path = self.get_scene_visual_path(tag)
-                    return tag, path
-                return tag, None
+                    return tag, path, False
+                return tag, None, True
 
             generated_references: dict[str, str] = {}
             max_workers = min(len(new_tags), 8)
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 futures = [executor.submit(_register_decision_reference, tag) for tag in new_tags]
                 for future in futures:
-                    tag, path = future.result()
-                    if path is not None:
+                    tag, path, was_skipped = future.result()
+                    if was_skipped and skipped_tags is not None:
+                        skipped_tags.add(tag)
+                    elif path is not None:
                         generated_references[tag] = path
             return generated_references
 
-        llm_classifications: dict[str, tuple[Literal["character", "scene"], str]] = {}
-        if self.text_response_provider is not None:
-            try:
-                request = TextResponseRequest(
-                    prompt=_REF_CLASSIFICATION_PROMPT_TEMPLATE.render(
-                        context=context,
-                        tags=new_tags,
-                    ),
-                    system_instruction=(
-                        "You classify story and scene elements from interactive adventures. "
-                        "Categorize reference tags as either 'character' or 'scene', and provide a brief description."
-                    ),
-                    temperature=0.2,
-                )
-                response = self.text_response_provider.generate(request)
-                raw_text = response.text.strip()
-                if raw_text.startswith("```"):
-                    raw_text = re.sub(r"^```(?:json)?\s*", "", raw_text)
-                    raw_text = re.sub(r"\s*```$", "", raw_text)
-                parsed_items: list[RefClassificationItem] = []
-                if raw_text.startswith("["):
-                    parsed_items = [RefClassificationItem.model_validate(item) for item in json.loads(raw_text)]
-                else:
-                    parsed_res = RefClassificationResult.model_validate_json(raw_text)
-                    parsed_items = parsed_res.classifications
-                for item in parsed_items:
-                    item_type_str = item.type.lower().strip()
-                    item_type: Literal["character", "scene"] = (
-                        "scene"
-                        if any(w in item_type_str for w in ("scene", "location", "place", "setting", "environment"))
-                        else "character"
-                    )
-                    llm_classifications[item.name.strip().casefold()] = (item_type, item.description.strip())
-            except Exception as exc:
-                logger.warning("[ReferenceManager] Reference classification via text provider failed: %s", exc)
+        if self.text_response_provider is None:
+            logger.debug(
+                "[ReferenceManager] No decision or text classifier configured; skipping %s tag(s).",
+                len(new_tags),
+            )
+            if skipped_tags is not None:
+                skipped_tags.update(new_tags)
+            return {}
 
-        classifications: dict[str, tuple[Literal["character", "scene"], str]] = {}
+        llm_classifications: dict[str, tuple[Literal["character", "scene", "skip"], str]] = {}
+        try:
+            request = TextResponseRequest(
+                prompt=_REF_CLASSIFICATION_PROMPT_TEMPLATE.render(
+                    context=context,
+                    tags=new_tags,
+                    skip_criteria=_REF_SKIP_CRITERIA,
+                ),
+                system_instruction=(
+                    "You classify story and scene elements from interactive adventures. "
+                    "Categorize reference tags as 'character', 'scene', or 'skip' (for generic, unnamed, "
+                    "or background characters/roles), and provide a brief description."
+                ),
+                temperature=0.2,
+            )
+            response = self.text_response_provider.generate(request)
+            raw_text = response.text.strip()
+            if raw_text.startswith("```"):
+                raw_text = re.sub(r"^```(?:json)?\s*", "", raw_text)
+                raw_text = re.sub(r"\s*```$", "", raw_text)
+            parsed_items: list[RefClassificationItem] = []
+            if raw_text.startswith("["):
+                parsed_items = [RefClassificationItem.model_validate(item) for item in json.loads(raw_text)]
+            else:
+                parsed_res = RefClassificationResult.model_validate_json(raw_text)
+                parsed_items = parsed_res.classifications
+            for item in parsed_items:
+                item_type_str = item.type.lower().strip()
+                item_type: Literal["character", "scene", "skip"]
+                if any(w in item_type_str for w in ("skip", "ignore", "none", "generic")):
+                    item_type = "skip"
+                elif any(w in item_type_str for w in ("scene", "location", "place", "setting", "environment")):
+                    item_type = "scene"
+                else:
+                    item_type = "character"
+                llm_classifications[item.name.strip().casefold()] = (item_type, item.description.strip())
+        except Exception as exc:
+            logger.warning("[ReferenceManager] Reference classification via text provider failed: %s", exc)
+
+        classifications: dict[str, tuple[Literal["character", "scene", "skip"], str]] = {}
         for tag in new_tags:
             tag_cf = tag.casefold()
             if tag_cf in llm_classifications:
                 classifications[tag] = llm_classifications[tag_cf]
             else:
-                classifications[tag] = self._heuristic_classify_reference_tag(tag, context)
+                classifications[tag] = ("skip", "")
 
-        def _generate_single_reference(tag: str) -> tuple[str, Optional[str]]:
+        def _generate_single_reference(tag: str) -> tuple[str, Optional[str], bool]:
             tag_type, desc = classifications[tag]
+            if tag_type == "skip":
+                logger.debug("[ReferenceManager] Skipping reference generation for generic/unnamed tag '<%s>'.", tag)
+                return tag, None, True
             if tag_type == "character":
                 char = self.create_or_update_character(
                     name=tag,
@@ -3311,8 +3317,8 @@ class ReferenceManager:
                     voice_tags=["nonbinary"],
                 )
                 if char is not None:
-                    return tag, self.get_character_visual_path(char.name)
-                return tag, None
+                    return tag, self.get_character_visual_path(char.name), False
+                return tag, None, False
             else:
                 entry = self.create_or_update_scene(name=tag, description=desc)
                 path: Optional[str] = None
@@ -3320,15 +3326,17 @@ class ReferenceManager:
                     path = entry.get("path")
                     if path is None:
                         path = self.get_scene_visual_path(tag)
-                return tag, path
+                return tag, path, False
 
         generated_references: dict[str, str] = {}
         max_workers = min(len(new_tags), 8)
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [executor.submit(_generate_single_reference, tag) for tag in new_tags]
             for future in futures:
-                tag, path = future.result()
-                if path is not None:
+                tag, path, was_skipped = future.result()
+                if was_skipped and skipped_tags is not None:
+                    skipped_tags.add(tag)
+                elif path is not None:
                     generated_references[tag] = path
 
         return generated_references
@@ -3374,11 +3382,13 @@ class ReferenceManager:
         prompt: str = "",
         visual: Optional[ImagePathResolver] = None,
         caller_label: str = "ReferenceManager",
+        ignored_tags: Optional[set[str]] = None,
     ) -> tuple[list[ImageReference], Optional[str]]:
         """Attach prompt character visuals and caller references, deduplicated by name and path."""
         resolved_refs: list[tuple[str, str, ImageReferenceKind | None]] = []
         seen_keys: set[str] = set()
         seen_paths: set[str] = set()
+        ignored_cf = {tag.strip().casefold() for tag in ignored_tags} if ignored_tags else set()
         lookup_result: Optional[CharacterLookupResult] = None
         reconciled_prompt, _ = self.reconcile_prompt_references(prompt, visual=visual)
         tagged_names = list(dict.fromkeys(name.strip() for name in re.findall(r"<([^<>]+)>", reconciled_prompt) if name.strip()))
@@ -3400,7 +3410,7 @@ class ReferenceManager:
                 if path is None and visual is not None:
                     path = visual.resolve_image_path(name)
                 if path is None:
-                    if not self.reference_generation_enabled:
+                    if not self.reference_generation_enabled or name.casefold() in ignored_cf:
                         continue
                     return [], f"Error: Character visual '<{name}>' not found. Use an available character name."
                 normalized = os.path.normcase(os.path.abspath(path))
