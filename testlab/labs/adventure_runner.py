@@ -81,6 +81,8 @@ from game_engine.game_runtime import GameAction, RenderedNode
 
 from components.canvas.canvas_state_service import CanvasStateService
 from components.reference_manager import ReferenceManager
+from components.story.planner_batch import PlannerDecision
+from components.story.recorder_batch import RecorderDecision
 from tools.reference_tool import ReferenceTool
 from components.theater_manager import TheaterManager
 from services.live_agent import (
@@ -581,6 +583,61 @@ def _compute_story_response_timings(
     return story_response_s, story_engine_response_s
 
 
+def _extract_reference_updates_from_result(
+    request: TextResponseRequest,
+    result: TextResponseResult,
+) -> list[dict[str, JsonValue]]:
+    """Extract reference_updates payloads from PlannerDecision or RecorderDecision outputs."""
+    schema = request.response_schema
+    if schema is not PlannerDecision and schema is not RecorderDecision:
+        return []
+    try:
+        if result.parsed is not None:
+            decision = schema.model_validate(result.parsed)
+        elif result.text:
+            decision = schema.model_validate_json(result.text)
+        else:
+            return []
+    except ValueError:
+        return []
+    return [update.model_dump(mode="json") for update in decision.reference_updates]
+
+
+def _role_reference_updates(
+    text_calls: list[dict[str, JsonValue]],
+    role: str,
+) -> list[dict[str, JsonValue]]:
+    collected: list[dict[str, JsonValue]] = []
+    for call in text_calls:
+        if call.get("role") != role:
+            continue
+        raw_updates = call.get("reference_updates")
+        if type(raw_updates) is list:
+            for item in raw_updates:
+                if type(item) is dict:
+                    collected.append(dict(item))
+    return collected
+
+
+def _format_reference_update_brief(update: dict[str, JsonValue]) -> str:
+    kind = str(update.get("kind") or "character")
+    name = str(update.get("name") or "")
+    changed_parts: list[str] = []
+    for field_name in ("personality", "motivation", "quirk", "description", "gender", "voice_tags"):
+        val = update.get(field_name)
+        if val is None or val == "" or val == []:
+            continue
+        if type(val) is list:
+            changed_parts.append(f"{field_name}=[{', '.join(str(v) for v in val)}]")
+        else:
+            text = str(val).strip()
+            if len(text) > 90:
+                text = text[:87] + "..."
+            changed_parts.append(f"{field_name}={text!r}")
+    detail = f" ({', '.join(changed_parts)})" if changed_parts else ""
+    return f"{kind}:{name}{detail}"
+
+
 def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, JsonValue]:
     story_response_latencies: list[float] = []
     story_engine_response_latencies: list[float] = []
@@ -597,6 +654,8 @@ def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, J
     total_decision_calls = 0
     total_decision_input = 0
     total_decision_output = 0
+    planner_reference_updates_count = 0
+    recorder_reference_updates_count = 0
 
     for entry in turns_data:
         metrics = entry.get("metrics")
@@ -635,6 +694,12 @@ def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, J
             total_cached += int(call["cached_tokens"])
             total_thoughts += int(call["thought_tokens"])
             total_output += int(call["output_tokens"])
+            raw_ref_updates = call.get("reference_updates")
+            if type(raw_ref_updates) is list:
+                if role == "planner":
+                    planner_reference_updates_count += len(raw_ref_updates)
+                elif role == "recorder":
+                    recorder_reference_updates_count += len(raw_ref_updates)
         for call in metrics.get("decision_calls") or []:
             role = str(call["role"])
             bucket = decision_by_role.setdefault(
@@ -696,6 +761,8 @@ def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, J
         "decision_input_tokens": total_decision_input,
         "decision_output_tokens": total_decision_output,
         "decision_by_role": decision_roles_summary,
+        "planner_reference_updates": planner_reference_updates_count,
+        "recorder_reference_updates": recorder_reference_updates_count,
     }
 
 
@@ -743,6 +810,11 @@ def _format_turn_metrics_lines(turn_idx: int, max_turns: int, metrics: dict[str,
             f"  - [decision] {call['role']} ({call['model']}): {call['elapsed_s']:.2f}s "
             f"in={call['input_tokens']} out={call['output_tokens']} questions={call['questions']}"
         )
+    for role_label, key in (("planner", "planner_reference_updates"), ("recorder", "recorder_reference_updates")):
+        role_refs = metrics.get(key) or []
+        if role_refs:
+            formatted = "; ".join(_format_reference_update_brief(item) for item in role_refs)
+            lines.append(f"  - [reference_updates] {role_label} ({len(role_refs)}): {formatted}")
     return lines
 
 
@@ -775,6 +847,7 @@ class _RecordingTextResponseProvider(TextResponseProvider):
             "output_tokens": _int_usage_value(usage, "candidates_token_count"),
             "cache_prefix_chars": len(request.cache_prefix) if request.cache_prefix is not None else 0,
             "prompt_chars": len(request.prompt),
+            "reference_updates": _extract_reference_updates_from_result(request, result),
         }
         with self._lock:
             self._calls.append(record)
@@ -2036,6 +2109,16 @@ class AutoplayLogger:
                         f"  - `[decision] {call['role']}` (`{call['model']}`): `{call['elapsed_s']:.2f}s` — "
                         f"input `{call['input_tokens']}`, output `{call['output_tokens']}` (`{call['questions']}`)"
                     )
+            planner_refs = metrics.get("planner_reference_updates") or []
+            recorder_refs = metrics.get("recorder_reference_updates") or []
+            if planner_refs or recorder_refs:
+                metrics_lines.append(
+                    f"- **Reference Updates**: planner `{len(planner_refs)}`, recorder `{len(recorder_refs)}`"
+                )
+                for item in planner_refs:
+                    metrics_lines.append(f"  - `[planner]` {_format_reference_update_brief(item)}")
+                for item in recorder_refs:
+                    metrics_lines.append(f"  - `[recorder]` {_format_reference_update_brief(item)}")
             metrics_lines.append("")
 
         turn_md = [
@@ -2134,6 +2217,7 @@ class AutoplayLogger:
             f"- **Full Turn Drain (incl. background)**: mean `{turn_lat['mean_s']:.2f}s`, median `{turn_lat['median_s']:.2f}s`, p95 `{turn_lat['p95_s']:.2f}s`, min `{turn_lat['min_s']:.2f}s`, max `{turn_lat['max_s']:.2f}s`",
             f"- **Total Latency (incl. decide)**: mean `{total_lat['mean_s']:.2f}s`, median `{total_lat['median_s']:.2f}s`, p95 `{total_lat['p95_s']:.2f}s`, max `{total_lat['max_s']:.2f}s` (decide mean `{decide_lat['mean_s']:.2f}s`)",
             f"- **Text Tokens**: prompt `{summary_metrics['prompt_tokens']}`, cached `{summary_metrics['cached_tokens']}` (`{summary_metrics['cache_hit_pct']:.1f}%`), thoughts `{summary_metrics['thought_tokens']}`, output `{summary_metrics['output_tokens']}`",
+            f"- **Reference Updates**: planner `{summary_metrics['planner_reference_updates']}`, recorder `{summary_metrics['recorder_reference_updates']}`",
             "",
             *role_table,
             *decision_table,
@@ -2142,6 +2226,18 @@ class AutoplayLogger:
         final_game_section = (
             ["", "### Ending Game State", *final_game_lines]
             if final_game_lines
+            else []
+        )
+        final_chars = final_state.get("characters") or []
+        final_char_lines = [
+            f"- **{c.get('name')}**: personality={c.get('personality') or 'N/A'} | "
+            f"motivation={c.get('motivation') or 'N/A'} | description={c.get('description') or 'N/A'}"
+            for c in final_chars
+            if type(c) is dict
+        ]
+        final_chars_section = (
+            ["", "### Ending Characters", *final_char_lines]
+            if final_char_lines
             else []
         )
         status_str = "Interrupted by user" if interrupted else "Completed successfully"
@@ -2155,6 +2251,7 @@ class AutoplayLogger:
             "",
             "### Ending Sticky Notes",
             sticky_str,
+            *final_chars_section,
             *final_game_section,
             "",
             "### Final Canvas State",
@@ -2318,6 +2415,8 @@ def run_autoplay(
                 "decision_calls": decision_calls,
                 "decision_input_tokens": sum(int(call["input_tokens"]) for call in decision_calls),
                 "decision_output_tokens": sum(int(call["output_tokens"]) for call in decision_calls),
+                "planner_reference_updates": _role_reference_updates(text_calls, "planner"),
+                "recorder_reference_updates": _role_reference_updates(text_calls, "recorder"),
             }
             for line in _format_turn_metrics_lines(turn_idx, max_turns, turn_metrics):
                 print(line)
@@ -2401,6 +2500,10 @@ def run_autoplay(
                 f"    - [decision] {role}: calls={stats['calls']} mean={stats['mean_latency_s']:.2f}s "
                 f"max={stats['max_latency_s']:.2f}s in={stats['input_tokens']} out={stats['output_tokens']}"
             )
+    print(
+        f"  Reference Updates: planner={summary_metrics['planner_reference_updates']} "
+        f"recorder={summary_metrics['recorder_reference_updates']}"
+    )
     print(f"  Log File Saved: {logger_inst.path}")
     print("========================================================\n")
 
@@ -2570,6 +2673,14 @@ def main() -> int:
         print("\n--- Resulting Sticky Notes ---")
         for s in res["state"].get("sticky_notes", []):
             print(f"  [{s.get('topic')}] {s.get('info')}")
+        smoke_characters = res["state"].get("characters") or []
+        if smoke_characters:
+            print(f"\n--- Resulting Characters ({len(smoke_characters)}) ---")
+            for c in smoke_characters:
+                print(
+                    f"  [{c.get('name')}] personality={c.get('personality')!r} | "
+                    f"motivation={c.get('motivation')!r} | description={c.get('description')!r}"
+                )
         smoke_metrics: dict[str, Any] = {
             "story_response_s": story_response_s,
             "story_engine_response_s": story_engine_response_s,
@@ -2584,6 +2695,8 @@ def main() -> int:
             "decision_calls": decision_calls,
             "decision_input_tokens": sum(int(call["input_tokens"]) for call in decision_calls),
             "decision_output_tokens": sum(int(call["output_tokens"]) for call in decision_calls),
+            "planner_reference_updates": _role_reference_updates(text_calls, "planner"),
+            "recorder_reference_updates": _role_reference_updates(text_calls, "recorder"),
         }
         print("\n--- Token & Latency Telemetry ---")
         for line in _format_turn_metrics_lines(1, 1, smoke_metrics):

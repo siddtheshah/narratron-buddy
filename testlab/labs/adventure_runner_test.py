@@ -1567,3 +1567,76 @@ def test_autoplay_records_time_to_story_response_and_bypasses_game_when_no_game(
         assert "**Full Turn Drain (incl. background)**:" in md_text
     finally:
         session.cleanup()
+
+
+def test_autoplay_tracks_and_logs_planner_reference_updates(
+    sample_adventure: Path, tmp_path: Path,
+) -> None:
+    from collections.abc import AsyncIterator
+    from google.genai import types as genai_types
+    from components.story.story_handoffs import CanonicalReferenceUpdate
+
+    session = AdventureSession("synthetic-test-adventure")
+    original_inner = session.text_provider_telemetry._inner
+    original_generate = original_inner.generate
+
+    def wrapped_generate(request: TextResponseRequest) -> TextResponseResult:
+        if request.response_schema is PlannerDecision:
+            return TextResponseResult(
+                text=PlannerDecision(
+                    reference_updates=[
+                        CanonicalReferenceUpdate(
+                            kind="character",
+                            name="The Caretaker",
+                            personality="Wary of the player's curiosity",
+                            motivation="Keep the vault sealed",
+                            gender="male",
+                        ),
+                    ],
+                ).model_dump_json(),
+                provider="test",
+                model="test-planner",
+                usage={"prompt_token_count": 500, "candidates_token_count": 40},
+            )
+        return original_generate(request)
+
+    async def fake_run_async(
+        *,
+        user_id: str,
+        session_id: str,
+        new_message: genai_types.Content,
+    ) -> AsyncIterator[MagicMock]:
+        del user_id, session_id, new_message
+        session.process_user_action("I ask the Caretaker about the vault.")
+        yield MagicMock(
+            is_final_response=lambda: True,
+            content=MagicMock(parts=[MagicMock(text="The Caretaker narrows his eyes.")]),
+        )
+
+    mock_player = MagicMock(spec=AutoPlayer)
+    mock_player.model = "test-player"
+    mock_player.instructions = "Talk to the Caretaker"
+    mock_player.game_action = None
+    mock_player.decide_action.return_value = ("Ask.", "I ask the Caretaker about the vault.")
+
+    log_md = tmp_path / "planner_refs.md"
+    try:
+        with (
+            patch.object(original_inner, "generate", side_effect=wrapped_generate),
+            patch.object(session.runner, "run_async", side_effect=fake_run_async),
+        ):
+            summary = run_autoplay(
+                session=session,
+                max_turns=1,
+                player=mock_player,
+                log_path=log_md,
+            )
+        metrics = summary["summary_metrics"]
+        assert metrics["planner_reference_updates"] == 1
+        md_text = log_md.read_text(encoding="utf-8")
+        assert "**Reference Updates**: planner `1`, recorder `0`" in md_text
+        assert "character:The Caretaker" in md_text
+        assert "### Ending Characters" in md_text
+        assert "Wary of the player's curiosity" in md_text
+    finally:
+        session.cleanup()

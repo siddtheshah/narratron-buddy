@@ -52,7 +52,14 @@ class PlannerDecision(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     updates: list[NotePatch] = Field(default_factory=list)
-    reference_updates: list[CanonicalReferenceUpdate] = Field(default_factory=list)
+    reference_updates: list[CanonicalReferenceUpdate] = Field(
+        default_factory=list,
+        description=(
+            "Updates to player, character, or scene references. For characters, capture evolving feelings, "
+            "impressions of the player, and agendas in personality/motivation/quirk, and update description "
+            "when planned preparations change appearance or appearance is undefined."
+        ),
+    )
     scratchpad: str | None = None
     read_lore: list[str] = Field(default_factory=list)
     search_lore: list[str] = Field(default_factory=list)

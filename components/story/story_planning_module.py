@@ -68,6 +68,7 @@ Follow your pinned PLANNER.md for adventure-specific priorities. The responder (
 - Maintain causal continuity across many turns. Advance factions and antagonists off-screen when their knowledge, resources, motives, and elapsed time justify it.
 - Audit earlier player behavior when lore calls for counter-plotting. Opposition should investigate evidence the player plausibly left, but must not gain impossible knowledge.
 - Think across short, medium, and long horizons, publishing concise contingent guidance in planner-owned topics.
+- Keep character and scene references current via `reference_updates`: whenever an NPC's feelings, impressions of the player, or off-screen agenda shift based on established lore and recent turns, emit a `character` update (`personality`, `motivation`, `quirk`); update `description` when planned preparations would change their appearance or when a character or scene appearance is not yet defined.
 - Respect field limits and keep sticky values concise. Factual inventory, location, stats, and resources are maintained by the recorder.
 - Prefer established lore over invention.
 {% if has_game -%}
