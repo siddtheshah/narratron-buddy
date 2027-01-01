@@ -564,7 +564,26 @@ def _latency_summary(values: list[float]) -> dict[str, float]:
     }
 
 
+def _compute_story_response_timings(
+    turn_started: float,
+    story_action_started: float | None,
+    responder_completed: float | None,
+) -> tuple[float | None, float | None]:
+    """Compute end-to-end and foreground story-engine time-to-story-response in seconds."""
+    if responder_completed is None:
+        return None, None
+    story_response_s = round(max(0.0, responder_completed - turn_started), 3)
+    story_engine_response_s = (
+        round(max(0.0, responder_completed - story_action_started), 3)
+        if story_action_started is not None
+        else None
+    )
+    return story_response_s, story_engine_response_s
+
+
 def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, JsonValue]:
+    story_response_latencies: list[float] = []
+    story_engine_response_latencies: list[float] = []
     decide_latencies: list[float] = []
     turn_latencies: list[float] = []
     total_latencies: list[float] = []
@@ -583,6 +602,12 @@ def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, J
         metrics = entry.get("metrics")
         if metrics is None:
             continue
+        raw_story_response = metrics.get("story_response_s")
+        if type(raw_story_response) is float or type(raw_story_response) is int:
+            story_response_latencies.append(float(raw_story_response))
+        raw_engine_response = metrics.get("story_engine_response_s")
+        if type(raw_engine_response) is float or type(raw_engine_response) is int:
+            story_engine_response_latencies.append(float(raw_engine_response))
         decide_latencies.append(float(metrics["autoplay_decide_s"]))
         turn_latencies.append(float(metrics["turn_s"]))
         total_latencies.append(float(metrics["total_s"]))
@@ -655,6 +680,8 @@ def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, J
         }
 
     return {
+        "story_response_latency": _latency_summary(story_response_latencies),
+        "story_engine_response_latency": _latency_summary(story_engine_response_latencies),
         "turn_latency": _latency_summary(turn_latencies),
         "total_latency": _latency_summary(total_latencies),
         "autoplay_decide_latency": _latency_summary(decide_latencies),
@@ -681,9 +708,25 @@ def _format_turn_metrics_lines(turn_idx: int, max_turns: int, metrics: dict[str,
             f" | decisions={len(decision_calls)} in={int(metrics.get('decision_input_tokens', 0))} "
             f"out={int(metrics.get('decision_output_tokens', 0))}"
         )
+    raw_story_response = metrics.get("story_response_s")
+    raw_engine_response = metrics.get("story_engine_response_s")
+    if type(raw_story_response) is float or type(raw_story_response) is int:
+        engine_part = (
+            f"engine={float(raw_engine_response):.2f}s, "
+            if (type(raw_engine_response) is float or type(raw_engine_response) is int)
+            else ""
+        )
+        latency_header = (
+            f"story_response={float(raw_story_response):.2f}s "
+            f"({engine_part}full_turn={metrics['turn_s']:.2f}s, decide={metrics['autoplay_decide_s']:.2f}s)"
+        )
+    else:
+        latency_header = (
+            f"story_response=skipped "
+            f"(full_turn={metrics['turn_s']:.2f}s, decide={metrics['autoplay_decide_s']:.2f}s)"
+        )
     lines = [
-        f"[Turn {turn_idx}/{max_turns} Metrics] total={metrics['total_s']:.2f}s "
-        f"(decide={metrics['autoplay_decide_s']:.2f}s, turn={metrics['turn_s']:.2f}s) | "
+        f"[Turn {turn_idx}/{max_turns} Metrics] {latency_header} | "
         f"calls={len(metrics['text_calls'])} prompt={metrics['prompt_tokens']} "
         f"cached={metrics['cached_tokens']} ({hit_pct:.1f}%) "
         f"thoughts={metrics['thought_tokens']} out={metrics['output_tokens']}{decision_summary}"
@@ -713,14 +756,17 @@ class _RecordingTextResponseProvider(TextResponseProvider):
         self.model = inner.model
         self._lock = RLock()
         self._calls: list[dict[str, JsonValue]] = []
+        self._role_completed_monotonic: dict[str, float] = {}
 
     def generate(self, request: TextResponseRequest) -> TextResponseResult:
         started = time.perf_counter()
         result = self._inner.generate(request)
-        elapsed_s = time.perf_counter() - started
+        completed = time.perf_counter()
+        elapsed_s = completed - started
         usage: dict[str, JsonValue] = dict(result.usage)
+        role = _call_role_from_cache_key(request.cache_key)
         record: dict[str, JsonValue] = {
-            "role": _call_role_from_cache_key(request.cache_key),
+            "role": role,
             "model": result.model,
             "elapsed_s": round(elapsed_s, 3),
             "prompt_tokens": _int_usage_value(usage, "prompt_token_count"),
@@ -732,12 +778,18 @@ class _RecordingTextResponseProvider(TextResponseProvider):
         }
         with self._lock:
             self._calls.append(record)
+            self._role_completed_monotonic[role] = completed
         return result
+
+    def last_completed_monotonic(self, role: str) -> float | None:
+        with self._lock:
+            return self._role_completed_monotonic.get(role)
 
     def drain_calls(self) -> list[dict[str, JsonValue]]:
         with self._lock:
             drained = list(self._calls)
             self._calls.clear()
+            self._role_completed_monotonic.clear()
         return drained
 
     def delete_cache(self, cache_key: str) -> None:
@@ -882,6 +934,7 @@ class AdventureSession:
         self.text_provider_telemetry = _RecordingTextResponseProvider(story_planning_text_provider)
         story_planning_decision_provider = get_configured_decision_provider(get_app_config())
         self.decision_provider_telemetry = _RecordingDecisionProvider(story_planning_decision_provider)
+        self._last_story_action_started_monotonic: float | None = None
         theater = self.theater_manager.theater(self.session_id)
         canvas_manager = self.canvas_state_service.get(self.session_id)
         canvas_manager.story.adventure_mode = adventure_mode
@@ -978,6 +1031,7 @@ class AdventureSession:
 
     def process_user_action(self, user_action: str, nudge: str = "") -> Dict[str, Any]:
         """Wrapper for process_user_action that resolves synchronously and delivers the planner result."""
+        self._last_story_action_started_monotonic = time.perf_counter()
         clean_action = str(user_action or "").strip()
         clean_nudge = str(nudge or "").strip()
         logger.info("[AdventureRunner] process_user_action called: action=%r, nudge=%r", clean_action, clean_nudge)
@@ -1185,6 +1239,7 @@ class AdventureSession:
             if self.game is None or self.game.program is None:
                 raise ValueError("This adventure has no game.")
             started = time.time()
+            self._last_story_action_started_monotonic = time.perf_counter()
             log_start = len(self.mock_canvas.tool_logs)
             adventure_mode = bool(self.config.get("story_planning", {}).get("adventure_mode", False))
             start_story_turns = len(self.story_tool.turn_journal.turns()) if adventure_mode else 0
@@ -1228,6 +1283,7 @@ class AdventureSession:
             return {"error": "User message cannot be empty."}
 
         turn_start_time = time.time()
+        self._last_story_action_started_monotonic = None
         start_tool_log_count = len(self.mock_canvas.tool_logs)
         adventure_mode = bool(self.config.get("story_planning", {}).get("adventure_mode", False))
         start_story_turns = len(self.story_tool.turn_journal.turns()) if adventure_mode else 0
@@ -1940,9 +1996,26 @@ class AutoplayLogger:
         if metrics is not None:
             hit_pct = _cache_hit_pct(int(metrics["cached_tokens"]), int(metrics["prompt_tokens"]))
             decision_calls = metrics.get("decision_calls") or []
+            raw_story_response = metrics.get("story_response_s")
+            raw_engine_response = metrics.get("story_engine_response_s")
+            if type(raw_story_response) is float or type(raw_story_response) is int:
+                engine_part = (
+                    f"story engine foreground: `{float(raw_engine_response):.2f}s`, "
+                    if (type(raw_engine_response) is float or type(raw_engine_response) is int)
+                    else ""
+                )
+                primary_latency_line = (
+                    f"- **Time to Story Response**: `{float(raw_story_response):.2f}s` "
+                    f"({engine_part}full turn drain: `{metrics['turn_s']:.2f}s`, decide: `{metrics['autoplay_decide_s']:.2f}s`)"
+                )
+            else:
+                primary_latency_line = (
+                    f"- **Time to Story Response**: *(Responder skipped)* "
+                    f"(full turn drain: `{metrics['turn_s']:.2f}s`, decide: `{metrics['autoplay_decide_s']:.2f}s`)"
+                )
             metrics_lines = [
                 "**Latency & Token Telemetry**:",
-                f"- **Total**: `{metrics['total_s']:.2f}s` (decide: `{metrics['autoplay_decide_s']:.2f}s`, turn: `{metrics['turn_s']:.2f}s`)",
+                primary_latency_line,
                 f"- **Text Tokens**: prompt `{metrics['prompt_tokens']}`, cached `{metrics['cached_tokens']}` (`{hit_pct:.1f}%`), thoughts `{metrics['thought_tokens']}`, output `{metrics['output_tokens']}`",
             ]
             for call in metrics.get("text_calls") or []:
@@ -2006,6 +2079,8 @@ class AutoplayLogger:
         sticky_str = "\n".join(sticky_lines)
 
         summary_metrics = _summarize_autoplay_metrics(self.turns_data)
+        story_resp_lat = summary_metrics["story_response_latency"]
+        engine_resp_lat = summary_metrics["story_engine_response_latency"]
         turn_lat = summary_metrics["turn_latency"]
         total_lat = summary_metrics["total_latency"]
         decide_lat = summary_metrics["autoplay_decide_latency"]
@@ -2044,8 +2119,19 @@ class AutoplayLogger:
             if decision_rows
             else []
         )
+        story_resp_lines: list[str] = []
+        if story_resp_lat["count"] > 0:
+            engine_suffix = (
+                f" (story engine foreground mean `{engine_resp_lat['mean_s']:.2f}s`, median `{engine_resp_lat['median_s']:.2f}s`, p95 `{engine_resp_lat['p95_s']:.2f}s`)"
+                if engine_resp_lat["count"] > 0
+                else ""
+            )
+            story_resp_lines.append(
+                f"- **Time to Story Response**: mean `{story_resp_lat['mean_s']:.2f}s`, median `{story_resp_lat['median_s']:.2f}s`, p95 `{story_resp_lat['p95_s']:.2f}s`, min `{story_resp_lat['min_s']:.2f}s`, max `{story_resp_lat['max_s']:.2f}s`{engine_suffix}"
+            )
         summary_lines = [
-            f"- **Turn Latency**: mean `{turn_lat['mean_s']:.2f}s`, median `{turn_lat['median_s']:.2f}s`, p95 `{turn_lat['p95_s']:.2f}s`, min `{turn_lat['min_s']:.2f}s`, max `{turn_lat['max_s']:.2f}s`",
+            *story_resp_lines,
+            f"- **Full Turn Drain (incl. background)**: mean `{turn_lat['mean_s']:.2f}s`, median `{turn_lat['median_s']:.2f}s`, p95 `{turn_lat['p95_s']:.2f}s`, min `{turn_lat['min_s']:.2f}s`, max `{turn_lat['max_s']:.2f}s`",
             f"- **Total Latency (incl. decide)**: mean `{total_lat['mean_s']:.2f}s`, median `{total_lat['median_s']:.2f}s`, p95 `{total_lat['p95_s']:.2f}s`, max `{total_lat['max_s']:.2f}s` (decide mean `{decide_lat['mean_s']:.2f}s`)",
             f"- **Text Tokens**: prompt `{summary_metrics['prompt_tokens']}`, cached `{summary_metrics['cached_tokens']}` (`{summary_metrics['cache_hit_pct']:.1f}%`), thoughts `{summary_metrics['thought_tokens']}`, output `{summary_metrics['output_tokens']}`",
             "",
@@ -2210,9 +2296,17 @@ def run_autoplay(
                     time.sleep(backoff)
 
             turn_s = time.perf_counter() - turn_started
+            responder_completed = session.text_provider_telemetry.last_completed_monotonic("responder")
+            story_response_s, story_engine_response_s = _compute_story_response_timings(
+                turn_started,
+                session._last_story_action_started_monotonic,
+                responder_completed,
+            )
             text_calls = session.text_provider_telemetry.drain_calls()
             decision_calls = session.decision_provider_telemetry.drain_calls()
             turn_metrics: dict[str, Any] = {
+                "story_response_s": story_response_s,
+                "story_engine_response_s": story_engine_response_s,
                 "autoplay_decide_s": round(decide_s, 3),
                 "turn_s": round(turn_s, 3),
                 "total_s": round(decide_s + turn_s, 3),
@@ -2263,15 +2357,27 @@ def run_autoplay(
         logger_inst.finalize(final_state, interrupted=interrupted)
 
     summary_metrics = _summarize_autoplay_metrics(logger_inst.turns_data)
+    story_resp_lat = summary_metrics["story_response_latency"]
+    engine_resp_lat = summary_metrics["story_engine_response_latency"]
     turn_lat = summary_metrics["turn_latency"]
     total_lat = summary_metrics["total_latency"]
     print("\n========================================================")
     print("  AUTOPLAY FINISHED")
     print(f"  Completed Turns: {len(logger_inst.turns_data)} / {max_turns}")
+    if story_resp_lat["count"] > 0:
+        engine_suffix = (
+            f" (story engine mean={engine_resp_lat['mean_s']:.2f}s median={engine_resp_lat['median_s']:.2f}s)"
+            if engine_resp_lat["count"] > 0
+            else ""
+        )
+        print(
+            f"  Time to Story Response: mean={story_resp_lat['mean_s']:.2f}s median={story_resp_lat['median_s']:.2f}s "
+            f"p95={story_resp_lat['p95_s']:.2f}s max={story_resp_lat['max_s']:.2f}s{engine_suffix}"
+        )
     print(
-        f"  Turn Latency: mean={turn_lat['mean_s']:.2f}s median={turn_lat['median_s']:.2f}s "
+        f"  Full Turn Drain: mean={turn_lat['mean_s']:.2f}s median={turn_lat['median_s']:.2f}s "
         f"p95={turn_lat['p95_s']:.2f}s max={turn_lat['max_s']:.2f}s "
-        f"(total mean={total_lat['mean_s']:.2f}s)"
+        f"(total incl. decide mean={total_lat['mean_s']:.2f}s)"
     )
     print(
         f"  Text Tokens: prompt={summary_metrics['prompt_tokens']} "
@@ -2417,6 +2523,12 @@ def main() -> int:
         smoke_started = time.perf_counter()
         res = session.send_message(action)
         smoke_s = time.perf_counter() - smoke_started
+        responder_completed = session.text_provider_telemetry.last_completed_monotonic("responder")
+        story_response_s, story_engine_response_s = _compute_story_response_timings(
+            smoke_started,
+            session._last_story_action_started_monotonic,
+            responder_completed,
+        )
         text_calls = session.text_provider_telemetry.drain_calls()
         decision_calls = session.decision_provider_telemetry.drain_calls()
         if "error" in res:
@@ -2459,6 +2571,8 @@ def main() -> int:
         for s in res["state"].get("sticky_notes", []):
             print(f"  [{s.get('topic')}] {s.get('info')}")
         smoke_metrics: dict[str, Any] = {
+            "story_response_s": story_response_s,
+            "story_engine_response_s": story_engine_response_s,
             "autoplay_decide_s": 0.0,
             "turn_s": round(smoke_s, 3),
             "total_s": round(smoke_s, 3),

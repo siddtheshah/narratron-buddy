@@ -177,10 +177,11 @@ uv run python -m testlab.labs.adventure_runner --adventure umbral-dungeon --auto
 uv run python -m testlab.labs.adventure_runner --adventure umbral-dungeon --autoplay --turns 6 \
     --responder-model gemini-3.5-flash-lite \
     --planner-model gemini-3.5-flash-lite \
-    --recorder-model gemini-3.5-flash-lite
+    --recorder-model gemini-3.5-flash-lite \
+    --game-model gemini-3.5-flash-lite
 ```
 
-Autoplay waits for each turn, writes session logs (`.md` and `.json`) to `evaluation_results/`, and records per-role token usage, prompt cache hit percentages, and per-turn timing/profiling breakdowns. The offline stress test sends new actions while recording is pending.
+Autoplay waits for each turn, writes session logs (`.md` and `.json`) to `evaluation_results/`, and reports **Time to Story Response** (`story_response_s` end-to-end and `story_engine_response_s` foreground) as the primary latency metric alongside `Full Turn Drain` (which includes post-response `NarratronGameModule`, `StoryRecorderModule`, and `StoryPlanningModule`), per-role text token usage (`player_game`, `narratron_game`, `responder`, `recorder`, `planner`), prompt cache hit percentages, and per-role `DecisionProvider` call counts/tokens. The offline stress test sends new actions while recording is pending.
 
 ### Canvas TypeScript Layout & Testing Patterns
 

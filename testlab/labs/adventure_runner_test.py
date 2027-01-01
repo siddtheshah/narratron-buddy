@@ -1508,3 +1508,62 @@ def test_load_adventure_config_strips_avatar_from_theater_yaml(sample_adventure:
     )
     config, _, _ = load_adventure_config("synthetic-test-adventure")
     assert "avatar" not in config
+
+
+def test_autoplay_records_time_to_story_response_and_bypasses_game_when_no_game(
+    sample_adventure: Path, tmp_path: Path,
+) -> None:
+    session = AdventureSession("synthetic-test-adventure")
+    from collections.abc import AsyncIterator
+    from google.genai import types as genai_types
+
+    async def fake_run_async(
+        *,
+        user_id: str,
+        session_id: str,
+        new_message: genai_types.Content,
+    ) -> AsyncIterator[MagicMock]:
+        del user_id, session_id, new_message
+        session.process_user_action("I inspect the synthetic rig.")
+        yield MagicMock(
+            is_final_response=lambda: True,
+            content=MagicMock(parts=[MagicMock(text="The rig hums softly.")]),
+        )
+
+    mock_player = MagicMock(spec=AutoPlayer)
+    mock_player.model = "test-player"
+    mock_player.instructions = "Inspect the rig"
+    mock_player.game_action = None
+    mock_player.decide_action.return_value = ("Inspect.", "I inspect the synthetic rig.")
+
+    log_md = tmp_path / "nogame.md"
+    try:
+        with patch.object(session.runner, "run_async", side_effect=fake_run_async):
+            summary = run_autoplay(
+                session=session,
+                max_turns=1,
+                player=mock_player,
+                log_path=log_md,
+            )
+        metrics = summary["summary_metrics"]
+        story_resp = metrics["story_response_latency"]
+        engine_resp = metrics["story_engine_response_latency"]
+        turn_lat = metrics["turn_latency"]
+        assert story_resp["count"] == 1
+        assert engine_resp["count"] == 1
+        assert story_resp["mean_s"] <= turn_lat["mean_s"]
+        assert engine_resp["mean_s"] <= story_resp["mean_s"]
+
+        by_role = metrics["by_role"]
+        assert "player_game" not in by_role
+        assert "narratron_game" not in by_role
+        decision_roles = metrics["decision_by_role"]
+        assert "player_game_decision" not in decision_roles
+        assert "narratron_game_decision" not in decision_roles
+        assert "game_lore_decision" not in decision_roles
+
+        md_text = log_md.read_text(encoding="utf-8")
+        assert "**Time to Story Response**:" in md_text
+        assert "**Full Turn Drain (incl. background)**:" in md_text
+    finally:
+        session.cleanup()
