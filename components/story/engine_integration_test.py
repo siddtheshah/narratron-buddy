@@ -3468,3 +3468,82 @@ def test_responder_voice_tags_inherited_by_recorder_and_explicit_recorder_gender
     assert chars["Oracle Vex"].gender == "nonbinary"
     assert chars["Oracle Vex"].voice_tags == ["nonbinary", "pitch=low"]
     assert bundle.canvas.story.get_character_voice_tags("Oracle Vex") == ["nonbinary", "pitch=low"]
+
+
+def test_planner_updates_character_impressions_and_planned_appearance(
+    integration_harness: StoryEngineIntegrationHarness,
+) -> None:
+    """Planner updates NPC impressions, motivations, and planned appearance in ReferenceManager."""
+    theater = integration_harness.prepare_theater()
+
+    def responder(request: TextResponseRequest) -> TextResponseResult:
+        payload = {
+            "narration": "You question the Vault Keeper about the missing seal while keeping your hand on your blade.",
+            "dialogue": [
+                {
+                    "speaker": "Vault Keeper",
+                    "text": "Bold of you to ask that in my hall.",
+                    "voice_tags": ["nonbinary", "accent=british"],
+                }
+            ],
+            "manifested_characters": ["Vault Keeper"],
+        }
+        return TextResponseResult(text=json.dumps(payload), provider="fake-text", model=RESPONDER_MODEL)
+
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
+        return recorder_response(
+            reference_updates=(
+                CanonicalReferenceUpdate(
+                    kind="character",
+                    name="Vault Keeper",
+                    personality="Composed and formal",
+                    motivation="Guard the vault",
+                    gender="nonbinary",
+                    voice_tags=["nonbinary", "accent=british"],
+                ),
+            ),
+        )
+
+    def planner_llm(request: TextResponseRequest) -> TextResponseResult:
+        return TextResponseResult(
+            text=PlannerDecision(
+                updates=[NotePatch(topic="Ambush", text="Vault Keeper prepares armored wards before the next meeting.")],
+                reference_updates=[
+                    CanonicalReferenceUpdate(
+                        kind="character",
+                        name="Vault Keeper",
+                        personality="Suspicious and quietly offended by the player's veiled threat",
+                        motivation="Test the player's loyalty while preparing a contingency ward",
+                        description="Wears an obsidian mantle clasped with a silver ward-sigil",
+                    ),
+                    CanonicalReferenceUpdate(
+                        kind="scene",
+                        name="Vault Hall",
+                        description="Silver ward-runes now glow faintly along the obsidian pillars",
+                    ),
+                ],
+                scratchpad="Keeper now views the player as a potential threat to the third seal.",
+            ).model_dump_json(),
+            provider="fake-text",
+            model=request.model or "test-planner",
+        )
+
+    integration_harness.text_provider.responder_handler = responder
+    integration_harness.text_provider.recorder_handler = recorder_llm
+    integration_harness.text_provider.planner_handler = planner_llm
+
+    bundle = integration_harness.start_engine(theater, with_speech=True)
+    result = bundle.engine.resolve_action("Question the Vault Keeper with a hand on my blade", drain=True)
+    assert "error" not in result
+
+    chars = {c.name: c for c in bundle.reference_manager.export_characters()}
+    keeper = chars["Vault Keeper"]
+    assert keeper.personality == "Suspicious and quietly offended by the player's veiled threat"
+    assert keeper.motivation == "Test the player's loyalty while preparing a contingency ward"
+    assert keeper.description == "Wears an obsidian mantle clasped with a silver ward-sigil"
+    assert keeper.gender == "nonbinary"
+    assert keeper.voice_tags == ["nonbinary", "accent=british"]
+    assert bundle.canvas.story.get_character_voice_tags("Vault Keeper") == ["nonbinary", "accent=british"]
+    assert bundle.reference_manager.get_reference_description("Vault Hall") == (
+        "Silver ward-runes now glow faintly along the obsidian pillars"
+    )

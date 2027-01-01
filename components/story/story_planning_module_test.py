@@ -9,8 +9,10 @@ import pytest
 from components.lore_library import LoreLibrary, LoreMatch
 from components.notepad import Notepad, StaleNoteSnapshot
 from components.reference_manager import ReferenceManager
+from components.story.background_planning import BackgroundPlanning
 from components.story.planner_batch import PlannerBatch, PlannerDecision
 from components.story.recorder_batch import FieldPatch, NotePatch
+from components.story.story_handoffs import CanonicalReferenceUpdate
 from components.story.story_planning_module import (
     MAX_DEEP_READ_LORE_CALLS_PER_RUN,
     MAX_PLANNER_ATTEMPTS,
@@ -484,3 +486,265 @@ def test_planner_depth_fetches_requested_lore_for_next_turn(tmp_path: Path) -> N
     assert "CONTENT(planner:lore/history.md)" in captured[1].prompt
     assert "search `inquisitor journal`" in captured[1].prompt
     assert updates == {"Arc Notes": "Grounded in history.md"}
+
+
+def test_planner_instruction_documents_reference_updates_focus() -> None:
+    instruction = build_planner_instructions(style="Gothic.")
+    assert "reference_updates" in instruction
+    assert "how they feel" in instruction
+    assert "impressions" in instruction
+    assert "appearance has not been defined yet" in instruction
+
+
+def test_planner_batch_validates_and_retains_reference_updates_across_repairs(tmp_path: Path) -> None:
+    notepad = _make_notepad(_make_theater(tmp_path))
+    snapshot = notepad.snapshot()
+    batch = PlannerBatch(notepad, snapshot, scratchpad_character_limit=200)
+
+    # Rejects empty character/scene updates and duplicate (kind, name) in one attempt.
+    bad = PlannerDecision(
+        reference_updates=[
+            CanonicalReferenceUpdate(kind="character", name="Vex"),
+            CanonicalReferenceUpdate(kind="scene", name="Bell Tower"),
+            CanonicalReferenceUpdate(kind="character", name="Mira", personality="Suspicious of the player"),
+            CanonicalReferenceUpdate(kind="character", name="mira", motivation="Track the player's contacts"),
+        ],
+    )
+    with pytest.raises(ValueError) as exc_info:
+        batch.validate(bad)
+    errors = json.loads(str(exc_info.value))
+    assert "reference:character:Vex" in errors
+    assert "reference:scene:Bell Tower" in errors
+    assert "reference:character:Mira" in errors or "reference:character:mira" in errors
+
+    # Accepts valid character + scene updates alongside a rejected recorder topic, then retains them on repair.
+    partial = PlannerDecision(
+        updates=[NotePatch(topic="Player Inventory", fields=[FieldPatch(name="items", value="Hack")])],
+        reference_updates=[
+            CanonicalReferenceUpdate(
+                kind="character",
+                name="Mira",
+                personality="Wary and impressed by the player's nerve",
+                motivation="Test whether the player can be trusted with the vault secret",
+            ),
+            CanonicalReferenceUpdate(
+                kind="scene",
+                name="Bell Tower",
+                description="Lanterns have been doused and iron grates lowered across the stairs",
+            ),
+        ],
+    )
+    with pytest.raises(ValueError) as partial_exc:
+        batch.validate(partial)
+    assert "Player Inventory" in json.loads(str(partial_exc.value))
+
+    repaired = PlannerDecision(updates=[], reference_updates=[])
+    assert batch.validate(repaired) == {}
+    staged = batch.staged_reference_updates()
+    assert len(staged) == 2
+    assert staged[0].kind == "character"
+    assert staged[0].name == "Mira"
+    assert staged[0].personality == "Wary and impressed by the player's nerve"
+    assert staged[1].kind == "scene"
+    assert staged[1].name == "Bell Tower"
+
+
+def test_plan_story_updates_stages_and_applies_reference_updates(tmp_path: Path) -> None:
+    text_provider = MagicMock(spec=TextResponseProvider)
+    char_update = CanonicalReferenceUpdate(
+        kind="character",
+        name="The Caretaker",
+        personality="Quietly unsettled by the player's questions about the bell",
+        motivation="Move the ledger before the player returns",
+        description="Now wears a heavy oilskin cloak and carries a hooded brass lantern",
+    )
+    scene_update = CanonicalReferenceUpdate(
+        kind="scene",
+        name="Vault Antechamber",
+        description="Ward-candles now line the obsidian floor around the sealed door",
+    )
+    player_update = CanonicalReferenceUpdate(
+        kind="player",
+        name="Valen",
+        description="Wears a dust-streaked trench coat with an ash mark on the collar",
+    )
+    text_provider.generate.return_value = TextResponseResult(
+        text="",
+        provider="test",
+        parsed=PlannerDecision(
+            updates=[NotePatch(topic="Arc Notes", text="Caretaker prepares to relocate the ledger.")],
+            reference_updates=[char_update, scene_update, player_update],
+            scratchpad="Caretaker suspects the player read the registry.",
+        ),
+        model="test-planner-model",
+        usage={},
+    )
+    module, notepad = _make_module(tmp_path, text_provider=text_provider)
+
+    updates = module.plan_story_updates(
+        {"story_updates": [{"kind": "recorded_outcome", "action": "Ask about the bell"}]},
+        notepad.snapshot(),
+    )
+
+    assert updates == {"Arc Notes": "Caretaker prepares to relocate the ledger."}
+    assert module.staged_reference_updates == (char_update, scene_update, player_update)
+    # Staging alone must not mutate ReferenceManager before commit.
+    module.reference_manager.create_or_update_character.assert_not_called()
+    module.reference_manager.create_or_update_scene.assert_not_called()
+    module.reference_manager.update_player_character.assert_not_called()
+
+    module.apply_reference_updates(module.staged_reference_updates)
+    module.reference_manager.create_or_update_character.assert_called_once_with(
+        name="The Caretaker",
+        description="Now wears a heavy oilskin cloak and carries a hooded brass lantern",
+        personality="Quietly unsettled by the player's questions about the bell",
+        motivation="Move the ledger before the player returns",
+        quirk="",
+        gender=None,
+        voice_tags=[],
+    )
+    module.reference_manager.create_or_update_scene.assert_called_once_with(
+        name="Vault Antechamber",
+        description="Ward-candles now line the obsidian floor around the sealed door",
+    )
+    module.reference_manager.update_player_character.assert_called_once_with(
+        name="Valen",
+        image_description="Wears a dust-streaked trench coat with an ash mark on the collar",
+    )
+
+
+def test_planner_depth_merges_reference_updates_and_interrupt_discards(tmp_path: Path) -> None:
+    captured: list[TextResponseRequest] = []
+    text_provider = MagicMock(spec=TextResponseProvider)
+    responses = [
+        TextResponseResult(
+            text="",
+            provider="test",
+            parsed=PlannerDecision(
+                reference_updates=[
+                    CanonicalReferenceUpdate(
+                        kind="character",
+                        name="Lady Corvus",
+                        personality="Intrigued yet guarded after the masquerade exchange",
+                    ),
+                ],
+                done=False,
+            ),
+            model="test-planner-model",
+            usage={},
+        ),
+        TextResponseResult(
+            text="",
+            provider="test",
+            parsed=PlannerDecision(
+                reference_updates=[
+                    CanonicalReferenceUpdate(
+                        kind="character",
+                        name="lady corvus",
+                        description="Plans to arrive at the harbor in a dark traveling coat and silver mask",
+                        motivation="Intercept the courier before dawn",
+                    ),
+                ],
+                done=True,
+            ),
+            model="test-planner-model",
+            usage={},
+        ),
+    ]
+
+    def _generate(request: TextResponseRequest) -> TextResponseResult:
+        captured.append(request)
+        return responses[len(captured) - 1]
+
+    text_provider.generate.side_effect = _generate
+    config = {
+        "story_planning": {
+            "adventure_mode": True,
+            "enforce_structured": True,
+            "planner_model": "test-planner-model",
+            "deep_planning": {"depth": 2},
+        }
+    }
+    module, notepad = _make_module(tmp_path, text_provider=text_provider, config=config)
+    module.plan_story_updates(
+        {"story_updates": [{"kind": "recorded_outcome", "action": "Speak with Lady Corvus"}]},
+        notepad.snapshot(),
+    )
+
+    assert len(captured) == 2
+    assert "Updated references:" in captured[1].prompt
+    assert len(module.staged_reference_updates) == 1
+    merged = module.staged_reference_updates[0]
+    assert merged.kind == "character"
+    assert merged.name == "Lady Corvus"
+    assert merged.personality == "Intrigued yet guarded after the masquerade exchange"
+    assert merged.motivation == "Intercept the courier before dawn"
+    assert merged.description == "Plans to arrive at the harbor in a dark traveling coat and silver mask"
+
+    # Interruption between depth turns must discard staged reference updates.
+    captured.clear()
+    checks = iter([False, True])
+    with pytest.raises(StaleNoteSnapshot):
+        module.plan_story_updates(
+            {"story_updates": [{"kind": "recorded_outcome", "action": "Speak again"}]},
+            notepad.snapshot(),
+            should_interrupt=lambda: next(checks),
+        )
+    assert module.staged_reference_updates == ()
+
+
+def test_background_planning_applies_reference_updates_on_commit(tmp_path: Path) -> None:
+    text_provider = MagicMock(spec=TextResponseProvider)
+    text_provider.generate.return_value = TextResponseResult(
+        text="",
+        provider="test",
+        parsed=PlannerDecision(
+            updates=[NotePatch(topic="Arc Notes", text="Archivist grows suspicious")],
+            reference_updates=[
+                CanonicalReferenceUpdate(
+                    kind="character",
+                    name="Archivist",
+                    personality="Deeply suspicious of the player's forged seal",
+                    motivation="Alert the watch captain if the player enters the vault",
+                ),
+                CanonicalReferenceUpdate(
+                    kind="scene",
+                    name="Archive Hall",
+                    description="Extra guards now stand by the brass railings",
+                ),
+            ],
+        ),
+        model="test-planner-model",
+        usage={},
+    )
+    module, notepad = _make_module(tmp_path, text_provider=text_provider)
+    journal_path = tmp_path / "story.sqlite"
+    StoryRecordingJournal(journal_path)
+    synced: list[str] = []
+    bg = BackgroundPlanning(
+        journal_path,
+        module,
+        notepad,
+        lambda: None,
+        on_reference_updates=lambda: synced.append("synced"),
+    )
+    try:
+        bg.enqueue("turn-1:recorded", {"kind": "recorded_outcome", "action": "Show forged seal"})
+        assert bg.wait(5.0)
+    finally:
+        bg.close()
+
+    module.reference_manager.create_or_update_character.assert_called_once_with(
+        name="Archivist",
+        description="",
+        personality="Deeply suspicious of the player's forged seal",
+        motivation="Alert the watch captain if the player enters the vault",
+        quirk="",
+        gender=None,
+        voice_tags=[],
+    )
+    module.reference_manager.create_or_update_scene.assert_called_once_with(
+        name="Archive Hall",
+        description="Extra guards now stand by the brass railings",
+    )
+    assert synced == ["synced"]

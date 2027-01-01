@@ -188,6 +188,7 @@ class StoryEngine:
         self.background_planning = BackgroundPlanning(
             journal_path, self.planning_module, self.notepad, self._planning_game_snapshot,
             context_event_limit=max(1, self.history_event_limit),
+            on_reference_updates=self.sync_character_bindings,
         )
         self.input_cycle = story.input_cycle
         self.output_cycle = story.output_cycle

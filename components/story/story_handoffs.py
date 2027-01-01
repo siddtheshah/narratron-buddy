@@ -59,7 +59,7 @@ class CommittedGameReceipt(BaseModel):
 
 
 class CanonicalReferenceUpdate(BaseModel):
-    """An explicit recorder-owned upsert of established character or scene facts."""
+    """An explicit upsert of player, character, or scene reference facts."""
 
     model_config = ConfigDict(extra="forbid")
     kind: Literal["player", "character", "scene"]

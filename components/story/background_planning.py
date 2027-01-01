@@ -23,12 +23,15 @@ class BackgroundPlanning:
     def __init__(
         self, path: Path, planner: StoryPlanningModule, notepad: Notepad,
         game_snapshot: Callable[[], dict[str, JsonValue] | None],
-        *, context_event_limit: int = DEFAULT_HISTORY_EVENT_LIMIT,
+        *,
+        context_event_limit: int = DEFAULT_HISTORY_EVENT_LIMIT,
+        on_reference_updates: Callable[[], None] | None = None,
     ) -> None:
         self.planner = planner
         self.notepad = notepad
         self.game_snapshot = game_snapshot
         self.context_event_limit = max(1, context_event_limit)
+        self.on_reference_updates = on_reference_updates
         self._condition = Condition()
         self._connection = sqlite3.connect(path, check_same_thread=False)
         self._connection.execute("PRAGMA synchronous = FULL")
@@ -193,10 +196,12 @@ class BackgroundPlanning:
                             should_interrupt=lambda: self.notepad.snapshot().revision != self._source.revision,
                         )
                         scratchpad = self.planner.staged_scratchpad
+                        reference_updates = self.planner.staged_reference_updates
                         logger.debug(
-                            "[BackgroundPlanning] Planner produced %d update(s): %s",
+                            "[BackgroundPlanning] Planner produced %d update(s): %s (reference_updates=%d)",
                             len(updates),
                             list(updates.keys()),
+                            len(reference_updates),
                         )
                         if self.game_snapshot() != self._game_source:
                             raise StaleNoteSnapshot("Game state changed during planning.")
@@ -207,6 +212,10 @@ class BackgroundPlanning:
                                 scratchpad=source_scratchpad if scratchpad is None else scratchpad,
                             ),
                         )
+                        if reference_updates:
+                            self.planner.apply_reference_updates(reference_updates)
+                            if self.on_reference_updates is not None:
+                                self.on_reference_updates()
                         break
                     except StaleNoteSnapshot as exc:
                         logger.warning(

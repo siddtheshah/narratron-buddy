@@ -1,6 +1,6 @@
 """Single-pass long-horizon story planner with decision-based context and scratchpad carryover."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import json
@@ -13,7 +13,8 @@ from pydantic import JsonValue, TypeAdapter
 from components.lore_library import LoreLibrary, ROLE_DOCUMENTS
 from components.notepad import Notepad, NoteSnapshot, StaleNoteSnapshot
 from components.reference_manager import ReferenceManager
-from components.story.planner_batch import PlannerBatch, PlannerDecision
+from components.story.planner_batch import PlannerBatch, PlannerDecision, merge_reference_updates
+from components.story.story_handoffs import CanonicalReferenceUpdate
 from components.story.story_models import DEFAULT_STORY_PLANNING_STYLE, STORY_REQUEST_TIMEOUT
 from components.story.story_recording_journal import (
     DEFAULT_HISTORY_EVENT_LIMIT,
@@ -47,8 +48,9 @@ _PLANNER_INSTRUCTION_TEMPLATE = Template(
     """# Role & Mission
 You are the deep planner for an interactive adventure. You do not narrate the current scene and you never choose actions, speech, thoughts, or feelings for the player. Take a broad view of the player's accumulated actions, established lore, unresolved setups, off-screen actors, deadlines, and world consequences.
 
-You own only `planner`-owned sticky notes. Assimilate incoming story updates and return one `PlannerDecision` with:
+You own `planner`-owned sticky notes and planner-driven reference updates. Assimilate incoming story updates and return one `PlannerDecision` with:
 - `updates`: one patch per changed `planner`-owned topic (empty list if nothing changed). For field-backed notes supply `fields` as a list of `{name, value}` pairs for changed fields only, using exact field names and plain strings; omitted fields are preserved. For single-value notes supply `text` instead. Never write `recorder`-owned topics.
+- `reference_updates`: optional list of player, character, or scene reference updates (`kind`: `"character"`, `"scene"`, or `"player"`; empty list if unchanged). For characters, focus primarily on how they feel, their impressions of the player and recent events, and their evolving agendas grounded in established lore (`personality`, `motivation`, `quirk`); only update `description` (visual appearance) when their plans or off-screen preparations would change how they look, or when their appearance has not been defined yet. For scenes and player references, update `description` when off-screen plans alter a location or when an upcoming reference's appearance has not been defined yet. Leave unchanged fields empty (or `null` for `gender`) so existing traits are preserved.
 - `scratchpad`: optional full replacement text for your private planning scratchpad (carry forward off-screen motives, branches, dependencies, and open questions). Return `null` to keep the existing scratchpad unchanged; only supply new text when your private working plan actually changes.
 {% if planner_depth > 1 -%}
 - `read_lore` / `search_lore`: optional lore document paths or short search queries if the selected background is missing context you need (leave empty if you have enough). Requested excerpts will be supplied on your next internal turn.
@@ -209,6 +211,7 @@ class StoryPlanningModule:
         )
 
         self.staged_scratchpad: str | None = None
+        self.staged_reference_updates: tuple[CanonicalReferenceUpdate, ...] = ()
         self._story_tokens_remaining = self.token_budget_per_event
         self._read_lore_calls_this_run = 0
         self._search_lore_calls_this_run = 0
@@ -263,6 +266,44 @@ class StoryPlanningModule:
         if profiles.player is None:
             return {}
         return profiles.player.model_dump(mode="json")
+
+    def apply_reference_updates(
+        self,
+        reference_updates: Sequence[CanonicalReferenceUpdate],
+    ) -> None:
+        """Apply validated planner reference updates (player, character, scene) to ReferenceManager."""
+        if not reference_updates:
+            return
+        logger.debug(
+            "[StoryPlanningModule] Applying %d planner reference update(s)",
+            len(reference_updates),
+        )
+        for update in reference_updates:
+            logger.debug(
+                "[StoryPlanningModule] Applying planner reference update: kind=%s, name=%s",
+                update.kind,
+                update.name,
+            )
+            if update.kind == "player":
+                self.reference_manager.update_player_character(
+                    name=update.name,
+                    image_description=update.description,
+                )
+            elif update.kind == "scene":
+                self.reference_manager.create_or_update_scene(
+                    name=update.name,
+                    description=update.description,
+                )
+            else:
+                self.reference_manager.create_or_update_character(
+                    name=update.name,
+                    description=update.description,
+                    personality=update.personality,
+                    motivation=update.motivation,
+                    quirk=update.quirk,
+                    gender=update.gender,
+                    voice_tags=list(update.voice_tags),
+                )
 
     def _scratchpad_usage(self, text: str) -> str:
         length = len(text)
@@ -437,6 +478,7 @@ class StoryPlanningModule:
         so the newer recording wins immediately.
         """
         self.staged_scratchpad = None
+        self.staged_reference_updates = ()
         if self.token_budget_per_event == 0:
             logger.debug("[StoryPlanningModule] Skipping plan_story_updates: token_budget_per_event=0")
             return {}
@@ -463,6 +505,7 @@ class StoryPlanningModule:
         working_snapshot = source
         working_scratchpad = scratchpad
         staged_updates: dict[str, str] = {}
+        staged_reference_updates: dict[tuple[str, str], CanonicalReferenceUpdate] = {}
         staged_scratchpad: str | None = None
         continuation_notes: list[str] = []
 
@@ -523,12 +566,16 @@ class StoryPlanningModule:
                 except (ValueError, TextResponseProviderError) as exc:
                     if attempt == MAX_PLANNER_ATTEMPTS:
                         raise
+                    accepted_ref_labels = [
+                        f"{u.kind}:{u.name}" for u in batch.accepted_references.values()
+                    ]
                     repair = (
                         "\n\n# Repair the rejected output\n"
                         f"Error: {str(exc)[:1500]}\n"
                         f"Already accepted topics: {list(batch.accepted)}. "
+                        f"Already accepted reference updates: {accepted_ref_labels}. "
                         f"Outstanding corrections: {list(batch.rejected)}. "
-                        "Return the corrected PlannerDecision, omitting accepted topics. "
+                        "Return the corrected PlannerDecision, omitting accepted topics and accepted reference updates. "
                         "Never include recorder topics. Omit scratchpad (null) if already accepted or unchanged."
                     )
                 finally:
@@ -546,6 +593,15 @@ class StoryPlanningModule:
                 raise StaleNoteSnapshot("Planning interrupted by a newer recorder update.")
 
             staged_updates.update(turn_updates)
+            turn_reference_updates = batch.staged_reference_updates()
+            for ref_update in turn_reference_updates:
+                ref_key = (ref_update.kind, ref_update.name.strip().casefold())
+                existing_update = staged_reference_updates.get(ref_key)
+                staged_reference_updates[ref_key] = (
+                    ref_update
+                    if existing_update is None
+                    else merge_reference_updates(existing_update, ref_update)
+                )
             if batch.scratchpad_accepted and batch.scratchpad is not None:
                 working_scratchpad = batch.scratchpad
                 staged_scratchpad = batch.scratchpad
@@ -577,15 +633,26 @@ class StoryPlanningModule:
                 f"Updated topics: {json.dumps(turn_updates, ensure_ascii=False)}\n"
                 f"Scratchpad ({self._scratchpad_usage(working_scratchpad)}): {working_scratchpad or '(Empty)'}"
             )
+            if turn_reference_updates:
+                note += (
+                    "\nUpdated references: "
+                    + json.dumps(
+                        [u.model_dump(mode="json") for u in turn_reference_updates],
+                        ensure_ascii=False,
+                    )
+                )
             if fetched_lore:
                 note += f"\n\n# Requested Lore\n{fetched_lore}"
             continuation_notes.append(note)
 
         self.staged_scratchpad = staged_scratchpad
+        self.staged_reference_updates = tuple(staged_reference_updates.values())
         logger.debug(
-            "[StoryPlanningModule] plan_story_updates staged %d update(s): %s (scratchpad_updated=%s, depth_limit=%d)",
+            "[StoryPlanningModule] plan_story_updates staged %d update(s): %s "
+            "(reference_updates=%d, scratchpad_updated=%s, depth_limit=%d)",
             len(staged_updates),
             list(staged_updates.keys()),
+            len(self.staged_reference_updates),
             self.staged_scratchpad is not None,
             self.planner_depth,
         )
