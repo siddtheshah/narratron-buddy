@@ -78,6 +78,11 @@ from google.genai import types
 from pydantic import BaseModel, Field, JsonValue
 from game_engine.game_source import GAME_FILENAMES, find_game_file
 from game_engine.game_runtime import GameAction, RenderedNode
+from game_engine.panel_controls import (
+    PanelFormField,
+    ResolvedPanelControl,
+    resolve_panel_controls,
+)
 
 from components.canvas.canvas_state_service import CanvasStateService
 from components.reference_manager import ReferenceManager
@@ -1539,6 +1544,17 @@ def format_repl_turn(turn: Dict[str, Any]) -> str:
 # Autonomous Player (Autoplay) Components
 # ==============================================================================
 
+class PanelFormFieldValue(BaseModel):
+    """A single form field value supplied when submitting a form-backed game control."""
+
+    name: str = Field(
+        description="Exact form field name from the chosen control's form_fields.",
+    )
+    value: str = Field(
+        description="Value to enter into the form field (integers and booleans are converted automatically).",
+    )
+
+
 class PlayerControlDecision(BaseModel):
     """Structured decision made by an autonomous player agent."""
 
@@ -1554,6 +1570,10 @@ class PlayerControlDecision(BaseModel):
         default=None,
         description="Number of an enabled game control from the prompt. Use instead of a text action to click that control.",
     )
+    form_values: list[PanelFormFieldValue] | None = Field(
+        default=None,
+        description="Required when choosing a form-backed game control: list of {name, value} entries for its form_fields.",
+    )
 
 
 class PlayerTurnDecision(PlayerControlDecision):
@@ -1565,7 +1585,81 @@ class PlayerTurnDecision(PlayerControlDecision):
     )
 
 
-PlayerTurnDecision.model_rebuild(_types_namespace={"GameAction": GameAction})
+PlayerTurnDecision.model_rebuild(
+    _types_namespace={
+        "GameAction": GameAction,
+        "PanelFormFieldValue": PanelFormFieldValue,
+    }
+)
+
+
+def _format_resolved_panel_control(number: int, control: ResolvedPanelControl) -> str:
+    args_json = json.dumps(control.arguments, ensure_ascii=False)
+    label_json = json.dumps(control.label, ensure_ascii=False)
+    suffix = ""
+    if control.form_fields:
+        serialized_fields = [
+            field.model_dump(mode="json", exclude_defaults=True)
+            for field in control.form_fields
+        ]
+        suffix = f" [form_fields: {json.dumps(serialized_fields, ensure_ascii=False)}]"
+    return f"{number}: {label_json} -> {control.action_name}({args_json}){suffix}"
+
+
+def _apply_panel_form_values(
+    base_arguments: dict[str, JsonValue],
+    form_fields: list[PanelFormField],
+    form_values: list[PanelFormFieldValue],
+) -> dict[str, JsonValue]:
+    provided: dict[str, str] = {entry.name: entry.value for entry in form_values}
+    merged: dict[str, JsonValue] = dict(base_arguments)
+
+    for field_spec in form_fields:
+        if field_spec.kind == "text":
+            raw = provided.get(field_spec.name)
+            if raw is None and type(field_spec.default_value) is str:
+                raw = field_spec.default_value
+            trimmed = (raw or "").strip()
+            if field_spec.required and not trimmed:
+                raise ValueError(f"Missing required form field '{field_spec.name}'.")
+            if field_spec.max_length is not None and len(trimmed) > field_spec.max_length:
+                trimmed = trimmed[: field_spec.max_length]
+            merged[field_spec.name] = trimmed
+        elif field_spec.kind == "checkbox":
+            raw = provided.get(field_spec.name)
+            if raw is not None:
+                merged[field_spec.name] = raw.strip().lower() in {"true", "1", "yes", "on"}
+            else:
+                merged[field_spec.name] = bool(field_spec.default_value)
+        elif field_spec.kind == "radio":
+            raw = provided.get(field_spec.name)
+            parsed_val: str | int | None = None
+            if raw is not None:
+                if field_spec.as_int:
+                    try:
+                        parsed_val = int(raw.strip(), 10)
+                    except ValueError as exc:
+                        raise ValueError(
+                            f"Invalid integer '{raw}' for radio field '{field_spec.name}'."
+                        ) from exc
+                else:
+                    parsed_val = raw
+            elif field_spec.default_value is not None and (
+                type(field_spec.default_value) is str or type(field_spec.default_value) is int
+            ):
+                parsed_val = field_spec.default_value
+
+            if parsed_val is None:
+                if field_spec.required:
+                    raise ValueError(f"Missing required radio field '{field_spec.name}'.")
+                continue
+            if field_spec.options and parsed_val not in field_spec.options:
+                raise ValueError(
+                    f"Invalid option '{parsed_val}' for radio field '{field_spec.name}'."
+                )
+            merged[field_spec.name] = parsed_val
+
+    return merged
 
 
 class AutoPlayer:
@@ -1596,6 +1690,7 @@ class AutoPlayer:
         self.include_stickies = include_stickies
         self.game_action: GameAction | None = None
         self.game_controls: list[GameAction] = []
+        self._game_control_forms: list[list[PanelFormField]] = []
         self.text_provider = text_provider or get_text_response_provider(
             self.provider_id,
             options={"model": self.model},
@@ -1604,7 +1699,8 @@ class AutoPlayer:
     def _build_system_instruction(self, *, has_visible_game: bool = True) -> str:
         game_guideline = (
             "\n8. The visible game panel is available each turn. To click an enabled control, return game_control "
-            "with its number from Enabled Game Controls; leave action empty. "
+            "with its number from Enabled Game Controls; leave action empty. If the chosen control lists form_fields, "
+            "also return form_values with {name, value} entries for its required fields. "
             "Disabled controls cannot be clicked. Never invent moves or take Narratron actions. "
             "For speech or story actions, return action and leave game_control null."
             if has_visible_game
@@ -1641,6 +1737,7 @@ class AutoPlayer:
             f"- {s.get('topic')}: {s.get('info')}" for s in sticky_notes[:8]
         ) or "None recorded yet."
         self.game_controls = []
+        self._game_control_forms = []
         game = session_state.get("game")
         game_context = ""
         if type(game) is dict and not game.get("headless"):
@@ -1652,19 +1749,36 @@ class AutoPlayer:
             game_context = "\n\nVisible Game Panel:\n" + json.dumps(compact_game, ensure_ascii=False)
             if "view" in game:
                 controls: list[str] = []
-
-                def collect(node: RenderedNode) -> None:
-                    if node.kind == "button" and node.action is not None and not node.props.get("disabled"):
+                parsed_view = [RenderedNode.model_validate(value) for value in game["view"]]
+                panel_html = game.get("panel_html")
+                if type(panel_html) is str and panel_html:
+                    resolved = resolve_panel_controls(panel_html, parsed_view)
+                    for item in resolved:
                         number = len(self.game_controls)
-                        self.game_controls.append(GameAction(
-                            name=node.action.name, arguments=node.action.arguments, revision=game["revision"],
-                        ))
-                        controls.append(f"{number}: {json.dumps(node.props, ensure_ascii=False)} -> {node.action.model_dump_json()}")
-                    for child in node.children:
-                        collect(child)
+                        self.game_controls.append(
+                            GameAction(
+                                name=item.action_name,
+                                arguments=item.arguments,
+                                revision=game["revision"],
+                            )
+                        )
+                        self._game_control_forms.append(item.form_fields)
+                        controls.append(_format_resolved_panel_control(number, item))
+                else:
 
-                for value in game["view"]:
-                    collect(RenderedNode.model_validate(value))
+                    def collect(node: RenderedNode) -> None:
+                        if node.kind == "button" and node.action is not None and not node.props.get("disabled"):
+                            number = len(self.game_controls)
+                            self.game_controls.append(GameAction(
+                                name=node.action.name, arguments=node.action.arguments, revision=game["revision"],
+                            ))
+                            self._game_control_forms.append([])
+                            controls.append(f"{number}: {json.dumps(node.props, ensure_ascii=False)} -> {node.action.model_dump_json()}")
+                        for child in node.children:
+                            collect(child)
+
+                    for node in parsed_view:
+                        collect(node)
                 if controls:
                     game_context += "\n\nEnabled Game Controls (choose game_control number):\n" + "\n".join(controls)
 
@@ -1727,9 +1841,8 @@ class AutoPlayer:
         """Query the LLM to decide the player's internal thought and action."""
         self.game_action = None
         prompt = self._build_prompt(session_state, history, turn_index)
-        game = session_state.get("game")
-        has_visible_game = type(game) is dict and not game.get("headless")
-        system_instruction = self._build_system_instruction(has_visible_game=has_visible_game)
+        has_clickable_controls = bool(self.game_controls)
+        system_instruction = self._build_system_instruction(has_visible_game=has_clickable_controls)
 
         # Attempt structured response first
         try:
@@ -1756,10 +1869,15 @@ class AutoPlayer:
             logger.warning("[AutoPlayer] Structured generation failed, trying raw text: %s", e)
 
         # Fallback to plain text generation without schema
+        fallback_suffix = (
+            '\n\nReturn JSON with thought and either action (in-character text) or game_control '
+            '(the number of an enabled game control).'
+            if has_clickable_controls
+            else '\n\nReturn JSON with thought and action (in-character text only).'
+        )
         try:
             req = TextResponseRequest(
-                prompt=prompt + '\n\nReturn JSON with thought and either action (in-character text) or game_control '
-                '(the number of an enabled game control).',
+                prompt=prompt + fallback_suffix,
                 system_instruction=system_instruction,
                 temperature=0.85,
             )
@@ -1774,7 +1892,21 @@ class AutoPlayer:
         number = decision.game_control
         if number is None or number < 0 or number >= len(self.game_controls):
             raise ValueError("Choose a numbered enabled game control from the current panel.")
-        self.game_action = self.game_controls[number]
+        base_action = self.game_controls[number]
+        form_fields = self._game_control_forms[number] if number < len(self._game_control_forms) else []
+        if form_fields:
+            merged_args = _apply_panel_form_values(
+                base_action.arguments,
+                form_fields,
+                decision.form_values or [],
+            )
+            self.game_action = GameAction(
+                name=base_action.name,
+                arguments=merged_args,
+                revision=base_action.revision,
+            )
+        else:
+            self.game_action = base_action
         return decision.thought.strip(), f"Game action: {self.game_action.model_dump_json()}"
 
     def _parse_response(self, text: str) -> tuple[str, str]:

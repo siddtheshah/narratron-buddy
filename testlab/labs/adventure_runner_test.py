@@ -35,6 +35,7 @@ from testlab.labs.adventure_runner import (
     AutoplayLogger,
     MockCanvasState,
     MockToolBundle,
+    PanelFormFieldValue,
     PlayerTurnDecision,
     PlayerControlDecision,
     format_repl_turn,
@@ -189,6 +190,134 @@ def test_autoplayer_copies_enabled_control_arguments() -> None:
     provider.generate.return_value.text = '```json\n{"thought":"Click it.","action":null,"game_control":0}\n```'
     assert player.decide_action(state, [], 2)[0] == "Click it."
     assert player.game_action == GameAction(name="select", arguments={"index": 42}, revision=7)
+
+
+def test_autoplayer_disables_game_controls_when_panel_has_no_clickable_buttons() -> None:
+    provider = MagicMock()
+    provider.generate.return_value.parsed = PlayerControlDecision(
+        thought="Speak in character.",
+        action="I slide a piece forward and challenge the Caretaker.",
+        game_control=None,
+    )
+    player = AutoPlayer(text_provider=provider)
+    # Custom HTML/JS panel: headless=False, no declarative button nodes in view.
+    state = {"game": {"revision": 0, "headless": False, "state": {"turn": "red"}}}
+    thought, action = player.decide_action(state, [], 1)
+    assert thought == "Speak in character."
+    assert action == "I slide a piece forward and challenge the Caretaker."
+    assert player.game_action is None
+    req = provider.generate.call_args.args[0]
+    assert "no visible game panel controls" in (req.system_instruction or "")
+
+
+def test_autoplayer_resolves_panel_html_bound_controls_and_form_values() -> None:
+    provider = MagicMock()
+    provider.generate.return_value.parsed = PlayerControlDecision(
+        thought="Send a flirty message.",
+        game_control=0,
+        form_values=[
+            PanelFormFieldValue(name="body", value="  Meet me under the stars?  "),
+            PanelFormFieldValue(name="priority", value="2"),
+            PanelFormFieldValue(name="urgent", value="false"),
+        ],
+    )
+    player = AutoPlayer(text_provider=provider)
+    panel_html = """<!doctype html>
+<html><body>
+  <div data-panel-form="send_text">
+    <input type="text" name="body" maxlength="100" required placeholder="Type a message">
+    <input type="checkbox" name="urgent" checked>
+    <input type="radio" name="priority" value="1" data-panel-int required>
+    <input type="radio" name="priority" value="2" data-panel-int>
+    <button data-panel-action="send_text" data-panel-arg-contact="selected">Send</button>
+  </div>
+  <button data-panel-action-bind="btn.action" data-panel-args="btn.args" data-panel-disabled="btn.disabled">
+    <span data-panel-text="btn.label"></span>
+  </button>
+</body></html>"""
+    state = {
+        "game": {
+            "revision": 3,
+            "panel_html": panel_html,
+            "view": [
+                {
+                    "kind": "column",
+                    "props": {
+                        "selected": "aphrodite",
+                        "btn": {
+                            "action": "select_sq",
+                            "args": {"index": 40},
+                            "disabled": False,
+                            "label": "a3 Red piece",
+                        },
+                    },
+                    "children": [
+                        {"kind": "button", "props": {"id": "send_text"}, "action": {"name": "send_text", "arguments": {}}},
+                        {"kind": "button", "props": {"id": "select_sq"}, "action": {"name": "select", "arguments": {}}},
+                    ],
+                }
+            ],
+        }
+    }
+
+    thought, action = player.decide_action(state, [], 1)
+    assert thought == "Send a flirty message."
+    assert player.game_action == GameAction(
+        name="send_text",
+        arguments={"contact": "aphrodite", "body": "Meet me under the stars?", "urgent": False, "priority": 2},
+        revision=3,
+    )
+    assert '"body":"Meet me under the stars?"' in action
+    req = provider.generate.call_args.args[0]
+    assert "data-panel-form" not in req.prompt
+    assert '0: "Send" -> send_text({"contact": "aphrodite"})' in req.prompt
+    assert '1: "a3 Red piece" -> select({"index": 40})' in req.prompt
+
+    # Clicking the non-form panel-bound control passes its bound arguments directly.
+    provider.generate.return_value.parsed = PlayerControlDecision(thought="Pick a3.", game_control=1)
+    thought2, _ = player.decide_action(state, [], 2)
+    assert thought2 == "Pick a3."
+    assert player.game_action == GameAction(name="select", arguments={"index": 40}, revision=3)
+
+
+def test_autoplayer_rejects_form_control_when_required_field_missing() -> None:
+    provider = MagicMock()
+    # First call (structured) omits required form_values; fallback returns plain text action.
+    fallback_result = MagicMock()
+    fallback_result.parsed = None
+    fallback_result.text = '{"thought": "Speak instead.", "action": "I smile and wave."}'
+    structured_result = MagicMock()
+    structured_result.parsed = PlayerControlDecision(thought="Click send without text.", game_control=0)
+    provider.generate.side_effect = [structured_result, fallback_result]
+
+    player = AutoPlayer(text_provider=provider)
+    panel_html = """<!doctype html>
+<html><body>
+  <div data-panel-form="send_text">
+    <input type="text" name="body" required>
+    <button data-panel-action="send_text" data-panel-arg-contact="selected">Send</button>
+  </div>
+</body></html>"""
+    state = {
+        "game": {
+            "revision": 1,
+            "panel_html": panel_html,
+            "view": [
+                {
+                    "kind": "column",
+                    "props": {"selected": "aphrodite"},
+                    "children": [
+                        {"kind": "button", "props": {"id": "send_text"}, "action": {"name": "send_text", "arguments": {}}},
+                    ],
+                }
+            ],
+        }
+    }
+
+    thought, action = player.decide_action(state, [], 1)
+    assert thought == "Speak instead."
+    assert action == "I smile and wave."
+    assert player.game_action is None
 
 
 def test_game_narration_finishes_before_return_and_state_serializes(sample_adventure: Path) -> None:
