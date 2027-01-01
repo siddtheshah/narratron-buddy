@@ -92,6 +92,7 @@ class GameSession:
             self.game = GameState(root, no_persist, no_notify, canvas_host=PanelOnlyCanvas())
             if self.game.program is None:
                 raise ValueError(self.game.error)
+            self.game.bootstrap_if_needed()
         except Exception:
             self.directory.cleanup()
             raise

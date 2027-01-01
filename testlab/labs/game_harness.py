@@ -256,6 +256,7 @@ def run_game_test(
             game = GameState(directory, no_persist, no_notify, canvas_host=PanelOnlyCanvas())
             if game.program is None:
                 raise ValueError(game.error)
+            game.bootstrap_if_needed()
             for step in scenario.steps:
                 trace = play_turn(game, step, provider, model, scenario.max_ai_actions)
                 report.turns.append(trace)

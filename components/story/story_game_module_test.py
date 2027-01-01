@@ -42,6 +42,7 @@ from testing.game_fixtures import exchange_definition, make_example_canvas, make
 @pytest.fixture
 def pad(tmp_path: Path) -> Notepad:
     theater = Mock(spec=Theater)
+    theater.theater_id = "test-theater"
     theater.config.return_value = {"story_planning": {"adventure_mode": True, "enforce_structured": False}}
     theater.directory.return_value = tmp_path
     theater.read_planning_schema.return_value = {
@@ -818,6 +819,7 @@ def test_empty_narration_brief_retries_before_committing_and_post_response_schem
         assert outcome.narration_request.brief == "The Keeper lays down the emerald stone."
 
         ui_req: TextResponseRequest = text_provider.generate.call_args_list[0][0][0]
+        assert ui_req.cache_key == "narratron_game:test-theater"
         assert ui_req.response_json_schema is not None
         ui_props = ui_req.response_json_schema["properties"]
         assert "narration_request" in ui_props
@@ -827,7 +829,36 @@ def test_empty_narration_brief_retries_before_committing_and_post_response_schem
 
         narratron_module.resolve_narratron_turn(completed_response(), allow_narration=False)
         post_req: TextResponseRequest = text_provider.generate.call_args_list[2][0][0]
+        assert post_req.cache_key == "narratron_game:test-theater"
         assert post_req.response_json_schema is not None
         assert "narration_request" not in post_req.response_json_schema["properties"]
+    finally:
+        journal.close()
+
+
+def test_player_game_module_sets_role_cache_key_and_history_prefix(
+    pad: Notepad, tmp_path: Path,
+) -> None:
+    game = make_game(tmp_path / "exchange-cache", exchange_definition())
+    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
+    player_provider = Mock(spec=TextResponseProvider)
+    player_provider.generate.return_value = TextResponseResult(
+        text=GameControlDecision(
+            game_actions=(GameAction(name="player_place", arguments={"item": "red"}, revision=0),),
+            narrative_brief="Placed the red stone.",
+            reason="Spoken placement.",
+        ).model_dump_json(),
+        provider="mock",
+        model="fast-game",
+    )
+    player_module = PlayerGameModule(
+        pad, journal, game_state=game, text_response_provider=player_provider,
+    )
+    try:
+        player_module.resolve_spoken_action(spoken_action())
+        req: TextResponseRequest = player_provider.generate.call_args[0][0]
+        assert req.cache_key == "player_game:test-theater"
+        assert req.cache_prefix is not None
+        assert req.prompt.startswith(req.cache_prefix)
     finally:
         journal.close()

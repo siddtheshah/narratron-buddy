@@ -232,11 +232,6 @@ No lore documents are available for this theater. Invent the lore, world details
 _RESPONDER_TURN_PROMPT_TEMPLATE = Template(
 """# Current Story State
 {{ story_state }}
-{% if game_brief -%}
-
-# Authoritative Game Outcome Brief
-{{ game_brief }}
-{% endif -%}
 {% if relevant_lore -%}
 
 # Relevant Lore Context
@@ -247,6 +242,13 @@ _RESPONDER_TURN_PROMPT_TEMPLATE = Template(
 {{ user_action }}{% if nudge %}
 
 [Live Agent Nudge to Accommodate]: {{ nudge }}{% endif %}
+{% if game_brief -%}
+
+# Authoritative Game Outcome Brief
+HARD GROUND TRUTH FROM THE GAME ENGINE (overrides Player Action intent and Upcoming Encounter Suggestion):
+{{ game_brief }}
+Follow every fact above strictly. If an attempt was blocked or no move occurred, narrate the block clearly and keep the player in their established location—never narrate entering a blocked destination or inventing unlisted exits, stairs, or levels.
+{% endif -%}
 """
 )
 
@@ -1104,7 +1106,7 @@ class StoryResponseModule:
         """Prepare context with decisions, then request exactly one scene delta."""
         started = time.perf_counter()
         self.reset_lore_call_counts()
-        prompt = self._build_responder_turn_prompt(user_action, nudge=nudge, game_brief=game_brief)
+        prompt = self._build_responder_turn_prompt(user_action, nudge=nudge)
         # Freeze the exact context before recording new reads. They must neither
         # duplicate lore in this prompt nor evict a document we decided to reuse.
         history = ""
@@ -1136,11 +1138,21 @@ class StoryResponseModule:
             prompt = f"{history}\n\n{prompt}"
         provisional_roll = self._prepare_dice()
         prompt += f"\n\n# Application Dice Results (provisional; report dice_used)\n{json.dumps([provisional_roll] if provisional_roll is not None else [])}"
+        clean_game_brief = game_brief.strip()
+        if clean_game_brief:
+            prompt += (
+                "\n\n# Authoritative Game Outcome Brief\n"
+                "HARD GROUND TRUTH FROM THE GAME ENGINE (overrides Player Action intent and Upcoming Encounter Suggestion):\n"
+                f"{clean_game_brief}\n"
+                "Follow every fact above strictly. If an attempt was blocked or no move occurred, narrate the block clearly "
+                "and keep the player in their established location—never narrate entering a blocked destination or inventing "
+                "unlisted exits, stairs, or levels."
+            )
         prompt += f"\n\n{_NARRATION_STYLE_GUIDE}"
         request = TextResponseRequest(
             prompt=prompt, system_instruction=self._build_responder_instruction(),
             model=self.responder_model, response_schema=SceneReaction,
-            cache_key=f"responder:{self.theater_id or 'default'}" if history else None,
+            cache_key=f"responder:{self.theater_id or 'default'}",
             cache_prefix=history or None,
         )
 

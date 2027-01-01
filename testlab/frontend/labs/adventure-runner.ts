@@ -454,7 +454,11 @@ export function initAdventureRunner(): AdventureRunnerController | null {
     gameRenderer?.render(state.game ?? null);
     const gameEmptyEl = getEl('game-empty');
     if (gameEmptyEl) {
-      gameEmptyEl.hidden = Boolean(state.game);
+      const isHeadless = Boolean(state.game?.headless);
+      gameEmptyEl.textContent = isHeadless
+        ? 'This adventure uses a headless game state (no interactive panel).'
+        : 'This adventure has no game panel.';
+      gameEmptyEl.hidden = Boolean(state.game) && !isHeadless;
     }
 
     const stickies = state.sticky_notes || [];
@@ -533,7 +537,7 @@ export function initAdventureRunner(): AdventureRunnerController | null {
       gameRenderer?.render(null);
     }
     renderState(state, canvas);
-    if (freshGame && state.game && gamePreview.hidden) {
+    if (freshGame && state.game && !state.game.headless && gamePreview.hidden) {
       gameToggle.click();
     }
   };

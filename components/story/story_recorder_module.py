@@ -207,10 +207,22 @@ class StoryRecorderModule:
                 self._active_story_response,
                 ensure_ascii=False,
             )
+        player_decision = self.journal.game_control_decision(event.event_id, stage="player_game")
         player_receipts = self.journal.player_receipts(event.event_id)
         if player_receipts:
             prompt += "\n# Committed Player Game Receipts\n" + json.dumps(
                 [receipt.model_dump(mode="json") for receipt in player_receipts],
+                ensure_ascii=False,
+            )
+        elif player_decision is not None and (
+            player_decision.narrative_brief or player_decision.reason
+        ):
+            prompt += "\n# Player Game Outcome (No Game Action Committed)\n" + json.dumps(
+                {
+                    "committed_actions": 0,
+                    "narrative_brief": player_decision.narrative_brief,
+                    "reason": player_decision.reason,
+                },
                 ensure_ascii=False,
             )
         narratron_receipts = self.journal.narratron_receipts(event.event_id)
@@ -233,6 +245,7 @@ class StoryRecorderModule:
                 request = TextResponseRequest(
                     model=self.model, system_instruction=instruction, prompt=prompt + repair,
                     response_schema=RecorderDecision,
+                    cache_key=f"recorder:{self.notepad.theater.theater_id or 'default'}",
                 )
                 future = executor.submit(self.providers.text.generate, request)
                 try:

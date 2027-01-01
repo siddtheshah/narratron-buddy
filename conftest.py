@@ -81,6 +81,8 @@ def offline_lab_text_providers() -> Generator[MagicMock, None, None]:
     provider.display_name = "Mock Text Provider"
     provider.generate.side_effect = AssertionError("This test must mock text generation")
     decision_provider = MagicMock(spec=DecisionProvider)
+    decision_provider.id = "mock-decision-provider"
+    decision_provider.display_name = "Mock Decision Provider"
     decision_provider.model = "mock-decision-model"
     decision_provider.decide.side_effect = AssertionError(
         "Configure a decision provider mock before making decisions in a test."

@@ -93,6 +93,7 @@ from tools.story import StoryTool, VertexGemini
 from tools.notepad_tool import NotepadTool
 from tools.tool_bundle import ToolBundle
 from providers import get_configured_decision_provider, get_text_response_provider
+from providers.decision_provider import DecisionProvider, DecisionRequest, DecisionResult
 from providers.text_response_provider import TextResponseProvider, TextResponseRequest, TextResponseResult
 from utils.config_loader import (
     apply_app_config,
@@ -435,7 +436,6 @@ def load_adventure_config(adventure_id_or_path: str) -> Tuple[Dict[str, Any], Pa
     import yaml
 
     config = get_theater_default_config()
-    config.pop("avatar", None)
     yaml_path = adv_path / "theater.yaml"
     if yaml_path.is_file():
         try:
@@ -448,6 +448,7 @@ def load_adventure_config(adventure_id_or_path: str) -> Tuple[Dict[str, Any], Pa
 
     app_config = get_app_config()
     apply_app_config(config, app_config)
+    config.pop("avatar", None)
 
     return config, adv_path, adv_id
 
@@ -468,11 +469,13 @@ class _RunnerTheaterManager(TheaterManager):
         responder_override: str | None = None,
         planner_override: str | None = None,
         recorder_override: str | None = None,
+        game_override: str | None = None,
     ) -> None:
         super().__init__(base_theaters_dir=root)
         self.responder_override = responder_override
         self.planner_override = planner_override
         self.recorder_override = recorder_override
+        self.game_override = game_override
 
     def get_theater_config(self, theater_id: str) -> dict[str, JsonValue]:
         config = super().get_theater_config(theater_id)
@@ -481,6 +484,7 @@ class _RunnerTheaterManager(TheaterManager):
             responder_model=self.responder_override,
             planner_model=self.planner_override,
             recorder_model=self.recorder_override,
+            game_model=self.game_override,
         )
         return config
 
@@ -491,6 +495,7 @@ def _override_story_models(
     responder_model: str | None = None,
     planner_model: str | None = None,
     recorder_model: str | None = None,
+    game_model: str | None = None,
 ) -> None:
     story_overrides: dict[str, JsonValue] = {}
     if responder_model:
@@ -500,6 +505,8 @@ def _override_story_models(
         story_overrides["deep_planning"] = {"model": planner_model}
     if recorder_model:
         story_overrides["recorder_model"] = recorder_model
+    if game_model:
+        story_overrides["game_model"] = game_model
     if story_overrides:
         deep_merge(config, {"story_planning": story_overrides})
 
@@ -508,6 +515,25 @@ def _call_role_from_cache_key(cache_key: str | None) -> str:
     if cache_key is not None and ":" in cache_key:
         return cache_key.split(":", 1)[0]
     return "other"
+
+
+def _decision_role_from_request(request: DecisionRequest) -> str:
+    names = {question.name for question in request.questions}
+    if "should_take_player_game_action" in names or "should_narrate_move" in names:
+        return "player_game_decision"
+    if "should_take_narratron_game_action" in names:
+        return "narratron_game_decision"
+    if any(name.startswith("recorder_context_") for name in names):
+        return "recorder_decision"
+    if any(name.startswith("planner_context_") for name in names):
+        return "planner_decision"
+    if "dice_roll" in names:
+        return "responder_decision"
+    if "primary_lore_document" in names:
+        if request.input_text.startswith("Committed Event ("):
+            return "game_lore_decision"
+        return "responder_lore_decision"
+    return "decision"
 
 
 def _int_usage_value(usage: dict[str, JsonValue], key: str) -> int:
@@ -543,11 +569,15 @@ def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, J
     turn_latencies: list[float] = []
     total_latencies: list[float] = []
     by_role: dict[str, dict[str, Any]] = {}
+    decision_by_role: dict[str, dict[str, Any]] = {}
     total_prompt = 0
     total_cached = 0
     total_thoughts = 0
     total_output = 0
     total_calls = 0
+    total_decision_calls = 0
+    total_decision_input = 0
+    total_decision_output = 0
 
     for entry in turns_data:
         metrics = entry.get("metrics")
@@ -580,6 +610,24 @@ def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, J
             total_cached += int(call["cached_tokens"])
             total_thoughts += int(call["thought_tokens"])
             total_output += int(call["output_tokens"])
+        for call in metrics.get("decision_calls") or []:
+            role = str(call["role"])
+            bucket = decision_by_role.setdefault(
+                role,
+                {
+                    "calls": 0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "latencies_s": [],
+                },
+            )
+            bucket["calls"] += 1
+            bucket["input_tokens"] += int(call["input_tokens"])
+            bucket["output_tokens"] += int(call["output_tokens"])
+            bucket["latencies_s"].append(float(call["elapsed_s"]))
+            total_decision_calls += 1
+            total_decision_input += int(call["input_tokens"])
+            total_decision_output += int(call["output_tokens"])
 
     roles_summary: dict[str, JsonValue] = {}
     for role, bucket in sorted(by_role.items()):
@@ -590,6 +638,17 @@ def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, J
             "cached_tokens": bucket["cached_tokens"],
             "cache_hit_pct": _cache_hit_pct(bucket["cached_tokens"], bucket["prompt_tokens"]),
             "thought_tokens": bucket["thought_tokens"],
+            "output_tokens": bucket["output_tokens"],
+            "mean_latency_s": lat_stats["mean_s"],
+            "max_latency_s": lat_stats["max_s"],
+        }
+
+    decision_roles_summary: dict[str, JsonValue] = {}
+    for role, bucket in sorted(decision_by_role.items()):
+        lat_stats = _latency_summary(bucket["latencies_s"])
+        decision_roles_summary[role] = {
+            "calls": bucket["calls"],
+            "input_tokens": bucket["input_tokens"],
             "output_tokens": bucket["output_tokens"],
             "mean_latency_s": lat_stats["mean_s"],
             "max_latency_s": lat_stats["max_s"],
@@ -606,17 +665,28 @@ def _summarize_autoplay_metrics(turns_data: list[dict[str, Any]]) -> dict[str, J
         "thought_tokens": total_thoughts,
         "output_tokens": total_output,
         "by_role": roles_summary,
+        "decision_calls": total_decision_calls,
+        "decision_input_tokens": total_decision_input,
+        "decision_output_tokens": total_decision_output,
+        "decision_by_role": decision_roles_summary,
     }
 
 
 def _format_turn_metrics_lines(turn_idx: int, max_turns: int, metrics: dict[str, Any]) -> list[str]:
     hit_pct = _cache_hit_pct(int(metrics["cached_tokens"]), int(metrics["prompt_tokens"]))
+    decision_calls = metrics.get("decision_calls") or []
+    decision_summary = ""
+    if decision_calls:
+        decision_summary = (
+            f" | decisions={len(decision_calls)} in={int(metrics.get('decision_input_tokens', 0))} "
+            f"out={int(metrics.get('decision_output_tokens', 0))}"
+        )
     lines = [
         f"[Turn {turn_idx}/{max_turns} Metrics] total={metrics['total_s']:.2f}s "
         f"(decide={metrics['autoplay_decide_s']:.2f}s, turn={metrics['turn_s']:.2f}s) | "
         f"calls={len(metrics['text_calls'])} prompt={metrics['prompt_tokens']} "
         f"cached={metrics['cached_tokens']} ({hit_pct:.1f}%) "
-        f"thoughts={metrics['thought_tokens']} out={metrics['output_tokens']}"
+        f"thoughts={metrics['thought_tokens']} out={metrics['output_tokens']}{decision_summary}"
     ]
     for call in metrics["text_calls"]:
         call_hit = _cache_hit_pct(int(call["cached_tokens"]), int(call["prompt_tokens"]))
@@ -624,6 +694,11 @@ def _format_turn_metrics_lines(turn_idx: int, max_turns: int, metrics: dict[str,
             f"  - {call['role']} ({call['model']}): {call['elapsed_s']:.2f}s "
             f"prompt={call['prompt_tokens']} cached={call['cached_tokens']} ({call_hit:.1f}%) "
             f"thoughts={call['thought_tokens']} out={call['output_tokens']}"
+        )
+    for call in decision_calls:
+        lines.append(
+            f"  - [decision] {call['role']} ({call['model']}): {call['elapsed_s']:.2f}s "
+            f"in={call['input_tokens']} out={call['output_tokens']} questions={call['questions']}"
         )
     return lines
 
@@ -672,6 +747,52 @@ class _RecordingTextResponseProvider(TextResponseProvider):
         self._inner.close()
 
 
+class _RecordingDecisionProvider(DecisionProvider):
+    """Wraps a DecisionProvider to record per-call latency and token telemetry."""
+
+    def __init__(self, inner: DecisionProvider) -> None:
+        self._inner = inner
+        self.id = inner.id
+        self.display_name = inner.display_name
+        self.model = inner.model
+        self._lock = RLock()
+        self._calls: list[dict[str, JsonValue]] = []
+
+    def decide(self, request: DecisionRequest) -> DecisionResult:
+        started = time.perf_counter()
+        result = self._inner.decide(request)
+        elapsed_s = time.perf_counter() - started
+        usage: dict[str, JsonValue] = dict(result.usage)
+        input_tokens = (
+            _int_usage_value(usage, "input_tokens")
+            or _int_usage_value(usage, "total_input_tokens")
+            or _int_usage_value(usage, "prompt_token_count")
+        )
+        output_tokens = (
+            _int_usage_value(usage, "output_tokens")
+            or _int_usage_value(usage, "total_output_tokens")
+            or _int_usage_value(usage, "candidates_token_count")
+        )
+        record: dict[str, JsonValue] = {
+            "role": _decision_role_from_request(request),
+            "model": result.model,
+            "elapsed_s": round(elapsed_s, 3),
+            "questions": [question.name for question in request.questions],
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "input_chars": len(request.input_text),
+        }
+        with self._lock:
+            self._calls.append(record)
+        return result
+
+    def drain_calls(self) -> list[dict[str, JsonValue]]:
+        with self._lock:
+            drained = list(self._calls)
+            self._calls.clear()
+        return drained
+
+
 class AdventureSession:
     """Manages an isolated text-agent session running an adventure with a real StoryTool."""
 
@@ -682,6 +803,7 @@ class AdventureSession:
         planner_model: Optional[str] = None,
         responder_model: Optional[str] = None,
         recorder_model: Optional[str] = None,
+        game_model: Optional[str] = None,
         nodes_ahead: Optional[int] = None,
         session_id: Optional[str] = None,
         drain_story_turns: bool = True,
@@ -691,6 +813,7 @@ class AdventureSession:
         self.planner_model_override = planner_model
         self.responder_model_override = responder_model
         self.recorder_model_override = recorder_model
+        self.game_model_override = game_model
         self.nodes_ahead_override = nodes_ahead
         self.session_id = session_id or f"adv_runner_{Path(adventure_id_or_path).name}_{uuid.uuid4().hex[:8]}"
         self.drain_story_turns = drain_story_turns
@@ -707,6 +830,7 @@ class AdventureSession:
             responder_override=responder_model,
             planner_override=planner_model,
             recorder_override=recorder_model,
+            game_override=game_model,
         )
 
         self._init_components()
@@ -722,6 +846,7 @@ class AdventureSession:
             responder_model=self.responder_model_override,
             planner_model=self.planner_model_override,
             recorder_model=self.recorder_model_override,
+            game_model=self.game_model_override,
         )
 
         self._populate_theater_workspace()
@@ -730,31 +855,42 @@ class AdventureSession:
 
         # Initialize the real StoryTool
         sp_config = self.config.get("story_planning", {})
-        responder_model = str(
+        adventure_mode = bool(sp_config.get("adventure_mode", False))
+        self.responder_model = str(
             sp_config.get("responder_model")
             or sp_config.get("model")
             or default_text_model()
+        )
+        self.recorder_model = str(
+            sp_config.get("recorder_model")
+            or self.responder_model
+        )
+        self.game_model = str(
+            sp_config.get("game_model")
+            or self.responder_model
         )
         self.planner_model = str(
             sp_config.get("deep_planning", {}).get("model")
             or sp_config.get("deep_planner_model")
             or sp_config.get("planner_model")
-            or responder_model
+            or self.responder_model
         )
         story_planning_text_provider = get_text_response_provider(
             str(sp_config.get("text_provider", "gemini-3")),
-            {"model": responder_model},
+            {"model": self.responder_model},
         )
         self.text_provider_telemetry = _RecordingTextResponseProvider(story_planning_text_provider)
         story_planning_decision_provider = get_configured_decision_provider(get_app_config())
+        self.decision_provider_telemetry = _RecordingDecisionProvider(story_planning_decision_provider)
         theater = self.theater_manager.theater(self.session_id)
         canvas_manager = self.canvas_state_service.get(self.session_id)
+        canvas_manager.story.adventure_mode = adventure_mode
         self.game = canvas_manager.game
         reference_manager = ReferenceManager(
             theater=theater,
             canvas_manager=canvas_manager,
             story_state=canvas_manager.story,
-            decision_provider=story_planning_decision_provider,
+            decision_provider=self.decision_provider_telemetry,
         )
         self.story_tool = (
             StoryTool(
@@ -762,9 +898,9 @@ class AdventureSession:
                 canvas_manager=canvas_manager,
                 text_response_provider=self.text_provider_telemetry,
                 reference_manager=reference_manager,
-                decision_provider=story_planning_decision_provider,
+                decision_provider=self.decision_provider_telemetry,
             )
-            if bool(sp_config.get("adventure_mode", False))
+            if adventure_mode
             else NotepadTool(theater, canvas_manager=canvas_manager)
         )
 
@@ -1003,6 +1139,46 @@ class AdventureSession:
             tools=self.tools,
         )
 
+    def _latest_turn_game_trace(
+        self, start_turn_count: int
+    ) -> tuple[str | None, list[dict[str, JsonValue]], list[dict[str, JsonValue]]]:
+        """Collect pre-response narrative brief and committed player/Narratron game receipts for new turns."""
+        adventure_mode = bool(self.config.get("story_planning", {}).get("adventure_mode", False))
+        if not adventure_mode:
+            return None, [], []
+        new_turns = self.story_tool.turn_journal.turns()[start_turn_count:]
+        if not new_turns:
+            return None, [], []
+        briefs: list[str] = []
+        player_receipts: list[dict[str, JsonValue]] = []
+        narratron_receipts: list[dict[str, JsonValue]] = []
+        for turn in new_turns:
+            if turn.narrative_brief and turn.narrative_brief.strip():
+                briefs.append(turn.narrative_brief.strip())
+            event_id = f"{turn.turn_id}:recording"
+            for receipt in self.story_tool.recording_journal.player_receipts(event_id):
+                raw_state = receipt.receipt.get("state")
+                last_event = raw_state.get("last_event") if type(raw_state) is dict else None
+                player_receipts.append(
+                    {
+                        "action": receipt.action.model_dump(mode="json"),
+                        "revision": receipt.receipt.get("revision"),
+                        "last_event": last_event,
+                    }
+                )
+            for receipt in self.story_tool.recording_journal.narratron_receipts(event_id):
+                raw_state = receipt.receipt.get("state")
+                last_event = raw_state.get("last_event") if type(raw_state) is dict else None
+                narratron_receipts.append(
+                    {
+                        "action": receipt.action.model_dump(mode="json"),
+                        "revision": receipt.receipt.get("revision"),
+                        "last_event": last_event,
+                    }
+                )
+        combined_brief = "\n".join(briefs) if briefs else None
+        return combined_brief, player_receipts, narratron_receipts
+
     def take_game_action(self, action: GameAction) -> dict[str, JsonValue]:
         """Commit a player move and drain the same planning callback used by the canvas."""
         with self.lock:
@@ -1011,6 +1187,7 @@ class AdventureSession:
             started = time.time()
             log_start = len(self.mock_canvas.tool_logs)
             adventure_mode = bool(self.config.get("story_planning", {}).get("adventure_mode", False))
+            start_story_turns = len(self.story_tool.turn_journal.turns()) if adventure_mode else 0
             previous_reaction = self.story_tool._last_scene_reaction if adventure_mode else {}
             self.game.act(action, actor="player")
             drained = not adventure_mode or not self.drain_story_turns or self.story_tool.wait_for_pending_events(
@@ -1020,6 +1197,7 @@ class AdventureSession:
             reaction = self.story_tool._last_scene_reaction if adventure_mode else {}
             if reaction is previous_reaction:
                 reaction = {}
+            game_brief, player_receipts, narratron_receipts = self._latest_turn_game_trace(start_story_turns)
             self.mock_canvas.log_call("player_game_action", action.model_dump(mode="json"), self.game.payload())
             self.history.append({
                 "turn_index": len(self.history) + 1,
@@ -1031,6 +1209,9 @@ class AdventureSession:
                 "dialogue": reaction.get("dialogue", []),
                 "tool_calls": self.mock_canvas.tool_logs[log_start:],
                 "planning_completed": drained,
+                "game_narrative_brief": game_brief,
+                "player_game_receipts": player_receipts,
+                "narratron_game_receipts": narratron_receipts,
             })
             if not drained:
                 self.game.report_error("Move committed, but the planner did not finish before the timeout.")
@@ -1048,6 +1229,8 @@ class AdventureSession:
 
         turn_start_time = time.time()
         start_tool_log_count = len(self.mock_canvas.tool_logs)
+        adventure_mode = bool(self.config.get("story_planning", {}).get("adventure_mode", False))
+        start_story_turns = len(self.story_tool.turn_journal.turns()) if adventure_mode else 0
 
         def _execute_turn_in_clean_thread() -> Dict[str, Any]:
             async def _run_async_turn() -> Dict[str, Any]:
@@ -1086,25 +1269,27 @@ class AdventureSession:
         dialogue: List[Dict[str, Any]] = []
 
         for call in new_tool_calls:
-            if call.get("tool") == "process_user_action" and isinstance(call.get("result"), dict):
+            if call.get("tool") == "process_user_action" and type(call.get("result")) is dict:
                 call_res = call["result"]
                 lore_activity.extend(call_res.get("lore_activity", []))
                 lore_docs_browsed.extend(call_res.get("lore_docs_browsed", []))
                 if call_res.get("narration"):
                     narration = str(call_res["narration"]).strip()
-                if isinstance(call_res.get("dialogue"), list):
+                if type(call_res.get("dialogue")) is list:
                     dialogue = call_res["dialogue"]
 
         lore_docs_browsed = list(dict.fromkeys(lore_docs_browsed))
 
         # Fallback to last scene reaction if process_user_action wasn't in new_tool_calls
         if not narration or not dialogue:
-            last_reaction = getattr(self.story_tool, "_last_scene_reaction", {})
-            if isinstance(last_reaction, dict):
+            last_reaction = self.story_tool._last_scene_reaction if adventure_mode else {}
+            if type(last_reaction) is dict:
                 if not narration and last_reaction.get("narration"):
                     narration = str(last_reaction["narration"]).strip()
-                if not dialogue and isinstance(last_reaction.get("dialogue"), list):
+                if not dialogue and type(last_reaction.get("dialogue")) is list:
                     dialogue = last_reaction["dialogue"]
+
+        game_brief, player_receipts, narratron_receipts = self._latest_turn_game_trace(start_story_turns)
 
         agent_text = str(turn_result.get("text") or "").strip()
         effective_narration = narration or agent_text
@@ -1120,6 +1305,9 @@ class AdventureSession:
             "tool_calls": new_tool_calls,
             "lore_activity": lore_activity,
             "lore_docs_browsed": lore_docs_browsed,
+            "game_narrative_brief": game_brief,
+            "player_game_receipts": player_receipts,
+            "narratron_game_receipts": narratron_receipts,
         }
         self.history.append(history_item)
 
@@ -1131,6 +1319,13 @@ class AdventureSession:
 
     def get_state(self) -> Dict[str, Any]:
         """Return the current narrative state snapshot."""
+        adventure_mode = bool(self.config.get("story_planning", {}).get("adventure_mode", False))
+        last_reaction = dict(self.story_tool._last_scene_reaction) if adventure_mode else {}
+        game_snapshot = (
+            self.game.story_snapshot("narratron")
+            if self.game is not None and self.game.program is not None
+            else None
+        )
         return {
             "session_id": self.session_id,
             "adventure_id": self.adventure_id,
@@ -1138,11 +1333,12 @@ class AdventureSession:
             "sticky_notes": self.story_tool.get_present_sticky_notes(),
             "characters": [character.model_dump(mode="json") for character in self.story_tool.get_present_characters()],
             "notepad": self.story_tool.notepad.export_state(),
-            "last_scene_reaction": dict(getattr(self.story_tool, "_last_scene_reaction", {})),
+            "last_scene_reaction": last_reaction,
             "lore_documents": self.theater_manager.get_lore_documents(self.session_id),
             "mock_canvas": self.mock_canvas.as_dict(),
             "turns_count": len(self.history),
             "game": self.game.payload() if self.game is not None else None,
+            "game_snapshot": game_snapshot,
         }
 
     def reset(self) -> None:
@@ -1155,6 +1351,7 @@ class AdventureSession:
                 for name in ("story.sqlite", "story_adk.sqlite"):
                     journal = self.theater_manager.theater(self.session_id).output_dir() / name
                     journal.unlink(missing_ok=True)
+            self.text_provider_telemetry.close()
             state_file = self.theater_manager.theater(self.session_id).directory() / "theater.json"
             if state_file.is_file():
                 document = json.loads(state_file.read_text(encoding="utf-8"))
@@ -1168,6 +1365,7 @@ class AdventureSession:
         """Remove temporary session theater files."""
         if bool(self.config.get("story_planning", {}).get("adventure_mode", False)):
             self.story_tool.close()
+        self.text_provider_telemetry.close()
         if self.theaters_root.exists():
             try:
                 shutil.rmtree(self.theaters_root)
@@ -1274,7 +1472,16 @@ class AutoPlayer:
             options={"model": self.model},
         )
 
-    def _build_system_instruction(self) -> str:
+    def _build_system_instruction(self, *, has_visible_game: bool = True) -> str:
+        game_guideline = (
+            "\n8. The visible game panel is available each turn. To click an enabled control, return game_control "
+            "with its number from Enabled Game Controls; leave action empty. "
+            "Disabled controls cannot be clicked. Never invent moves or take Narratron actions. "
+            "For speech or story actions, return action and leave game_control null."
+            if has_visible_game
+            else "\n8. This adventure has no visible game panel controls; always return an in-character text "
+            "action and leave game_control null."
+        )
         return (
             f"You are an autonomous AI playing an interactive text adventure game titled '{self.adventure_title}'.\n"
             f"Premise: {self.adventure_description}\n\n"
@@ -1291,10 +1498,7 @@ class AutoPlayer:
             f"The Narratron game master will determine what happens.\n"
             f"6. Do NOT prefix your action with 'Player:' or 'Action:'. Provide only the direct in-character action/speech.\n"
             f"7. If your character experiences death, disintegration, execution, or a definitive fatal loss, and play continues, acknowledge your demise and restart the adventure as a new character/candidate from the beginning (e.g. Assistant #16 or a new adventurer)."
-            "\n8. The visible game panel is available each turn. To click an enabled control, return game_control "
-            "with its number from Enabled Game Controls; leave action empty. "
-            "Disabled controls cannot be clicked. Never invent moves or take Narratron actions. "
-            "For speech or story actions, return action and leave game_control null."
+            f"{game_guideline}"
         )
 
     def _build_prompt(
@@ -1307,25 +1511,33 @@ class AutoPlayer:
         sticky_summary = "\n".join(
             f"- {s.get('topic')}: {s.get('info')}" for s in sticky_notes[:8]
         ) or "None recorded yet."
-        game_context = "\n\nVisible Game Panel:\n" + json.dumps(session_state.get("game"), ensure_ascii=False)
         self.game_controls = []
         game = session_state.get("game")
-        if game and "view" in game:
-            controls: list[str] = []
+        game_context = ""
+        if type(game) is dict and not game.get("headless"):
+            compact_game = {
+                key: value
+                for key, value in game.items()
+                if key not in ("panel_html", "panel_assets", "client")
+            }
+            game_context = "\n\nVisible Game Panel:\n" + json.dumps(compact_game, ensure_ascii=False)
+            if "view" in game:
+                controls: list[str] = []
 
-            def collect(node: RenderedNode) -> None:
-                if node.kind == "button" and node.action is not None and not node.props.get("disabled"):
-                    number = len(self.game_controls)
-                    self.game_controls.append(GameAction(
-                        name=node.action.name, arguments=node.action.arguments, revision=game["revision"],
-                    ))
-                    controls.append(f"{number}: {json.dumps(node.props, ensure_ascii=False)} -> {node.action.model_dump_json()}")
-                for child in node.children:
-                    collect(child)
+                def collect(node: RenderedNode) -> None:
+                    if node.kind == "button" and node.action is not None and not node.props.get("disabled"):
+                        number = len(self.game_controls)
+                        self.game_controls.append(GameAction(
+                            name=node.action.name, arguments=node.action.arguments, revision=game["revision"],
+                        ))
+                        controls.append(f"{number}: {json.dumps(node.props, ensure_ascii=False)} -> {node.action.model_dump_json()}")
+                    for child in node.children:
+                        collect(child)
 
-            for value in game["view"]:
-                collect(RenderedNode.model_validate(value))
-            game_context += "\n\nEnabled Game Controls (choose game_control number):\n" + "\n".join(controls)
+                for value in game["view"]:
+                    collect(RenderedNode.model_validate(value))
+                if controls:
+                    game_context += "\n\nEnabled Game Controls (choose game_control number):\n" + "\n".join(controls)
 
         if not history:
             initial_clues = (
@@ -1385,8 +1597,10 @@ class AutoPlayer:
     ) -> tuple[str, str]:
         """Query the LLM to decide the player's internal thought and action."""
         self.game_action = None
-        system_instruction = self._build_system_instruction()
         prompt = self._build_prompt(session_state, history, turn_index)
+        game = session_state.get("game")
+        has_visible_game = type(game) is dict and not game.get("headless")
+        system_instruction = self._build_system_instruction(has_visible_game=has_visible_game)
 
         # Attempt structured response first
         try:
@@ -1488,6 +1702,57 @@ class AutoPlayer:
         return thought, action
 
 
+def _format_game_snapshot_lines(snapshot: dict[str, JsonValue] | None) -> list[str]:
+    if type(snapshot) is not dict:
+        return []
+    revision = snapshot.get("revision")
+    state = snapshot.get("state")
+    if type(state) is not dict:
+        return [f"- **Game Revision**: `{revision}`"]
+    lines: list[str] = [f"- **Revision**: `{revision}`"]
+    current_room = state.get("current_room")
+    if type(current_room) is dict:
+        lvl = state.get("player_level")
+        row = state.get("player_row")
+        col = state.get("player_col")
+        exits_raw = current_room.get("exits")
+        exit_parts: list[str] = []
+        if type(exits_raw) is list:
+            for item in exits_raw:
+                if type(item) is dict:
+                    lock_note = ""
+                    if not item.get("can_pass") and item.get("required_item"):
+                        lock_note = f" [LOCKED: {item['required_item']}]"
+                    exit_parts.append(
+                        f"{item.get('dir')}->{item.get('target_name')}{lock_note}"
+                    )
+        lines.append(
+            f"- **Location**: `{current_room.get('name')}` (L{lvl}, r{row}, c{col}) | "
+            f"discovered=`{state.get('discovered_count')}` moves=`{state.get('move_count')}` "
+            f"journal_held=`{state.get('journal_held')}` escaped=`{state.get('escaped')}`"
+        )
+        if exit_parts:
+            lines.append(f"- **Real Exits**: {', '.join(exit_parts)}")
+        features = current_room.get("features")
+        if type(features) is list and features:
+            lines.append(f"- **Room Features**: {', '.join(str(f) for f in features)}")
+        if current_room.get("key_item"):
+            lines.append(f"- **Room Key Item**: `{current_room.get('key_item')}`")
+        if current_room.get("has_journal"):
+            lines.append("- **Room Has Journal**: `true`")
+        items = state.get("items")
+        if type(items) is list:
+            lines.append(f"- **Game Items**: {', '.join(str(i) for i in items) or '(none)'}")
+        if state.get("last_event"):
+            lines.append(f"- **Last Game Event**: {state.get('last_event')}")
+    else:
+        compact = json.dumps(state, ensure_ascii=False)
+        if len(compact) > 400:
+            compact = compact[:400] + "..."
+        lines.append(f"- **State**: `{compact}`")
+    return lines
+
+
 class AutoplayLogger:
     """Manages incremental and final logging for autoplay sessions in evaluation_results/."""
 
@@ -1502,6 +1767,9 @@ class AutoplayLogger:
         autoplay_model: str,
         max_turns: int,
         log_path: Optional[str | Path] = None,
+        responder_model: str = "",
+        recorder_model: str = "",
+        game_model: str = "",
     ) -> None:
         self.adventure_id = adventure_id
         self.adventure_title = adventure_title
@@ -1509,6 +1777,9 @@ class AutoplayLogger:
         self.instructions = instructions
         self.agent_model = agent_model
         self.planner_model = planner_model
+        self.responder_model = responder_model
+        self.recorder_model = recorder_model
+        self.game_model = game_model
         self.autoplay_model = autoplay_model
         self.max_turns = max_turns
 
@@ -1535,6 +1806,25 @@ class AutoplayLogger:
         sticky_lines = [f"- **{s.get('topic')}**: {s.get('info')}" for s in sticky_notes] or ["- None recorded."]
         notes_str = "\n".join(sticky_lines)
 
+        model_lines = [
+            f"- **Agent Model**: `{self.agent_model}`",
+            f"- **Planner Model**: `{self.planner_model}`",
+        ]
+        if self.responder_model:
+            model_lines.append(f"- **Responder Model**: `{self.responder_model}`")
+        if self.recorder_model:
+            model_lines.append(f"- **Recorder Model**: `{self.recorder_model}`")
+        if self.game_model:
+            model_lines.append(f"- **Game Model**: `{self.game_model}`")
+        model_lines.append(f"- **Autoplay Model**: `{self.autoplay_model}`")
+
+        game_lines = _format_game_snapshot_lines(initial_state.get("game_snapshot"))
+        initial_game_section = (
+            ["", "### Initial Game State", *game_lines]
+            if game_lines
+            else []
+        )
+
         content = [
             f"# Autoplay Session Log: {self.adventure_title}",
             "",
@@ -1542,15 +1832,14 @@ class AutoplayLogger:
             f"- **Session ID**: `{self.session_id}`",
             f"- **Start Time**: `{datetime.now(timezone.utc).isoformat()}`",
             f"- **Autoplay Instructions**: \"{self.instructions}\"",
-            f"- **Agent Model**: `{self.agent_model}`",
-            f"- **Planner Model**: `{self.planner_model}`",
-            f"- **Autoplay Model**: `{self.autoplay_model}`",
+            *model_lines,
             f"- **Max Turns**: {self.max_turns}",
             "",
             "---",
             "",
             "## Initial Scene & Notes",
             notes_str,
+            *initial_game_section,
             "",
             "---",
             "",
@@ -1574,7 +1863,9 @@ class AutoplayLogger:
             "thought": thought,
             "action": action,
             "turn": turn_result,
-            "game": state_after.get("game"), "metrics": metrics,
+            "game": state_after.get("game"),
+            "game_snapshot": state_after.get("game_snapshot"),
+            "metrics": metrics,
         }
         self.turns_data.append(turn_record)
 
@@ -1599,24 +1890,60 @@ class AutoplayLogger:
 
         periph_lines = []
         for tc in tool_calls:
-            if tc.get("tool") != "process_user_action":
+            if tc.get("tool") == "process_user_action":
+                continue
+            if tc.get("tool") == "player_game_action" and type(tc.get("result")) is dict:
+                args_dict = tc.get("args") if type(tc.get("args")) is dict else {}
+                periph_lines.append(
+                    f"  - `player_game_action`: {args_dict.get('name')} (revision {tc['result'].get('revision')})"
+                )
+            else:
                 periph_lines.append(f"  - `{tc.get('tool')}`: {tc.get('result')}")
         periph_str = "\n".join(periph_lines) if periph_lines else "  *(None)*"
 
         stickies = state_after.get("sticky_notes") or []
         sticky_lines = [
-            f"  - **{s.get('topic')}**: {s.get('info')}" if isinstance(s, dict) else f"  - {s}"
+            f"  - **{s.get('topic')}**: {s.get('info')}" if type(s) is dict else f"  - {s}"
             for s in stickies
         ] if stickies else ["  *(None)*"]
         sticky_str = "\n".join(sticky_lines)
 
+        game_trace_lines: list[str] = []
+        game_brief = turn_result.get("game_narrative_brief")
+        player_receipts = turn_result.get("player_game_receipts") or []
+        narratron_receipts = turn_result.get("narratron_game_receipts") or []
+        snapshot_lines = _format_game_snapshot_lines(state_after.get("game_snapshot"))
+        if game_brief or player_receipts or narratron_receipts or snapshot_lines:
+            game_trace_lines.append("**Game Engine State & Receipts**:")
+            if game_brief:
+                game_trace_lines.append(f"- **Pre-Response Brief**: {game_brief}")
+            if player_receipts:
+                game_trace_lines.append(
+                    "- **Player Receipts**: "
+                    + "; ".join(
+                        f"`{r['action']['name']}`({json.dumps(r['action'].get('arguments', {}), ensure_ascii=False)}) -> rev {r.get('revision')}"
+                        for r in player_receipts
+                    )
+                )
+            if narratron_receipts:
+                game_trace_lines.append(
+                    "- **Narratron Receipts**: "
+                    + "; ".join(
+                        f"`{r['action']['name']}`({json.dumps(r['action'].get('arguments', {}), ensure_ascii=False)}) -> rev {r.get('revision')}"
+                        for r in narratron_receipts
+                    )
+                )
+            game_trace_lines.extend(snapshot_lines)
+            game_trace_lines.append("")
+
         metrics_lines: list[str] = []
         if metrics is not None:
             hit_pct = _cache_hit_pct(int(metrics["cached_tokens"]), int(metrics["prompt_tokens"]))
+            decision_calls = metrics.get("decision_calls") or []
             metrics_lines = [
                 "**Latency & Token Telemetry**:",
                 f"- **Total**: `{metrics['total_s']:.2f}s` (decide: `{metrics['autoplay_decide_s']:.2f}s`, turn: `{metrics['turn_s']:.2f}s`)",
-                f"- **Tokens**: prompt `{metrics['prompt_tokens']}`, cached `{metrics['cached_tokens']}` (`{hit_pct:.1f}%`), thoughts `{metrics['thought_tokens']}`, output `{metrics['output_tokens']}`",
+                f"- **Text Tokens**: prompt `{metrics['prompt_tokens']}`, cached `{metrics['cached_tokens']}` (`{hit_pct:.1f}%`), thoughts `{metrics['thought_tokens']}`, output `{metrics['output_tokens']}`",
             ]
             for call in metrics.get("text_calls") or []:
                 call_hit = _cache_hit_pct(int(call["cached_tokens"]), int(call["prompt_tokens"]))
@@ -1625,6 +1952,17 @@ class AutoplayLogger:
                     f"prompt `{call['prompt_tokens']}`, cached `{call['cached_tokens']}` (`{call_hit:.1f}%`), "
                     f"thoughts `{call['thought_tokens']}`, output `{call['output_tokens']}`"
                 )
+            if decision_calls:
+                metrics_lines.append(
+                    f"- **Decision Calls**: `{len(decision_calls)}` — "
+                    f"input `{int(metrics.get('decision_input_tokens', 0))}`, "
+                    f"output `{int(metrics.get('decision_output_tokens', 0))}`"
+                )
+                for call in decision_calls:
+                    metrics_lines.append(
+                        f"  - `[decision] {call['role']}` (`{call['model']}`): `{call['elapsed_s']:.2f}s` — "
+                        f"input `{call['input_tokens']}`, output `{call['output_tokens']}` (`{call['questions']}`)"
+                    )
             metrics_lines.append("")
 
         turn_md = [
@@ -1645,6 +1983,7 @@ class AutoplayLogger:
             "**Active Sticky Notes**:",
             sticky_str,
             "",
+            *game_trace_lines,
             *metrics_lines,
             "---",
             "",
@@ -1661,7 +2000,7 @@ class AutoplayLogger:
         elapsed = time.time() - self.start_time
         stickies = final_state.get("sticky_notes") or []
         sticky_lines = [
-            f"{i+1}. **{s.get('topic')}**: {s.get('info')}" if isinstance(s, dict) else f"{i+1}. {s}"
+            f"{i+1}. **{s.get('topic')}**: {s.get('info')}" if type(s) is dict else f"{i+1}. {s}"
             for i, s in enumerate(stickies)
         ] if stickies else ["- None"]
         sticky_str = "\n".join(sticky_lines)
@@ -1687,13 +2026,38 @@ class AutoplayLogger:
             if role_rows
             else []
         )
+        decision_rows: list[str] = []
+        for role, stats in summary_metrics["decision_by_role"].items():
+            decision_rows.append(
+                f"| `{role}` | {stats['calls']} | {stats['mean_latency_s']:.2f}s | {stats['max_latency_s']:.2f}s | "
+                f"{stats['input_tokens']} | {stats['output_tokens']} |"
+            )
+        decision_table = (
+            [
+                f"- **Decision Calls**: `{summary_metrics['decision_calls']}` — input `{summary_metrics['decision_input_tokens']}`, output `{summary_metrics['decision_output_tokens']}`",
+                "",
+                "| Decision Role | Calls | Mean Lat | Max Lat | Input | Output |",
+                "| --- | ---: | ---: | ---: | ---: | ---: |",
+                *decision_rows,
+                "",
+            ]
+            if decision_rows
+            else []
+        )
         summary_lines = [
             f"- **Turn Latency**: mean `{turn_lat['mean_s']:.2f}s`, median `{turn_lat['median_s']:.2f}s`, p95 `{turn_lat['p95_s']:.2f}s`, min `{turn_lat['min_s']:.2f}s`, max `{turn_lat['max_s']:.2f}s`",
             f"- **Total Latency (incl. decide)**: mean `{total_lat['mean_s']:.2f}s`, median `{total_lat['median_s']:.2f}s`, p95 `{total_lat['p95_s']:.2f}s`, max `{total_lat['max_s']:.2f}s` (decide mean `{decide_lat['mean_s']:.2f}s`)",
             f"- **Text Tokens**: prompt `{summary_metrics['prompt_tokens']}`, cached `{summary_metrics['cached_tokens']}` (`{summary_metrics['cache_hit_pct']:.1f}%`), thoughts `{summary_metrics['thought_tokens']}`, output `{summary_metrics['output_tokens']}`",
             "",
             *role_table,
+            *decision_table,
         ]
+        final_game_lines = _format_game_snapshot_lines(final_state.get("game_snapshot"))
+        final_game_section = (
+            ["", "### Ending Game State", *final_game_lines]
+            if final_game_lines
+            else []
+        )
         status_str = "Interrupted by user" if interrupted else "Completed successfully"
         summary_md = [
             "## Autoplay Session Summary",
@@ -1705,6 +2069,7 @@ class AutoplayLogger:
             "",
             "### Ending Sticky Notes",
             sticky_str,
+            *final_game_section,
             "",
             "### Final Canvas State",
             f"```json\n{json.dumps(final_state.get('mock_canvas', {}), indent=2)}\n```",
@@ -1721,6 +2086,9 @@ class AutoplayLogger:
             "instructions": self.instructions,
             "agent_model": self.agent_model,
             "planner_model": self.planner_model,
+            "responder_model": self.responder_model,
+            "recorder_model": self.recorder_model,
+            "game_model": self.game_model,
             "autoplay_model": self.autoplay_model,
             "max_turns": self.max_turns,
             "start_time": datetime.fromtimestamp(self.start_time, timezone.utc).isoformat(),
@@ -1771,6 +2139,9 @@ def run_autoplay(
         instructions=player.instructions,
         agent_model=session.agent_model,
         planner_model=session.planner_model,
+        responder_model=session.responder_model,
+        recorder_model=session.recorder_model,
+        game_model=session.game_model,
         autoplay_model=player.model,
         max_turns=max_turns,
         log_path=log_path,
@@ -1783,7 +2154,7 @@ def run_autoplay(
     print("  AUTOPLAY MODE ACTIVE")
     print(f"  Adventure: {session.adventure_id} ({title})")
     print(f"  Instructions: \"{player.instructions}\"")
-    print(f"  Turns: {max_turns} | Autoplay Model: {autoplay_model}")
+    print(f"  Turns: {max_turns} | Autoplay Model: {player.model}")
     print(f"  Log File: {logger_inst.path}")
     print("========================================================\n")
 
@@ -1794,6 +2165,7 @@ def run_autoplay(
 
             # Determine player action
             session.text_provider_telemetry.drain_calls()
+            session.decision_provider_telemetry.drain_calls()
             decide_started = time.perf_counter()
             if turn_idx == 1 and initial_action:
                 thought = "Using initial action supplied via command line."
@@ -1839,6 +2211,7 @@ def run_autoplay(
 
             turn_s = time.perf_counter() - turn_started
             text_calls = session.text_provider_telemetry.drain_calls()
+            decision_calls = session.decision_provider_telemetry.drain_calls()
             turn_metrics: dict[str, Any] = {
                 "autoplay_decide_s": round(decide_s, 3),
                 "turn_s": round(turn_s, 3),
@@ -1848,6 +2221,9 @@ def run_autoplay(
                 "cached_tokens": sum(int(call["cached_tokens"]) for call in text_calls),
                 "thought_tokens": sum(int(call["thought_tokens"]) for call in text_calls),
                 "output_tokens": sum(int(call["output_tokens"]) for call in text_calls),
+                "decision_calls": decision_calls,
+                "decision_input_tokens": sum(int(call["input_tokens"]) for call in decision_calls),
+                "decision_output_tokens": sum(int(call["output_tokens"]) for call in decision_calls),
             }
             for line in _format_turn_metrics_lines(turn_idx, max_turns, turn_metrics):
                 print(line)
@@ -1908,6 +2284,17 @@ def run_autoplay(
             f"max={stats['max_latency_s']:.2f}s prompt={stats['prompt_tokens']} "
             f"cached={stats['cached_tokens']} ({stats['cache_hit_pct']:.1f}%)"
         )
+    if summary_metrics["decision_calls"]:
+        print(
+            f"  Decision Calls: {summary_metrics['decision_calls']} "
+            f"in={summary_metrics['decision_input_tokens']} "
+            f"out={summary_metrics['decision_output_tokens']}"
+        )
+        for role, stats in summary_metrics["decision_by_role"].items():
+            print(
+                f"    - [decision] {role}: calls={stats['calls']} mean={stats['mean_latency_s']:.2f}s "
+                f"max={stats['max_latency_s']:.2f}s in={stats['input_tokens']} out={stats['output_tokens']}"
+            )
     print(f"  Log File Saved: {logger_inst.path}")
     print("========================================================\n")
 
@@ -1932,6 +2319,7 @@ def main() -> int:
     parser.add_argument("--responder-model", help="Override only story_planning.responder_model.")
     parser.add_argument("--planner-model", help="Override only story_planning.planner_model and deep_planning.model.")
     parser.add_argument("--recorder-model", help="Override only story_planning.recorder_model.")
+    parser.add_argument("--game-model", help="Override only story_planning.game_model.")
     parser.add_argument("--nodes", type=int, default=3, help="Nodes ahead buffer.")
     parser.add_argument("--smoke", action="store_true", help="Run a single automated smoke action and exit.")
     parser.add_argument("--action", default="", help="Optional single action to execute.")
@@ -2001,24 +2389,36 @@ def main() -> int:
             planner_model=args.planner_model,
             responder_model=args.responder_model,
             recorder_model=args.recorder_model,
+            game_model=args.game_model,
             nodes_ahead=args.nodes,
         )
     except Exception as e:
         print(f"Failed to initialize adventure session: {e}")
         return 1
 
-    print(f"  Agent Model: {session.agent_model} | Planner: {session.planner_model}")
+    print(
+        f"  Agent: {session.agent_model} | Responder: {session.responder_model} | "
+        f"Planner: {session.planner_model} | Recorder: {session.recorder_model} | Game: {session.game_model}"
+    )
     state = session.get_state()
     print(f"Loaded adventure '{args.adventure}' successfully.")
     print(f"Active Sticky Notes ({len(state['sticky_notes'])}):")
     for s in state["sticky_notes"]:
         print(f"  * {s.get('topic')}: {s.get('info')}")
+    for line in _format_game_snapshot_lines(state.get("game_snapshot")):
+        print(f"  {line}")
 
     # 1. Smoke test mode
     if args.smoke:
         action = args.action or "I power up the synthesizer console and check our navigation coordinates."
         print(f"\n[Smoke Test] Sending action: {action!r}\n")
+        session.text_provider_telemetry.drain_calls()
+        session.decision_provider_telemetry.drain_calls()
+        smoke_started = time.perf_counter()
         res = session.send_message(action)
+        smoke_s = time.perf_counter() - smoke_started
+        text_calls = session.text_provider_telemetry.drain_calls()
+        decision_calls = session.decision_provider_telemetry.drain_calls()
         if "error" in res:
             print(f"Smoke test failed: {res['error']}")
             session.cleanup()
@@ -2039,12 +2439,41 @@ def main() -> int:
                     print(f"  [{speaker} (thought)] ({text})")
                 else:
                     print(f"  [{speaker}] \"{text}\"")
+        if turn.get("game_narrative_brief") or turn.get("player_game_receipts") or turn.get("narratron_game_receipts"):
+            print("\n--- Game Pipeline ---")
+            if turn.get("game_narrative_brief"):
+                print(f"  [Brief] {turn['game_narrative_brief']}")
+            for receipt in turn.get("player_game_receipts") or []:
+                print(f"  [Player Receipt] {receipt}")
+            for receipt in turn.get("narratron_game_receipts") or []:
+                print(f"  [Narratron Receipt] {receipt}")
+        smoke_game_lines = _format_game_snapshot_lines(res["state"].get("game_snapshot"))
+        if smoke_game_lines:
+            print("\n--- Game State ---")
+            for line in smoke_game_lines:
+                print(f"  {line}")
         print(f"\n--- Tool Calls ({len(turn['tool_calls'])}) ---")
         for tc in turn["tool_calls"]:
             print(f"  [{tc['tool']}] -> {tc['result']}")
         print("\n--- Resulting Sticky Notes ---")
         for s in res["state"].get("sticky_notes", []):
             print(f"  [{s.get('topic')}] {s.get('info')}")
+        smoke_metrics: dict[str, Any] = {
+            "autoplay_decide_s": 0.0,
+            "turn_s": round(smoke_s, 3),
+            "total_s": round(smoke_s, 3),
+            "text_calls": text_calls,
+            "prompt_tokens": sum(int(call["prompt_tokens"]) for call in text_calls),
+            "cached_tokens": sum(int(call["cached_tokens"]) for call in text_calls),
+            "thought_tokens": sum(int(call["thought_tokens"]) for call in text_calls),
+            "output_tokens": sum(int(call["output_tokens"]) for call in text_calls),
+            "decision_calls": decision_calls,
+            "decision_input_tokens": sum(int(call["input_tokens"]) for call in decision_calls),
+            "decision_output_tokens": sum(int(call["output_tokens"]) for call in decision_calls),
+        }
+        print("\n--- Token & Latency Telemetry ---")
+        for line in _format_turn_metrics_lines(1, 1, smoke_metrics):
+            print(line)
         session.cleanup()
         return 0
 

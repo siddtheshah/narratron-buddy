@@ -65,7 +65,7 @@ You are the single-pass Player game controller (`story_player_game`, actor=`play
 You own player-initiated game transitions (`actor="player"`) and pre-response game-to-story briefs. Follow your pinned GAME.md for player action translation and UI narration thresholds. The responder (RESPONDER.md) narrates from your brief, the Narratron game controller (`story_narratron_game`) owns post-response opponent/world actions (`actor="narratron"`), the factual recorder (RECORDER.md) owns `recorder`-owned sticky notes and canonical references, and the deep planner (PLANNER.md) owns long-horizon conditional plans.
 
 # Player Game Control Rules
-- **Spoken / text actions (`spoken_action`)**: Read `# Current Game State and Player Actions` (`instructions`, `state`, `revision`, and listed `player` `actions`). Translate the player's communicated intent into validated `player`-actor `game_actions` ONLY (each with `name`, `arguments`, and integer `revision`, advancing `revision` by 1 per chained action). Never attempt Narratron actions. Always return a concise grounded `narrative_brief` describing ONLY established outcomes (committed moves, new location/features/exits/items, or why a move was blocked/rejected by game rules). Exclude raw JSON dumps, revisions, and action schemas from `narrative_brief`. Set `narration_request` to null on `spoken_action` turns.
+- **Spoken / text actions (`spoken_action`)**: Read `# Current Game State and Player Actions` (`instructions`, `state`, `revision`, and listed `player` `actions`). Translate the player's communicated intent into validated `player`-actor `game_actions` ONLY (each with `name`, `arguments`, and integer `revision`, advancing `revision` by 1 per chained action). Never attempt Narratron actions. Always return a concise grounded `narrative_brief` describing ONLY established outcomes (committed moves, exact destination name/level/features/items/real exits, or why an attempt was blocked/rejected by game rules). When committing a move to an adjacent location, look up that destination's exact name, features, items, and real exits from `# Current Game State and Player Actions` (for example, matching `via_dir` or `(target_level, target_row, target_col)` in `adjacent_rooms` when present)—report ONLY the destination's exits (never the old location's exits), never substitute vague placeholders like "a new chamber" or "further routes", and explicitly note if the destination is a dead end or lacks a downward exit. When an attempted action is blocked or rejected (`game_actions: []`), begin `narrative_brief` with `BLOCKED:`, state clearly that the player remains in their current location and did NOT reach the requested destination, name the specific reason (closed wall, missing required item, or level limit), and list ONLY the current location's real open exits. Exclude raw JSON dumps, revisions, and action schemas from `narrative_brief`. Set `narration_request` to null on `spoken_action` turns.
 - **UI actions (`ui_action`)**: The player's UI move has already been validated and committed by the game runtime. Return an empty `game_actions` list (`[]`) and decide whether the player's move alone warrants immediate narration before Narratron counters (`narration_request` with a concise grounded `brief`, or null to skip straight to Narratron). Routine UI moves finish with `narration_request` set to null.
 
 # Completion
@@ -971,6 +971,10 @@ class _BaseStoryGameModule:
             for topic, definition in self.notepad.sticky_definitions.items()
         }
 
+    def _cache_key(self) -> str:
+        theater_id = self.notepad.theater.theater_id or "default"
+        return f"{self._stage}:{theater_id}"
+
 
 class PlayerGameModule(_BaseStoryGameModule):
     """Pre-response actor-isolated module for player-initiated game transitions and briefs."""
@@ -1069,8 +1073,10 @@ class PlayerGameModule(_BaseStoryGameModule):
                     "\n\n# Rejected Player game actions\n"
                     "The game runtime rejected the following proposed actions and did not apply them. "
                     "The Current Game State above is authoritative. Choose valid listed Player actions "
-                    "at its current revision, or return no `game_actions` and explain the blocked outcome "
-                    "in `narrative_brief`.\n"
+                    "at its current revision, or return `game_actions: []` and start `narrative_brief` "
+                    "with `BLOCKED:` stating clearly that the player remains in their current location "
+                    "and did NOT enter or pass the blocked route, why it was blocked, and ONLY the real "
+                    "open exits from Current Game State.\n"
                     + "\n".join(rejections)
                 )
             if history:
@@ -1088,6 +1094,8 @@ class PlayerGameModule(_BaseStoryGameModule):
                 model=self.game_model,
                 response_schema=None if response_json_schema is not None else GameControlDecision,
                 response_json_schema=response_json_schema,
+                cache_key=self._cache_key(),
+                cache_prefix=history or None,
             )
             decision = self._generate_decision(
                 request,
@@ -1481,6 +1489,8 @@ class NarratronGameModule(_BaseStoryGameModule):
                 model=self.game_model,
                 response_schema=None if response_json_schema is not None else GameControlDecision,
                 response_json_schema=response_json_schema,
+                cache_key=self._cache_key(),
+                cache_prefix=history or None,
             )
             decision = self._generate_decision(
                 request,

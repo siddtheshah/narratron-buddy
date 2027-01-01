@@ -260,6 +260,31 @@ class TestStoryResponseModuleBehavior(unittest.TestCase):
         self.assertLess(prompt.index('I push the door.'), prompt.index(_NARRATION_STYLE_GUIDE))
         self.assertLess(prompt.index('# Application Dice Results'), prompt.index(_NARRATION_STYLE_GUIDE))
 
+    def test_game_brief_appears_after_player_action_and_dice_with_turn_one_cache_key(self) -> None:
+        self.provider.generate.return_value = TextResponseResult(
+            text='{"narration":"The wall is solid stone; you stay in Ash Ossuary."}',
+            provider='test',
+            model='test',
+        )
+        brief = 'BLOCKED: No downward exit exists here. You remain in Ash Ossuary.'
+        self.module._resolve_user_action(
+            'I descend the hidden stair.',
+            game_brief=brief,
+            publish=False,
+        )
+        request = self.provider.generate.call_args.args[0]
+        self.assertEqual(request.cache_key, 'responder:response_theater')
+        self.assertIsNone(request.cache_prefix)
+        prompt = request.prompt
+        self.assertIn('# Authoritative Game Outcome Brief', prompt)
+        self.assertIn('HARD GROUND TRUTH FROM THE GAME ENGINE', prompt)
+        self.assertIn(brief, prompt)
+        self.assertLess(prompt.index('# Player Action'), prompt.index('# Application Dice Results'))
+        self.assertLess(prompt.index('# Application Dice Results'), prompt.index('# Authoritative Game Outcome Brief'))
+        self.assertLess(prompt.index('# Authoritative Game Outcome Brief'), prompt.index(_NARRATION_STYLE_GUIDE))
+        helper_prompt = build_responder_turn_prompt('Location: Ash Ossuary', 'I descend.', game_brief=brief)
+        self.assertLess(helper_prompt.index('# Player Action'), helper_prompt.index('# Authoritative Game Outcome Brief'))
+
     def test_unused_provisional_roll_is_not_recorded_or_published(self) -> None:
         self.provider.generate.return_value = TextResponseResult(
             text='{"narration":"The door is already open.","dice_used":false}', provider='test', model='test',

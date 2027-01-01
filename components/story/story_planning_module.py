@@ -467,9 +467,7 @@ class StoryPlanningModule:
         continuation_notes: list[str] = []
 
         history_cache_prefix = history_prefix.rstrip() or None
-        planner_cache_key = (
-            f"planner:{self.theater_id or 'default'}" if history_cache_prefix is not None else None
-        )
+        planner_cache_key = f"planner:{self.theater_id or 'default'}"
         for depth_turn in range(1, self.planner_depth + 1):
             if should_interrupt is not None and should_interrupt():
                 logger.info(

@@ -26,6 +26,7 @@ from components.story.story_recording_journal import RecordingEvent, StoryRecord
 @pytest.fixture
 def pad(tmp_path: Path) -> Notepad:
     theater = Mock(spec=Theater)
+    theater.theater_id = "test-theater"
     theater.config.return_value = {"story_planning": {"adventure_mode": True, "enforce_structured": False}}
     theater.directory.return_value = tmp_path
     theater.read_planning_schema.return_value = {
@@ -524,5 +525,45 @@ def test_recorder_reference_updates_reconcile_to_existing_references(pad: Notepa
         assert chars[0].personality == "Gruff but generous"
         assert reference_manager._scene_descriptions["old_harbor"] == "Stone docks lit by lanterns"
         assert "the_old_harbor" not in reference_manager._scene_descriptions
+    finally:
+        journal.close()
+
+
+def test_recorder_prompt_includes_blocked_player_game_outcome_when_no_receipts_committed(
+    pad: Notepad, tmp_path: Path,
+) -> None:
+    journal = StoryRecordingJournal(tmp_path / "blocked.sqlite")
+    event = response("response-blocked")
+    journal.enqueue(event)
+    journal.save_game_control_decision(
+        event.event_id,
+        GameControlDecision(
+            game_actions=(),
+            narrative_brief="BLOCKED: No downward exit from Ash Ossuary. You remain in Ash Ossuary.",
+            reason="Move down rejected by game runtime.",
+        ),
+        stage="player_game",
+    )
+    text = Mock(spec=TextResponseProvider)
+    decisions = Mock(spec=DecisionProvider)
+    decisions.decide.return_value = DecisionResult(
+        provider="test",
+        model="test",
+        answers={"recorder_context_0": ChoiceAnswer(name="recorder_context_0", choice="none")},
+    )
+    text.generate.return_value = TextResponseResult(
+        text=RecorderDecision(updates=[], reference_updates=[]).model_dump_json(),
+        provider="test",
+        model="test",
+    )
+    recorder = StoryRecorderModule(pad, journal, providers=RecorderProviders(text, decisions))
+    try:
+        recorder.record(event)
+        request = text.generate.call_args.args[0]
+        assert request.cache_key == "recorder:test-theater"
+        assert "# Player Game Outcome (No Game Action Committed)" in request.prompt
+        assert '"committed_actions": 0' in request.prompt
+        assert "BLOCKED: No downward exit from Ash Ossuary." in request.prompt
+        assert "Move down rejected by game runtime." in request.prompt
     finally:
         journal.close()

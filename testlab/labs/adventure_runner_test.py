@@ -239,12 +239,16 @@ def test_runner_follows_app_story_models_and_respects_overrides(sample_adventure
             planner_model="plan-override",
             responder_model="resp-override",
             recorder_model="rec-override",
+            game_model="game-override",
         )
         try:
             assert session.agent.model.model == "agent-override"
             assert session.story_tool.response_module.responder_model == "resp-override"
             assert session.story_tool.planning_module.deep_planner_model == session.planner_model == "plan-override"
             assert session.story_tool.recorder_module.model == "rec-override"
+            assert session.story_tool.player_game_module.game_model == "game-override"
+            assert session.story_tool.narratron_game_module.game_model == "game-override"
+            assert session.game_model == "game-override"
             assert AutoPlayer(model="player-override").model == "player-override"
         finally:
             session.cleanup()
@@ -344,6 +348,8 @@ def sample_adventure(
     offline_lab_text_providers.model = "test"
     offline_lab_text_providers.generate.side_effect = generate
     decision_provider = MagicMock(spec=DecisionProvider)
+    decision_provider.id = "test"
+    decision_provider.display_name = "Test Decision Provider"
     decision_provider.model = "test"
     decision_provider.decide.side_effect = decide
     monkeypatch.setattr(
@@ -1311,3 +1317,194 @@ def test_adventure_session_does_not_import_object_registry(
         assert session.story_tool is not None
     finally:
         session.cleanup()
+
+
+def test_autoplay_captures_player_and_narratron_game_and_decision_tokens(
+    sample_adventure: Path, tmp_path: Path, offline_lab_text_providers: MagicMock,
+) -> None:
+    game_dir = sample_adventure / "game"
+    game_dir.mkdir()
+    (game_dir / "game.json").write_text(exchange_definition().model_dump_json(), encoding="utf-8")
+    (game_dir / "panel.html").write_text('<p data-panel-text="trades"></p>', encoding="utf-8")
+
+    def generate(request: TextResponseRequest) -> TextResponseResult:
+        usage = {
+            "prompt_token_count": 1200,
+            "cached_content_token_count": 200,
+            "thoughts_token_count": 50,
+            "candidates_token_count": 80,
+        }
+        if request.response_schema is PlannerDecision:
+            return TextResponseResult(
+                text='{"updates":[],"scratchpad":null}',
+                provider="test",
+                model="test-plan",
+                usage=usage,
+            )
+        if request.response_schema is RecorderDecision:
+            return TextResponseResult(
+                text='{"updates":[],"reference_updates":[]}',
+                provider="test",
+                model="test-rec",
+                usage=usage,
+            )
+        if request.response_schema is SceneReaction:
+            return TextResponseResult(
+                text='{"narration":"You lay down the crimson token and the Keeper replies."}',
+                provider="test",
+                model="test-resp",
+                usage=usage,
+            )
+        if request.cache_key is not None and request.cache_key.startswith("player_game:"):
+            return TextResponseResult(
+                text=GameControlDecision(
+                    game_actions=(GameAction(name="player_place", arguments={"item": "red"}, revision=0),),
+                    narrative_brief="The player placed the red stone on the tray.",
+                    reason="Spoken player placement.",
+                ).model_dump_json(),
+                provider="test",
+                model="test-game",
+                usage={
+                    "prompt_token_count": 2100,
+                    "cached_content_token_count": 0,
+                    "thoughts_token_count": 30,
+                    "candidates_token_count": 90,
+                },
+            )
+        if request.cache_key is not None and request.cache_key.startswith("narratron_game:"):
+            return TextResponseResult(
+                text=GameControlDecision(
+                    game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),),
+                    reason="Keeper counters with green.",
+                ).model_dump_json(),
+                provider="test",
+                model="test-game",
+                usage={
+                    "prompt_token_count": 1900,
+                    "cached_content_token_count": 0,
+                    "thoughts_token_count": 20,
+                    "candidates_token_count": 70,
+                },
+            )
+        raise AssertionError(f"Unexpected text request: cache_key={request.cache_key}")
+
+    def decide(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for question in request.questions:
+            if question.name in ("should_take_player_game_action", "should_take_narratron_game_action"):
+                answers[question.name] = PredicateAnswer(name=question.name, probability=0.95)
+            elif question.question_type == "predicate":
+                answers[question.name] = PredicateAnswer(name=question.name, probability=0.0)
+            else:
+                answers[question.name] = ChoiceAnswer(name=question.name, choice="none")
+        return DecisionResult(
+            answers=answers,
+            provider="test",
+            model="test-decision",
+            usage={"input_tokens": 300, "output_tokens": 12},
+        )
+
+    offline_lab_text_providers.generate.side_effect = generate
+    session = AdventureSession("synthetic-test-adventure")
+    session.decision_provider_telemetry._inner.decide.side_effect = decide
+
+    from collections.abc import AsyncIterator
+    from google.genai import types as genai_types
+
+    async def fake_run_async(
+        *,
+        user_id: str,
+        session_id: str,
+        new_message: genai_types.Content,
+    ) -> AsyncIterator[MagicMock]:
+        del user_id, session_id, new_message
+        session.process_user_action("I place the red stone on the tray.")
+        yield MagicMock(
+            is_final_response=lambda: True,
+            content=MagicMock(parts=[MagicMock(text="You place the red stone.")]),
+        )
+
+    mock_player = MagicMock(spec=AutoPlayer)
+    mock_player.model = "test-player"
+    mock_player.instructions = "Play the exchange"
+    mock_player.game_action = None
+    mock_player.decide_action.return_value = ("Place red.", "I place the red stone on the tray.")
+
+    log_json = tmp_path / "game_tokens.json"
+    try:
+        with patch.object(session.runner, "run_async", side_effect=fake_run_async):
+            summary = run_autoplay(
+                session=session,
+                max_turns=1,
+                player=mock_player,
+                log_path=log_json,
+            )
+        metrics = summary["summary_metrics"]
+        by_role = metrics["by_role"]
+        assert "player_game" in by_role
+        assert by_role["player_game"]["prompt_tokens"] == 2100
+        assert by_role["player_game"]["output_tokens"] == 90
+        assert "narratron_game" in by_role
+        assert by_role["narratron_game"]["prompt_tokens"] == 1900
+        assert by_role["narratron_game"]["output_tokens"] == 70
+        assert "responder" in by_role
+        assert "recorder" in by_role
+        assert "planner" in by_role
+        assert "other" not in by_role
+        decision_roles = metrics["decision_by_role"]
+        assert "player_game_decision" in decision_roles
+        assert "narratron_game_decision" in decision_roles
+        assert decision_roles["player_game_decision"]["input_tokens"] == 300
+        assert metrics["decision_calls"] >= 2
+
+        payload = json.loads(log_json.read_text(encoding="utf-8"))
+        turn_entry = payload["turns"][0]["turn"]
+        assert turn_entry["game_narrative_brief"] == "The player placed the red stone on the tray."
+        assert turn_entry["player_game_receipts"][0]["action"]["name"] == "player_place"
+        assert turn_entry["narratron_game_receipts"][0]["action"]["name"] == "narratron_place"
+    finally:
+        session.cleanup()
+
+
+def test_autoplayer_prompt_omits_headless_game_and_panel_html_blobs() -> None:
+    provider = MagicMock()
+    player = AutoPlayer(text_provider=provider)
+    headless_prompt = player._build_prompt(
+        session_state={
+            "game": {"revision": 1, "headless": True, "view": []},
+            "game_snapshot": {"revision": 1, "state": {"secret_journal_room": "Sanctum"}},
+        },
+        history=[],
+        turn_index=1,
+    )
+    assert "Visible Game Panel" not in headless_prompt
+    assert "Enabled Game Controls" not in headless_prompt
+    assert "secret_journal_room" not in headless_prompt
+
+    panel_prompt = player._build_prompt(
+        session_state={
+            "game": {
+                "revision": 2,
+                "panel_html": "<style>.huge { color: red; }</style>",
+                "panel_assets": {"board": "<svg/>"},
+                "view": [],
+            },
+        },
+        history=[],
+        turn_index=1,
+    )
+    assert "Visible Game Panel" in panel_prompt
+    assert '"revision": 2' in panel_prompt
+    assert "panel_html" not in panel_prompt
+    assert "panel_assets" not in panel_prompt
+
+
+def test_load_adventure_config_strips_avatar_from_theater_yaml(sample_adventure: Path) -> None:
+    theater_path = sample_adventure / "theater.yaml"
+    theater_path.write_text(
+        theater_path.read_text(encoding="utf-8")
+        + "\navatar:\n  enabled: true\n  package: some-missing-avatar\n",
+        encoding="utf-8",
+    )
+    config, _, _ = load_adventure_config("synthetic-test-adventure")
+    assert "avatar" not in config
