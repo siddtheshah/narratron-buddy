@@ -39,7 +39,7 @@ from game_engine.canvas_contract import CanvasAPI, CanvasSnapshot
 from game_engine.canvas_host import CanvasHost
 
 
-from testing.game_fixtures import counter_definition, make_game
+from testing.game_fixtures import counter_definition, exchange_definition, make_game
 
 
 @pytest.mark.parametrize("backend", ["python", "go"])
@@ -1076,3 +1076,218 @@ def test_headless_validation_rejects_invalid_combinations() -> None:
                 }],
             },
         })
+
+
+@pytest.mark.parametrize("backend", ["python", "go"])
+def test_story_snapshot_isolates_player_narratron_and_responder_audiences(
+    tmp_path: Path, backend: Literal["python", "go"],
+) -> None:
+    definition = GameDefinition.model_validate({
+        "version": 2,
+        "headless": True,
+        "instructions": "Explore the dungeon after initialization.",
+        "initial": {"initialized": False, "room": "threshold"},
+        "state_schema": {
+            "type": "object",
+            "required": ["initialized", "room"],
+            "additionalProperties": False,
+            "properties": {
+                "initialized": {"type": "boolean"},
+                "room": {"type": "string"},
+            },
+        },
+        "transitions": {
+            "init_map": {
+                "actor": "narratron",
+                "description": "Initialize dungeon state.",
+                "available": "!state.initialized",
+                "parameters": {"type": "object", "additionalProperties": False},
+                "guard": "!state.initialized",
+                "result": '{"initialized": true, "room": state.room}',
+            },
+            "move": {
+                "actor": "player",
+                "description": "Move to another chamber.",
+                "available": "state.initialized",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"dest": {"type": "string"}},
+                    "required": ["dest"],
+                    "additionalProperties": False,
+                },
+                "guard": "state.initialized",
+                "result": '{"initialized": state.initialized, "room": action.dest}',
+            },
+            "seal_room": {
+                "actor": "narratron",
+                "description": "Seal a chamber exit.",
+                "available": "state.initialized",
+                "parameters": {"type": "object", "additionalProperties": False},
+                "guard": "state.initialized",
+                "result": '{"initialized": state.initialized, "room": state.room}',
+            },
+        },
+    })
+    game = make_game(tmp_path / f"snapshot-{backend}", definition, backend=backend)
+    assert game.error == ""
+
+    # Before init_map: player has no available actions; narratron sees only init_map.
+    player_before = game.story_snapshot("player")
+    narratron_before = game.story_snapshot("narratron")
+    responder_before = game.story_snapshot("responder")
+    assert player_before is not None and narratron_before is not None and responder_before is not None
+    assert player_before["actions"] == {}
+    assert player_before["instructions"] == "Explore the dungeon after initialization."
+    assert set(narratron_before["actions"]) == {"init_map"}
+    assert "actions" not in responder_before
+    assert "instructions" not in responder_before
+
+    # After init_map: player sees ONLY move; narratron sees ONLY seal_room.
+    game.act(GameAction(name="init_map", arguments={}, revision=0), actor="narratron")
+    player_after = game.story_snapshot("player")
+    narratron_after = game.story_snapshot("narratron")
+    assert player_after is not None and narratron_after is not None
+    assert set(player_after["actions"]) == {"move"}
+    assert "seal_room" not in player_after["actions"]
+    assert "init_map" not in player_after["actions"]
+    assert set(narratron_after["actions"]) == {"seal_room"}
+    assert "move" not in narratron_after["actions"]
+
+
+@pytest.mark.parametrize("backend", ["python", "go"])
+def test_commit_story_action_supports_player_actor_without_triggering_ui_callback(
+    tmp_path: Path, backend: Literal["python", "go"],
+) -> None:
+    game = make_game(tmp_path / f"player-commit-{backend}", exchange_definition(), backend=backend)
+    callback = Mock()
+    game.on_player_action = callback
+
+    action = GameAction(name="player_place", arguments={"item": "red"}, revision=0)
+    receipt = game.commit_story_action(action, "turn-1:recording:player:0", actor="player")
+    assert game.revision == 1
+    assert game.state["player_offer"] == ["red"]
+    callback.assert_not_called()
+    assert game.pending_story_actions() == []
+    assert receipt["revision"] == 1
+    assert "narratron_place" not in receipt.get("actions", {})
+    assert "player_place" in receipt.get("actions", {})
+
+    # Idempotent replay returns exact receipt; conflicting content fails loudly.
+    assert game.commit_story_action(action, "turn-1:recording:player:0", actor="player") == receipt
+    assert game.revision == 1
+    with pytest.raises(ValueError, match="different content"):
+        game.commit_story_action(
+            GameAction(name="player_place", arguments={"item": "blue"}, revision=0),
+            "turn-1:recording:player:0",
+            actor="player",
+        )
+
+    # Cross-actor enforcement rejects mismatched actors with zero state change.
+    with pytest.raises(ValueError, match="This actor cannot take that game action"):
+        game.commit_story_action(
+            GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),
+            "turn-1:recording:player:1",
+            actor="player",
+        )
+    with pytest.raises(ValueError, match="This actor cannot take that game action"):
+        game.commit_story_action(
+            GameAction(name="player_place", arguments={"item": "blue"}, revision=1),
+            "turn-1:recording:narratron:1",
+            actor="narratron",
+        )
+    assert game.revision == 1
+
+
+@pytest.mark.parametrize("backend", ["python", "go"])
+def test_bootstrap_action_initializes_once_and_persists_across_restarts(
+    tmp_path: Path, backend: Literal["python", "go"],
+) -> None:
+    definition = GameDefinition.model_validate({
+        "version": 2,
+        "headless": True,
+        "bootstrap_action": "init_dungeon",
+        "initial": {"initialized": False, "seed": 0},
+        "state_schema": {
+            "type": "object",
+            "required": ["initialized", "seed"],
+            "additionalProperties": False,
+            "properties": {
+                "initialized": {"type": "boolean"},
+                "seed": {"type": "integer", "minimum": 0, "maximum": 100},
+            },
+        },
+        "transitions": {
+            "init_dungeon": {
+                "actor": "narratron",
+                "description": "Randomize dungeon seed once before Turn 1.",
+                "available": "!state.initialized",
+                "parameters": {"type": "object", "additionalProperties": False},
+                "guard": "!state.initialized",
+                "result": '{"initialized": true, "seed": random_int(1, 100)}',
+            },
+        },
+    })
+    path = tmp_path / f"bootstrap-{backend}"
+    game = make_game(path, definition, backend=backend)
+    callback = Mock()
+    game.on_player_action = callback
+    assert game.revision == 0
+    assert game.state["initialized"] is False
+
+    receipt = game.bootstrap_if_needed()
+    assert receipt is not None
+    assert game.revision == 1
+    assert game.state["initialized"] is True
+    assert type(game.state["seed"]) is int and 1 <= game.state["seed"] <= 100
+    callback.assert_not_called()
+    assert game.pending_story_actions() == []
+
+    # Second call is a no-op.
+    seed_after_first = game.state["seed"]
+    assert game.bootstrap_if_needed() is None
+    assert game.revision == 1
+    assert game.state["seed"] == seed_after_first
+
+    # Reloaded save preserves initialized state and does not re-bootstrap.
+    saved = game.serialize()["game_state"]
+    restored = make_game(path, definition, backend=backend)
+    restored.load(saved)
+    assert restored.bootstrap_if_needed() is None
+    assert restored.revision == 1
+    assert restored.state == game.state
+
+
+def test_bootstrap_action_validation_rejects_invalid_targets(tmp_path: Path) -> None:
+    base: dict[str, JsonValue] = {
+        "version": 2,
+        "headless": True,
+        "initial": {"ready": False},
+        "state_schema": {
+            "type": "object",
+            "required": ["ready"],
+            "additionalProperties": False,
+            "properties": {"ready": {"type": "boolean"}},
+        },
+        "transitions": {
+            "player_init": {
+                "actor": "player",
+                "parameters": {"type": "object", "additionalProperties": False},
+                "result": '{"ready": true}',
+            },
+            "param_init": {
+                "actor": "narratron",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"note": {"type": "string"}},
+                    "required": ["note"],
+                    "additionalProperties": False,
+                },
+                "result": '{"ready": true}',
+            },
+        },
+    }
+    for bad_target in ("missing_action", "player_init", "param_init"):
+        definition = GameDefinition.model_validate({**base, "bootstrap_action": bad_target})
+        game = make_game(tmp_path / bad_target, definition, backend="python")
+        assert game.program is None
+        assert game.error != ""

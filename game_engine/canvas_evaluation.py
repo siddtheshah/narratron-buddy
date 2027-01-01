@@ -34,6 +34,7 @@ class CanvasEvaluation(GameModel):
     view: list[JsonValue]
     model_state: JsonValue
     actions: dict[str, JsonValue]
+    player_actions: dict[str, JsonValue] = Field(default_factory=dict)
     shortcuts: list[ResolvedShortcut] = Field(default_factory=list)
     canvas_effects: list[JsonValue] = Field(default_factory=list)
 
@@ -77,6 +78,8 @@ def check_evaluation_limits(evaluation: CanvasEvaluation, svg_expanded_bytes: in
         raise ValueError("Rendered view and keyboard shortcuts exceed their size budget.")
     if len(json.dumps(evaluation.actions, ensure_ascii=False).encode("utf-8")) > MAX_VALUE_BYTES:
         raise ValueError("Model-facing game actions exceed their size budget.")
+    if len(json.dumps(evaluation.player_actions, ensure_ascii=False).encode("utf-8")) > MAX_VALUE_BYTES:
+        raise ValueError("Model-facing player game actions exceed their size budget.")
 
 
 class CanvasEvaluator:
@@ -106,11 +109,14 @@ class CanvasEvaluator:
         execution.budget.nodes = 0
         svg_start = execution.svg_expanded_bytes
         view = execution.render_presentation(view_context)
-        model_state, actions = execution.model_context(
+        model_state, actions, player_actions = execution.model_context(
             context, CanvasSnapshot.model_validate(observation_context(snapshot)),
         )
         shortcuts = resolve_shortcuts(execution, view_context)
-        evaluation = CanvasEvaluation(state=state, view=view, model_state=model_state, actions=actions, shortcuts=shortcuts)
+        evaluation = CanvasEvaluation(
+            state=state, view=view, model_state=model_state,
+            actions=actions, player_actions=player_actions, shortcuts=shortcuts,
+        )
         check_evaluation_limits(evaluation, execution.svg_expanded_bytes - svg_start)
         return evaluation
 
@@ -190,7 +196,8 @@ class CanvasEvaluator:
         assert api is not None
         effects = commands_json(validate_effects(response.canvas_effects, api, snapshot))
         evaluation = CanvasEvaluation(
-            state=response.state, view=view, model_state=response.model_state, actions=response.actions,
+            state=response.state, view=view, model_state=response.model_state,
+            actions=response.actions, player_actions=response.player_actions,
             shortcuts=[ResolvedShortcut.model_validate(entry) for entry in response.shortcuts], canvas_effects=effects,
         )
         for shortcut in evaluation.shortcuts:

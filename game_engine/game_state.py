@@ -105,6 +105,7 @@ class GameState:
         self._active_username = ""
         self._model_state: JsonValue = {}
         self._narratron_actions: dict[str, JsonValue] = {}
+        self._player_actions: dict[str, JsonValue] = {}
         self._story_commits: dict[str, StoryGameCommit] = {}
         self._serialized_snapshot: SavedGame | None = None
         self._serialized_payload: dict[str, JsonValue] = {}
@@ -173,6 +174,7 @@ class GameState:
             self._view = json.loads(json.dumps(self.program.initial_view))
             self._model_state = json.loads(json.dumps(self.program.initial_model_state))
             self._narratron_actions = json.loads(json.dumps(self.program.initial_narratron_actions))
+            self._player_actions = json.loads(json.dumps(self.program.initial_player_actions))
             logger.debug(
                 "[GameState] Loaded game package from %s (definition_hash=%s, revision=%d, initial_state=%s)",
                 path,
@@ -214,7 +216,9 @@ class GameState:
             snapshot = self._canvas_host.canvas_observation()
             with self._canvas_engine() as evaluator:
                 prepared = evaluator.prepare(state, snapshot, username=effective_username)
-            self._view, self._model_state, self._narratron_actions = prepared.view, prepared.model_state, prepared.actions
+            self._view, self._model_state, self._narratron_actions, self._player_actions = (
+                prepared.view, prepared.model_state, prepared.actions, prepared.player_actions,
+            )
             self._view_username = effective_username
             self._canvas_revision = snapshot.revision
             self._shortcuts = prepared.shortcuts
@@ -233,6 +237,7 @@ class GameState:
             self._view_username = effective_username
             self._model_state = prepared.model_state
             self._narratron_actions = prepared.actions
+            self._player_actions = prepared.player_actions
             logger.debug(
                 "[GameState] Prepared state successfully (nodes=%d, actions=%s)",
                 len(view),
@@ -256,11 +261,12 @@ class GameState:
         view = execution.render_presentation(context)
         if len(json.dumps(view).encode("utf-8")) - execution.svg_expanded_bytes > MAX_VALUE_BYTES:
             raise ValueError("Rendered view exceeds its size budget.")
-        model_state, actions = execution.model_context(context)
+        model_state, actions, player_actions = execution.model_context(context)
         self._view = view
         self._view_username = effective_username
         self._model_state = model_state
         self._narratron_actions = actions
+        self._player_actions = player_actions
         logger.debug(
             "[GameState] Prepared state successfully (nodes=%d, actions=%s)",
             len(view),
@@ -278,8 +284,8 @@ class GameState:
             return
         with self._lock:
             logger.debug("[GameState] Loading saved game (current_revision=%d)", self.revision)
-            previous_view, previous_view_username, previous_model_state, previous_actions = (
-                self._view, self._view_username, self._model_state, self._narratron_actions,
+            previous_view, previous_view_username, previous_model_state, previous_actions, previous_player_actions = (
+                self._view, self._view_username, self._model_state, self._narratron_actions, self._player_actions,
             )
             try:
                 # Inspect the hash before parsing the version-specific saved payload.
@@ -308,6 +314,7 @@ class GameState:
                 self._view_username = previous_view_username
                 self._model_state = previous_model_state
                 self._narratron_actions = previous_actions
+                self._player_actions = previous_player_actions
                 self.error = "Saved game could not be loaded; the current game state was retained."
                 logger.exception("Saved game failed to load")
 
@@ -365,7 +372,13 @@ class GameState:
                     commit.pending = True
                     raise
 
-    def commit_story_action(self, action: GameAction, event_id: str) -> dict[str, JsonValue]:
+    def commit_story_action(
+        self,
+        action: GameAction,
+        event_id: str,
+        *,
+        actor: Literal["player", "narratron"] = "narratron",
+    ) -> dict[str, JsonValue]:
         """Idempotently commit and return the receipt captured at the commit boundary."""
         with self._lock:
             existing = self._story_commits.get(event_id)
@@ -373,8 +386,30 @@ class GameState:
                 if existing.action != action:
                     raise ValueError("Game action identity reused with different content.")
                 return json.loads(json.dumps(existing.receipt))
-            self.act(action, actor="narratron", story_event_id=event_id)
+            self.act(action, actor=actor, story_event_id=event_id)
             return json.loads(json.dumps(self._story_commits[event_id].receipt))
+
+    def bootstrap_if_needed(self) -> dict[str, JsonValue] | None:
+        """Execute a package's declared bootstrap_action once before Turn 1."""
+        with self._lock:
+            if self.program is None:
+                return None
+            bootstrap_name = self.program.definition.bootstrap_action
+            if bootstrap_name is None:
+                return None
+            event_id = f"bootstrap:{self.definition_hash}"
+            if event_id in self._story_commits:
+                return None
+            if bootstrap_name not in self._narratron_actions:
+                return None
+            action = GameAction(name=bootstrap_name, arguments={}, revision=self.revision)
+            logger.info(
+                "[GameState] Running bootstrap_action '%s' at revision=%d (event_id=%s)",
+                bootstrap_name,
+                self.revision,
+                event_id,
+            )
+            return self.commit_story_action(action, event_id, actor="narratron")
 
     def payload(self, username: str = "") -> dict[str, JsonValue] | None:
         with self._lock:
@@ -439,8 +474,10 @@ class GameState:
                 payload["state"] = self.state
             return json.loads(json.dumps(payload))
 
-    def story_snapshot(self, audience: Literal["responder", "narratron"]) -> dict[str, JsonValue] | None:
-        """Give the responder facts and the planner its package-owned instructions."""
+    def story_snapshot(
+        self, audience: Literal["responder", "player", "narratron"],
+    ) -> dict[str, JsonValue] | None:
+        """Give each story role its scoped game facts, instructions, and available actions."""
         with self._lock:
             if self.program is None:
                 logger.debug("[GameState] Story snapshot requested for audience '%s' but no program is loaded", audience)
@@ -450,6 +487,9 @@ class GameState:
             if audience == "narratron":
                 snapshot["instructions"] = self.program.definition.instructions
                 snapshot["actions"] = self._narratron_actions
+            elif audience == "player":
+                snapshot["instructions"] = self.program.definition.instructions
+                snapshot["actions"] = self._player_actions
             return json.loads(json.dumps(snapshot))
 
     def report_error(self, message: str) -> None:
@@ -561,6 +601,7 @@ class GameState:
         self._view_username = username
         self._model_state = proposal.model_state
         self._narratron_actions = proposal.actions
+        self._player_actions = proposal.player_actions
         logger.debug(
             "[GameState] Prepared state successfully (nodes=%d, actions=%s)",
             len(view),
@@ -661,9 +702,10 @@ class GameState:
                 self.revision,
                 action.arguments,
             )
-            previous, previous_view, previous_view_username, previous_active_username, previous_model_state, previous_actions, revision = (
-                self.state, self._view, self._view_username, self._active_username, self._model_state, self._narratron_actions, self.revision
+            previous, previous_view, previous_view_username, previous_active_username, previous_model_state, previous_actions, previous_player_actions, revision = (
+                self.state, self._view, self._view_username, self._active_username, self._model_state, self._narratron_actions, self._player_actions, self.revision
             )
+            is_story_commit = bool(story_event_id)
             event_id = story_event_id or f"player:{self.definition_hash}:{action.revision}"
 
             previous_canvas_revision = self._canvas_revision
@@ -698,7 +740,9 @@ class GameState:
                                 raise InvalidGameInput(str(exc)) from exc
                             prepared = evaluator.prepare(proposal.state, staged, username=effective_username)
                         self.state = prepared.state
-                        self._view, self._model_state, self._narratron_actions = prepared.view, prepared.model_state, prepared.actions
+                        self._view, self._model_state, self._narratron_actions, self._player_actions = (
+                            prepared.view, prepared.model_state, prepared.actions, prepared.player_actions,
+                        )
                         self._view_username = effective_username
                         self._canvas_revision = staged.revision
                         self._shortcuts = prepared.shortcuts
@@ -709,12 +753,15 @@ class GameState:
                             self._apply_step(step, actor, exploratory=True)
                         self._apply_step(GameStep(name=action.name, arguments=action.arguments), actor)
                     self.revision += 1
-                    snapshot = self.story_snapshot("narratron")
+                    snapshot_audience: Literal["player", "narratron"] = (
+                        "player" if is_story_commit and actor != "narratron" else "narratron"
+                    )
+                    snapshot = self.story_snapshot(snapshot_audience)
                     assert snapshot is not None
                     snapshot["story_event_id"] = event_id
                     self._story_commits[event_id] = StoryGameCommit(
                         action=action, receipt=snapshot,
-                        pending=actor in ("player", "contributor") and transition.triggering,
+                        pending=(not is_story_commit) and actor in ("player", "contributor") and transition.triggering,
                     )
                     self._persist()
                 logger.debug(
@@ -727,8 +774,8 @@ class GameState:
                 self._canvas_revision = previous_canvas_revision
                 self._shortcuts = previous_shortcuts
                 self._story_commits.pop(event_id, None)
-                self.state, self._view, self._view_username, self._active_username, self._model_state, self._narratron_actions, self.revision = (
-                    previous, previous_view, previous_view_username, previous_active_username, previous_model_state, previous_actions, revision
+                self.state, self._view, self._view_username, self._active_username, self._model_state, self._narratron_actions, self._player_actions, self.revision = (
+                    previous, previous_view, previous_view_username, previous_active_username, previous_model_state, previous_actions, previous_player_actions, revision
                 )
                 logger.exception("Game action failed: %s", action.name)
                 if type(exc) is GameWorkBudgetExceeded:
@@ -746,7 +793,11 @@ class GameState:
                 raise ValueError(message) from exc
             self.error = ""
             self._notify_safely()
-            callback = self.on_player_action if actor in ("player", "contributor") and transition.triggering else None
+            callback = (
+                self.on_player_action
+                if (not is_story_commit) and actor in ("player", "contributor") and transition.triggering
+                else None
+            )
             result = self.payload(username=effective_username)
         # Story intake may acquire journal/note locks. Never invoke it while
         # holding the game lock: story stages can also read or mutate the game.

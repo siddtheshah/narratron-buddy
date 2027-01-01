@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 
 
 DEFAULT_HISTORY_EVENT_LIMIT = 20
-StoryHistoryRole = Literal["responder", "game", "recorder", "planner"]
+GameStage = Literal["player_game", "narratron_game"]
+StoryHistoryRole = Literal["responder", "game", "player_game", "narratron_game", "recorder", "planner"]
 HistoryKind = Literal["player_action", "game_action", "story_output", "lore_read"]
 RecordingKind = Literal["completed_response", "committed_game_action", "player_action", "story_output", "lore_read"]
 HISTORY_KINDS: dict[RecordingKind, HistoryKind] = {
@@ -57,13 +58,20 @@ class StoryHistoryEvent(BaseModel):
         if self.kind == "lore_read":
             read = LoreReadRecord.model_validate({"event_id": self.event_id, **payload})
             private = PurePosixPath(read.document).name.casefold() in {"responder.md", "game.md", "recorder.md", "planner.md"}
-            if private and read.reader != role:
+            effective_role = "game" if role in ("player_game", "narratron_game") else role
+            if private and read.reader != effective_role:
                 return None
         if self.kind == "game_action":
+            if role == "player_game" and payload.get("actor") == "narratron":
+                return None
             action_fields = TypeAdapter(dict[str, JsonValue]).validate_python(payload.get("action", {}))
             payload = {**payload, "action_name": action_fields.get("name", ""), "narrative_brief": self.narrative_brief}
             if role == "responder":
                 payload = {key: payload[key] for key in ("actor", "action_name", "narrative_brief") if key in payload}
+            elif role in ("player_game", "narratron_game"):
+                receipt = payload.get("receipt")
+                if type(receipt) is dict and "actions" in receipt:
+                    payload = {**payload, "receipt": {k: v for k, v in receipt.items() if k != "actions"}}
         return {
             "event_id": self.event_id, "action_id": self.action_id, "kind": self.kind,
             "source_event_ids": list(self.source_event_ids), "payload": payload,
@@ -174,11 +182,38 @@ class StoryRecordingJournal:
             )
             self._connection.execute(
                 """CREATE TABLE IF NOT EXISTS game_control_decisions (
-                    parent_event_id TEXT PRIMARY KEY,
+                    parent_event_id TEXT NOT NULL,
+                    stage TEXT NOT NULL,
                     decision_json TEXT NOT NULL,
-                    completed INTEGER NOT NULL DEFAULT 0
+                    completed INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (parent_event_id, stage)
                 )"""
             )
+            columns = {
+                row[1]
+                for row in self._connection.execute(
+                    "PRAGMA table_info(game_control_decisions)"
+                ).fetchall()
+            }
+            if "stage" not in columns:
+                self._connection.execute(
+                    "ALTER TABLE game_control_decisions RENAME TO game_control_decisions_legacy"
+                )
+                self._connection.execute(
+                    """CREATE TABLE game_control_decisions (
+                        parent_event_id TEXT NOT NULL,
+                        stage TEXT NOT NULL,
+                        decision_json TEXT NOT NULL,
+                        completed INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY (parent_event_id, stage)
+                    )"""
+                )
+                self._connection.execute(
+                    """INSERT INTO game_control_decisions (parent_event_id, stage, decision_json, completed)
+                       SELECT parent_event_id, 'narratron_game', decision_json, completed
+                       FROM game_control_decisions_legacy"""
+                )
+                self._connection.execute("DROP TABLE game_control_decisions_legacy")
             self._connection.execute(
                 """CREATE TABLE IF NOT EXISTS recorder_decisions (
                     event_id TEXT PRIMARY KEY,
@@ -371,22 +406,70 @@ class StoryRecordingJournal:
         return None if row is None else RecordedNotes.model_validate_json(row[0]).snapshot()
 
     def commit(self, event_id: str, snapshot: NoteSnapshot) -> None:
-        """Commit only the oldest pending event; a no-change event still advances progress."""
+        """Commit the oldest pending event (or a turn whose only preceding pending rows are its own child receipts)."""
         encoded = RecordedNotes.from_snapshot(snapshot).model_dump_json()
         with self._lock, self._connection:
             # Acquire the write lock before reading progress, including across connections.
             self._connection.execute("BEGIN IMMEDIATE")
-            row = self._connection.execute(
-                """SELECT event_id FROM recording_events
-                   WHERE recording_required = 1 AND recorded_revision IS NULL ORDER BY position LIMIT 1"""
+            target = self._connection.execute(
+                """SELECT position FROM recording_events
+                   WHERE event_id = ? AND recording_required = 1 AND recorded_revision IS NULL""",
+                (event_id,),
             ).fetchone()
-            if row is None or row[0] != event_id:
+            if target is None:
+                oldest = self._connection.execute(
+                    """SELECT event_id FROM recording_events
+                       WHERE recording_required = 1 AND recorded_revision IS NULL ORDER BY position LIMIT 1"""
+                ).fetchone()
                 logger.error(
                     "[StoryRecordingJournal] Cannot commit %s: oldest pending event is %s",
                     event_id,
-                    row[0] if row is not None else None,
+                    oldest[0] if oldest is not None else None,
                 )
                 raise ValueError("Recording must commit the oldest pending event.")
+            target_position = target[0]
+            parent_row = self._connection.execute(
+                """SELECT p.position
+                   FROM game_control_receipts r
+                   JOIN recording_events p ON p.event_id = r.parent_event_id
+                   WHERE r.event_id = ? AND p.recorded_revision IS NOT NULL
+                   LIMIT 1""",
+                (event_id,),
+            ).fetchone()
+            blocker_position = (
+                min(target_position, parent_row[0])
+                if parent_row is not None
+                else target_position
+            )
+            blocker = self._connection.execute(
+                """SELECT e.event_id
+                   FROM recording_events e
+                   LEFT JOIN game_control_receipts r
+                     ON r.event_id = e.event_id AND r.parent_event_id = ?
+                   WHERE e.recording_required = 1
+                     AND e.recorded_revision IS NULL
+                     AND e.position < ?
+                     AND r.event_id IS NULL
+                   ORDER BY e.position
+                   LIMIT 1""",
+                (event_id, blocker_position),
+            ).fetchone()
+            if blocker is not None:
+                logger.error(
+                    "[StoryRecordingJournal] Cannot commit %s: oldest pending event is %s",
+                    event_id,
+                    blocker[0],
+                )
+                raise ValueError("Recording must commit the oldest pending event.")
+            child_rows = self._connection.execute(
+                """SELECT e.event_id
+                   FROM recording_events e
+                   JOIN game_control_receipts r
+                     ON r.event_id = e.event_id AND r.parent_event_id = ?
+                   WHERE e.recording_required = 1
+                     AND e.recorded_revision IS NULL""",
+                (event_id,),
+            ).fetchall()
             self._connection.execute(
                 """INSERT INTO recorded_notes (singleton, snapshot_json) VALUES (1, ?)
                    ON CONFLICT(singleton) DO UPDATE SET snapshot_json = excluded.snapshot_json""",
@@ -396,10 +479,16 @@ class StoryRecordingJournal:
                 "UPDATE recording_events SET recorded_revision = ? WHERE event_id = ?",
                 (snapshot.revision, event_id),
             )
+            for (child_id,) in child_rows:
+                self._connection.execute(
+                    "UPDATE recording_events SET recorded_revision = ? WHERE event_id = ?",
+                    (snapshot.revision, child_id),
+                )
         logger.debug(
-            "[StoryRecordingJournal] Committed event %s at notepad revision=%d",
+            "[StoryRecordingJournal] Committed event %s at notepad revision=%d (children=%d)",
             event_id,
             snapshot.revision,
+            len(child_rows),
         )
 
     @staticmethod
@@ -411,14 +500,24 @@ class StoryRecordingJournal:
             kind="committed_game_action",
             source_revision=receipt.source_revision,
             payload={
-                "actor": "narratron",
+                "actor": receipt.actor,
                 "action": receipt.action.model_dump(mode="json"),
                 "receipt": receipt.receipt,
             },
         )
 
-    def record_narratron_receipt(self, receipt: CommittedGameReceipt) -> RecordingEvent:
-        """Persist a committed Narratron game receipt and enqueue its note projection."""
+    def record_game_receipt(
+        self,
+        receipt: CommittedGameReceipt,
+        *,
+        stage: GameStage | None = None,
+    ) -> RecordingEvent:
+        """Persist a committed player or Narratron game receipt and enqueue its note projection."""
+        resolved_stage: GameStage = (
+            stage
+            if stage is not None
+            else ("player_game" if receipt.actor == "player" else "narratron_game")
+        )
         event = self.receipt_recording_event(receipt)
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
@@ -438,20 +537,23 @@ class StoryRecordingJournal:
                         "Game receipt revision was reused with different content."
                     )
                 logger.debug(
-                    "[StoryRecordingJournal] Reusing Narratron receipt %s (rev=%d) for parent %s",
+                    "[StoryRecordingJournal] Reusing %s receipt %s (rev=%d) for parent %s",
+                    receipt.actor,
                     receipt.event_id,
                     receipt.action.revision,
                     receipt.parent_event_id,
                 )
                 return event
             decision_row = self._connection.execute(
-                "SELECT 1 FROM game_control_decisions WHERE parent_event_id = ?",
-                (receipt.parent_event_id,),
+                "SELECT 1 FROM game_control_decisions WHERE parent_event_id = ? AND stage = ?",
+                (receipt.parent_event_id, resolved_stage),
             ).fetchone()
             if decision_row is not None:
                 logger.error(
-                    "[StoryRecordingJournal] Rejected Narratron receipt %s: decision already finalized for parent %s",
+                    "[StoryRecordingJournal] Rejected %s receipt %s: stage %s already finalized for parent %s",
+                    receipt.actor,
                     receipt.event_id,
+                    resolved_stage,
                     receipt.parent_event_id,
                 )
                 raise ValueError(
@@ -487,16 +589,34 @@ class StoryRecordingJournal:
                 (event.event_id, event.model_dump_json()),
             )
         logger.debug(
-            "[StoryRecordingJournal] Recorded Narratron receipt %s (action=%s, game_rev=%d, parent=%s)",
+            "[StoryRecordingJournal] Recorded %s receipt %s (action=%s, game_rev=%d, parent=%s, stage=%s)",
+            receipt.actor,
             receipt.event_id,
             receipt.action.name,
             receipt.action.revision,
             receipt.parent_event_id,
+            resolved_stage,
         )
         return event
 
-    def narratron_receipt_for_revision(
-        self, parent_event_id: str, game_revision: int
+    def record_player_receipt(self, receipt: CommittedGameReceipt) -> RecordingEvent:
+        """Persist a committed Player game receipt under the player_game stage."""
+        if receipt.actor != "player":
+            raise ValueError("Player receipt requires actor='player'.")
+        return self.record_game_receipt(receipt, stage="player_game")
+
+    def record_narratron_receipt(self, receipt: CommittedGameReceipt) -> RecordingEvent:
+        """Persist a committed Narratron game receipt under the narratron_game stage."""
+        if receipt.actor != "narratron":
+            raise ValueError("Narratron receipt requires actor='narratron'.")
+        return self.record_game_receipt(receipt, stage="narratron_game")
+
+    def game_receipt_for_revision(
+        self,
+        parent_event_id: str,
+        game_revision: int,
+        *,
+        actor: Literal["player", "narratron"] | None = None,
     ) -> CommittedGameReceipt | None:
         with self._lock:
             row = self._connection.execute(
@@ -504,30 +624,64 @@ class StoryRecordingJournal:
                    WHERE parent_event_id = ? AND game_revision = ?""",
                 (parent_event_id, game_revision),
             ).fetchone()
-        return None if row is None else CommittedGameReceipt.model_validate_json(row[0])
+        if row is None:
+            return None
+        receipt = CommittedGameReceipt.model_validate_json(row[0])
+        if actor is not None and receipt.actor != actor:
+            return None
+        return receipt
 
-    def narratron_receipts(self, parent_event_id: str) -> list[CommittedGameReceipt]:
+    def player_receipt_for_revision(
+        self, parent_event_id: str, game_revision: int
+    ) -> CommittedGameReceipt | None:
+        return self.game_receipt_for_revision(parent_event_id, game_revision, actor="player")
+
+    def narratron_receipt_for_revision(
+        self, parent_event_id: str, game_revision: int
+    ) -> CommittedGameReceipt | None:
+        return self.game_receipt_for_revision(parent_event_id, game_revision, actor="narratron")
+
+    def game_receipts(
+        self,
+        parent_event_id: str,
+        *,
+        actor: Literal["player", "narratron"] | None = None,
+    ) -> list[CommittedGameReceipt]:
         with self._lock:
             rows = self._connection.execute(
                 """SELECT receipt_json FROM game_control_receipts
                    WHERE parent_event_id = ? ORDER BY position""",
                 (parent_event_id,),
             ).fetchall()
-        return [CommittedGameReceipt.model_validate_json(row[0]) for row in rows]
+        receipts = [CommittedGameReceipt.model_validate_json(row[0]) for row in rows]
+        if actor is not None:
+            return [receipt for receipt in receipts if receipt.actor == actor]
+        return receipts
+
+    def player_receipts(self, parent_event_id: str) -> list[CommittedGameReceipt]:
+        return self.game_receipts(parent_event_id, actor="player")
+
+    def narratron_receipts(self, parent_event_id: str) -> list[CommittedGameReceipt]:
+        return self.game_receipts(parent_event_id, actor="narratron")
 
     def save_game_control_decision(
-        self, parent_event_id: str, decision: GameControlDecision
+        self,
+        parent_event_id: str,
+        decision: GameControlDecision,
+        *,
+        stage: GameStage = "narratron_game",
     ) -> None:
         with self._lock, self._connection:
             row = self._connection.execute(
-                "SELECT decision_json FROM game_control_decisions WHERE parent_event_id = ?",
-                (parent_event_id,),
+                "SELECT decision_json FROM game_control_decisions WHERE parent_event_id = ? AND stage = ?",
+                (parent_event_id, stage),
             ).fetchone()
             if row is not None:
                 if GameControlDecision.model_validate_json(row[0]) != decision:
                     logger.error(
-                        "[StoryRecordingJournal] Game control decision mismatch for parent %s",
+                        "[StoryRecordingJournal] Game control decision mismatch for parent %s (stage=%s)",
                         parent_event_id,
+                        stage,
                     )
                     raise ValueError(
                         "Game control decision was already saved with different content."
@@ -535,23 +689,37 @@ class StoryRecordingJournal:
                 return
             self._connection.execute(
                 """INSERT INTO game_control_decisions
-                   (parent_event_id, decision_json, completed) VALUES (?, ?, 0)""",
-                (parent_event_id, decision.model_dump_json()),
+                   (parent_event_id, stage, decision_json, completed) VALUES (?, ?, ?, 0)""",
+                (parent_event_id, stage, decision.model_dump_json()),
             )
         logger.debug(
-            "[StoryRecordingJournal] Saved game control decision for %s (actions=%d, narrate=%s)",
+            "[StoryRecordingJournal] Saved game control decision for %s (stage=%s, actions=%d, narrate=%s)",
             parent_event_id,
+            stage,
             len(decision.game_actions),
             decision.narration_request is not None,
         )
 
-    def game_control_decision(self, parent_event_id: str) -> GameControlDecision | None:
+    def game_control_decision(
+        self,
+        parent_event_id: str,
+        *,
+        stage: GameStage = "narratron_game",
+    ) -> GameControlDecision | None:
         with self._lock:
             row = self._connection.execute(
-                "SELECT decision_json FROM game_control_decisions WHERE parent_event_id = ?",
-                (parent_event_id,),
+                "SELECT decision_json FROM game_control_decisions WHERE parent_event_id = ? AND stage = ?",
+                (parent_event_id, stage),
             ).fetchone()
         return None if row is None else GameControlDecision.model_validate_json(row[0])
+
+    def has_game_control_decisions(self, parent_event_id: str) -> bool:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT 1 FROM game_control_decisions WHERE parent_event_id = ? LIMIT 1",
+                (parent_event_id,),
+            ).fetchone()
+        return row is not None
 
     def save_recorder_decision(
         self, event_id: str, decision: GameControlDecision
@@ -591,25 +759,48 @@ class StoryRecordingJournal:
             ).fetchone()
         return None if row is None else GameControlDecision.model_validate_json(row[0])
 
-    def is_game_control_completed(self, parent_event_id: str) -> bool:
+    def is_game_control_completed(
+        self,
+        parent_event_id: str,
+        *,
+        stage: GameStage | None = None,
+    ) -> bool:
         with self._lock:
-            row = self._connection.execute(
+            if stage is not None:
+                row = self._connection.execute(
+                    "SELECT completed FROM game_control_decisions WHERE parent_event_id = ? AND stage = ?",
+                    (parent_event_id, stage),
+                ).fetchone()
+                return False if row is None else bool(row[0])
+            rows = self._connection.execute(
                 "SELECT completed FROM game_control_decisions WHERE parent_event_id = ?",
                 (parent_event_id,),
-            ).fetchone()
-        return False if row is None else bool(row[0])
+            ).fetchall()
+        return bool(rows) and all(bool(row[0]) for row in rows)
 
-    def complete_game_control(self, parent_event_id: str) -> None:
+    def complete_game_control(
+        self,
+        parent_event_id: str,
+        *,
+        stage: GameStage | None = None,
+    ) -> None:
         with self._lock, self._connection:
             self._connection.execute("BEGIN IMMEDIATE")
-            decision_row = self._connection.execute(
-                "SELECT 1 FROM game_control_decisions WHERE parent_event_id = ?",
-                (parent_event_id,),
-            ).fetchone()
+            if stage is not None:
+                decision_row = self._connection.execute(
+                    "SELECT 1 FROM game_control_decisions WHERE parent_event_id = ? AND stage = ?",
+                    (parent_event_id, stage),
+                ).fetchone()
+            else:
+                decision_row = self._connection.execute(
+                    "SELECT 1 FROM game_control_decisions WHERE parent_event_id = ? LIMIT 1",
+                    (parent_event_id,),
+                ).fetchone()
             if decision_row is None:
                 logger.error(
-                    "[StoryRecordingJournal] Cannot complete game control for %s: no saved decision",
+                    "[StoryRecordingJournal] Cannot complete game control for %s (stage=%s): no saved decision",
                     parent_event_id,
+                    stage,
                 )
                 raise ValueError("Cannot complete game control before saving its decision.")
             unrecorded = self._connection.execute(
@@ -633,11 +824,17 @@ class StoryRecordingJournal:
                 raise ValueError(
                     "Cannot complete game control while its factual events remain unrecorded."
                 )
-            self._connection.execute(
-                "UPDATE game_control_decisions SET completed = 1 WHERE parent_event_id = ?",
-                (parent_event_id,),
-            )
-        logger.debug("[StoryRecordingJournal] Completed game control for %s", parent_event_id)
+            if stage is not None:
+                self._connection.execute(
+                    "UPDATE game_control_decisions SET completed = 1 WHERE parent_event_id = ? AND stage = ?",
+                    (parent_event_id, stage),
+                )
+            else:
+                self._connection.execute(
+                    "UPDATE game_control_decisions SET completed = 1 WHERE parent_event_id = ?",
+                    (parent_event_id,),
+                )
+        logger.debug("[StoryRecordingJournal] Completed game control for %s (stage=%s)", parent_event_id, stage)
 
     def close(self) -> None:
         logger.debug("[StoryRecordingJournal] Closing recording journal")

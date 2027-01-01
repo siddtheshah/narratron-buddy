@@ -681,6 +681,51 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 		transitions[name] = td
 	}
 
+	if g.bootstrapAction != "" {
+		if len(g.bootstrapAction) > 80 {
+			allErrs = append(allErrs, fmt.Errorf("bootstrap_action %q exceeds maximum length of 80 characters", g.bootstrapAction))
+		}
+		td, exists := transitions[g.bootstrapAction]
+		if !exists {
+			allErrs = append(allErrs, fmt.Errorf("bootstrap_action %q references an unknown action", g.bootstrapAction))
+		} else {
+			if td.Actor != "narratron" {
+				allErrs = append(allErrs, fmt.Errorf("bootstrap_action %q must have actor \"narratron\"", g.bootstrapAction))
+			}
+			if schemaType, ok := td.Parameters["type"]; ok && schemaType != "object" {
+				allErrs = append(allErrs, fmt.Errorf("bootstrap_action %q must accept an object parameters schema ({})", g.bootstrapAction))
+			}
+			if minProps, ok := td.Parameters["minProperties"]; ok {
+				switch v := minProps.(type) {
+				case int:
+					if v > 0 {
+						allErrs = append(allErrs, fmt.Errorf("bootstrap_action %q must accept empty arguments ({})", g.bootstrapAction))
+					}
+				case int64:
+					if v > 0 {
+						allErrs = append(allErrs, fmt.Errorf("bootstrap_action %q must accept empty arguments ({})", g.bootstrapAction))
+					}
+				case float64:
+					if v > 0 {
+						allErrs = append(allErrs, fmt.Errorf("bootstrap_action %q must accept empty arguments ({})", g.bootstrapAction))
+					}
+				}
+			}
+			if req, ok := td.Parameters["required"]; ok {
+				switch reqSlice := req.(type) {
+				case []string:
+					if len(reqSlice) > 0 {
+						allErrs = append(allErrs, fmt.Errorf("bootstrap_action %q must accept empty arguments ({})", g.bootstrapAction))
+					}
+				case []any:
+					if len(reqSlice) > 0 {
+						allErrs = append(allErrs, fmt.Errorf("bootstrap_action %q must accept empty arguments ({})", g.bootstrapAction))
+					}
+				}
+			}
+		}
+	}
+
 	// View / Panel / RenderedCanvas scope.
 	viewVars := cloneVarMap(derivedScopeVars)
 	if hasCanvas {
@@ -819,13 +864,14 @@ func (g *GameBuilder) Compile() (*CompiledGame, error) {
 	}
 
 	def := GameDefinition{
-		Version:        2,
-		Headless:       g.headless,
-		LocalPreview:   g.localPreview,
-		CanvasAPI:      g.canvasAPI,
-		Keyboard:       g.keyboard,
-		Instructions:   g.instructions,
-		ModelState:     resolvedModelState,
+		Version:         2,
+		Headless:        g.headless,
+		LocalPreview:    g.localPreview,
+		CanvasAPI:       g.canvasAPI,
+		Keyboard:        g.keyboard,
+		Instructions:    g.instructions,
+		BootstrapAction: g.bootstrapAction,
+		ModelState:      resolvedModelState,
 		Initial:        initial,
 		StateSchema:    stateSchema,
 		Constants:      g.constants,

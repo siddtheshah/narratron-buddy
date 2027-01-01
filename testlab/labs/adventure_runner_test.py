@@ -58,7 +58,8 @@ def test_adventure_game_moves_use_real_callback_and_reset(sample_adventure: Path
     session = AdventureSession("synthetic-test-adventure")
     try:
         assert session.game is session.story_tool.planning_module.game_state
-        assert session.game is session.story_tool.game_module.game_state
+        assert session.game is session.story_tool.player_game_module.game_state
+        assert session.game is session.story_tool.narratron_game_module.game_state
         assert "game_state" not in session.story_tool.response_module.__dict__
         assert session.get_state()["game"]["revision"] == 0
         move = GameAction(name="player_place", arguments={"item": "red"}, revision=0)
@@ -141,13 +142,20 @@ def test_game_turn_waits_for_narratron_response(sample_adventure: Path) -> None:
     session = AdventureSession("synthetic-test-adventure")
 
     def run_game_model(
-        event: RecordingEvent, snapshot: NoteSnapshot, *, phase: str = "control_game"
+        event: RecordingEvent,
+        snapshot: NoteSnapshot,
+        *,
+        phase: str = "ui_followup",
+        story_response: dict[str, JsonValue] | None = None,
     ) -> GameControlDecision:
-        session.story_tool.game_module.take_game_action("narratron_place", '{"item":"green"}', 1)
+        session.story_tool.narratron_game_module.take_game_action("narratron_place", '{"item":"green"}', 1)
         return GameControlDecision()
 
     try:
-        with patch.object(session.story_tool.game_module, "_run_model", side_effect=run_game_model):
+        with (
+            patch.object(session.story_tool.narratron_game_module, "should_apply_narratron_action", return_value=True),
+            patch.object(session.story_tool.narratron_game_module, "_run_model", side_effect=run_game_model),
+        ):
             result = session.take_game_action(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
         assert result["revision"] == 2
         assert session.game.state["narratron_offer"] == ["green"]
@@ -193,7 +201,7 @@ def test_game_narration_finishes_before_return_and_state_serializes(sample_adven
             patch.object(session.story_tool.engine, "_handle_scene_reaction") as handle,
         ):
             decision = GameControlDecision(narration_request=NarrationRequest(user_action="Red moves.", brief="Ivory replies."))
-            with patch.object(session.story_tool.game_module, "_run_model", return_value=decision):
+            with patch.object(session.story_tool.player_game_module, "_run_model", return_value=decision):
                 session.story_tool._handle_player_game_action(GameAction(name="move", arguments={}, revision=0), {"revision": 1})
                 assert session.story_tool.wait_for_pending_events(5)
             assert resolve.call_count == 1
@@ -319,7 +327,8 @@ def sample_adventure(
                 "primary_lore_document": "none",
                 "secondary_lore_document": "none",
                 "dice_roll": "none",
-                "should_take_game_action": False,
+                "should_take_player_game_action": False,
+                "should_take_narratron_game_action": False,
             },
         )
 
@@ -1131,7 +1140,8 @@ def test_adventure_lab_game_moves_and_reset(
                 "primary_lore_document": "none",
                 "secondary_lore_document": "none",
                 "dice_roll": "none",
-                "should_take_game_action": False,
+                "should_take_player_game_action": False,
+                "should_take_narratron_game_action": False,
             },
         )
 

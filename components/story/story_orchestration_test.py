@@ -37,15 +37,18 @@ from components.story.story_handoffs import GameControlDecision, NarrationReques
 from components.story.story_recording_journal import RecordingEvent
 from components.story.planner_batch import PlannerDecision
 from components.story.recorder_batch import NotePatch, RecorderDecision
-from components.story.story_session import StoryRole, StorySession
+from components.story.story_session import StorySession
 from components.story.story_turn_journal import StoryTurn, StoryTurnJournal
 from tools.story.story_tool import StoryTool
 from testing.game_fixtures import exchange_definition, make_game
 
 
+OrchestrationRole = Literal["responder", "player_game", "narratron_game", "game", "recorder", "planner"]
+
+
 class StoryModel(Protocol):
     def __call__(
-        self, session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "",
+        self, session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "",
     ) -> str: ...
 
 
@@ -68,8 +71,12 @@ class TurnHarness:
         self.calls: list[str] = []
         self.prompts: list[tuple[str, str]] = []
         self.decision = GameControlDecision(factual_updates={"Inventory": "Broken key"})
-        self.game_decision: GameControlDecision | None = None
-        self.fail_game = False
+        self.player_game_decision: GameControlDecision | None = None
+        self.narratron_game_decision: GameControlDecision | None = None
+        self.should_take_player_game_action: float = 0.05
+        self.should_take_narratron_game_action: float = 0.90
+        self.fail_player_game = False
+        self.fail_narratron_game = False
         self.fail_recording = False
         self.fail_planning = False
         self.fail_response = False
@@ -92,13 +99,18 @@ class TurnHarness:
         references.lookup_character.return_value.for_model_context.return_value.model_dump_json.return_value = '{}'
         provider = MagicMock(spec=TextResponseProvider)
         decisions = MagicMock(spec=DecisionProvider)
-        decisions.decide.return_value = DecisionResult(provider="test", model="test", answers={
+        decisions.decide.side_effect = lambda _request: DecisionResult(provider="test", model="test", answers={
             **{f"recorder_context_{i}": ChoiceAnswer(name=f"recorder_context_{i}", choice="none") for i in range(4)},
             **{f"planner_context_{i}": PredicateAnswer(name=f"planner_context_{i}", probability=0.0) for i in range(60)},
             "dice_roll": ChoiceAnswer(name="dice_roll", choice="none"),
             "primary_lore_document": ChoiceAnswer(name="primary_lore_document", choice="none"),
             "secondary_lore_document": ChoiceAnswer(name="secondary_lore_document", choice="none"),
-            "should_take_game_action": PredicateAnswer(name="should_take_game_action", probability=0.90),
+            "should_take_player_game_action": PredicateAnswer(
+                name="should_take_player_game_action", probability=self.should_take_player_game_action,
+            ),
+            "should_take_narratron_game_action": PredicateAnswer(
+                name="should_take_narratron_game_action", probability=self.should_take_narratron_game_action,
+            ),
         })
         # StoryTool can schedule a recovered turn during construction.
         ready_tool = Future[StoryTool]()
@@ -114,7 +126,7 @@ class TurnHarness:
                 else None
             )
             if request.response_schema is PlannerDecision:
-                role: StoryRole = "planner"
+                role: OrchestrationRole = "planner"
                 stage_id = ""
             elif request.response_schema is RecorderDecision:
                 role = "recorder"
@@ -122,8 +134,12 @@ class TurnHarness:
             elif request.response_schema is GameControlDecision or (
                 type(schema_props) is dict and "game_actions" in schema_props
             ):
-                role = "game"
-                stage_id = tool.game_module._game_stage_id
+                if "# Player Game Work (" in request.prompt:
+                    role = "player_game"
+                    stage_id = tool.player_game_module._game_stage_id
+                else:
+                    role = "narratron_game"
+                    stage_id = tool.narratron_game_module._game_stage_id
             else:
                 role = "responder"
                 stage_id = tool.response_module._story_stage_id
@@ -143,17 +159,23 @@ class TurnHarness:
         return tool
 
     def default_response_model(
-        self, session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "",
+        self, session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "",
     ) -> str:
         return self.model_run(role, prompt)
 
-    def model_run(self, role: StoryRole, prompt: str) -> str:
+    def model_run(self, role: OrchestrationRole, prompt: str) -> str:
         self.calls.append(role)
         self.prompts.append((role, prompt))
-        if role == "game":
-            if self.fail_game:
-                raise RuntimeError("game control unavailable")
-            return (self.game_decision or self.decision).model_dump_json()
+        if role == "player_game":
+            if self.fail_player_game:
+                raise RuntimeError("player game control unavailable")
+            return (self.player_game_decision or self.decision).model_dump_json()
+        if role == "narratron_game":
+            if self.fail_narratron_game:
+                raise RuntimeError("narratron game control unavailable")
+            if self.narratron_game_decision is not None:
+                return self.narratron_game_decision.model_dump_json()
+            return self.decision.model_copy(update={"narration_request": None}).model_dump_json()
         if role == "recorder":
             if self.fail_recording:
                 raise RuntimeError("recording unavailable")
@@ -183,7 +205,7 @@ def assert_foreground_calls(harness: TurnHarness, expected: list[str]) -> None:
 def harness(tmp_path: Path) -> Iterator[TurnHarness]:
     harness = TurnHarness(tmp_path)
 
-    def run(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
+    def run(session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
         return harness.model_run(role, prompt)
 
     with patch_models(harness, run):
@@ -361,13 +383,13 @@ def test_game_completion_is_retained_when_narration_fails(harness: TurnHarness) 
     tool = harness.new_tool()
     tool._handle_player_game_action(GameAction(name="trade", arguments={}, revision=0), {"revision": 1})
     assert not tool.wait_for_pending_events(5)
-    assert tool.turn_journal.turns()[0].game_completed
-    assert tool.recording_journal.game_control_decision("game:0:recording") is not None
+    assert tool.turn_journal.turns()[0].player_game_completed
+    assert tool.recording_journal.game_control_decision("game:0:recording", stage="player_game") is not None
     assert tool.recording_journal.recent_history() == []
     harness.fail_response = False
     tool.retry_pending_turns()
     assert tool.wait_for_pending_events(5)
-    assert harness.calls.count("game") == 1
+    assert harness.calls.count("player_game") == 1
     assert [event.kind for event in tool.recording_journal.recent_history()] == ["game_action", "story_output"]
 
 
@@ -447,7 +469,7 @@ def test_foreground_lore_tools_append_shared_reads_without_planner_reads_or_priv
     assert "SHARED_ITEMS" in tool.recorder_module.read_lore("items.txt")
     assert "PRIVATE_RESPONDER" in tool.response_module.read_lore("RESPONDER.md")
     assert "PRIVATE_RECORDER" in tool.recorder_module.read_lore("RECORDER.md")
-    assert "PRIVATE_GAME" in tool.game_module.read_lore("GAME.md")
+    assert "PRIVATE_GAME" in tool.player_game_module.read_lore("GAME.md")
     context = tool.story_session.history_context
     assert context is not None
     for role in ("responder", "game", "recorder", "planner"):
@@ -460,6 +482,12 @@ def test_foreground_lore_tools_append_shared_reads_without_planner_reads_or_priv
             assert "PRIVATE_RECORDER" not in prompt
         if role != "game":
             assert "PRIVATE_GAME" not in prompt
+    for game_role in ("player_game", "narratron_game"):
+        game_prompt = tool.recording_journal.prompt_context(game_role, 20, 10)
+        assert game_prompt.index("SHARED_RULES") < game_prompt.index("SHARED_ITEMS")
+        assert "PRIVATE_GAME" in game_prompt
+        assert "PRIVATE_RESPONDER" not in game_prompt
+        assert "PRIVATE_RECORDER" not in game_prompt
     before = context("planner")
     assert "PLANNER_ONLY_RESEARCH" in tool.planning_module.deep_read_lore("research.txt")
     assert context("planner") == before
@@ -493,7 +521,7 @@ def test_unstructured_adventure_stages_freeform_notes_and_recovers_after_restart
     assert "Freeform sticky creation is enabled" in planner_instruction
     assert "only durable planning vocabulary" not in planner_instruction
 
-    def run(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
+    def run(session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
         if role == "recorder":
             harness.decision = GameControlDecision(factual_updates={"Discovery": "Found a key"})
             assert "Discovery" not in tool.notepad.snapshot().notes
@@ -528,21 +556,22 @@ def test_response_recording_can_prepare_game_offer_awaiting_player_consent(
     tool = harness.new_tool()
     game = make_game(tmp_path / "story-offer", exchange_definition())
     tool.canvas_manager.game = game
-    tool.game_module.game_state = game
+    tool.player_game_module.game_state = game
+    tool.narratron_game_module.game_state = game
     tool.planning_module.game_state = game
 
-    def model(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
-        if role == "game":
-            assert "# Game Work (apply_story_response)" in prompt
+    def model(session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
+        if role == "narratron_game":
+            assert "# Narratron Game Work (post_response)" in prompt
             for name, arguments in (("narratron_place", '{"item":"green"}'), ("narratron_finalize", "{}")):
-                receipt = tool.game_module.take_game_action(name, arguments, game.revision)
+                receipt = tool.narratron_game_module.take_game_action(name, arguments, game.revision)
                 assert not receipt.startswith("Error:"), receipt
         return harness.model_run(role, prompt)
 
     with patch_models(harness, model):
         result = tool.resolve_action("Show me your offer", drain=True)
         assert "error" not in result
-        assert_foreground_calls(harness, ["responder", "game", "recorder"])
+        assert_foreground_calls(harness, ["responder", "narratron_game", "recorder"])
         assert game.revision == 2
         assert game.state["narratron_offer"] == ["green"]
         assert game.state["narratron_done"] is True
@@ -552,7 +581,7 @@ def test_response_recording_can_prepare_game_offer_awaiting_player_consent(
         turn = tool.turn_journal.turns()[0]
         assert turn.completed
         event = tool._recording_event(turn)
-        decision = tool.recording_journal.game_control_decision(event.event_id)
+        decision = tool.recording_journal.game_control_decision(event.event_id, stage="narratron_game")
         assert decision is not None
         assert decision.narration_request is None
         assert tool.notepad.snapshot().notes["Inventory"] == "Broken key"
@@ -568,8 +597,8 @@ def test_response_recording_can_prepare_game_offer_awaiting_player_consent(
         assert tool.recording_journal.pending() == []
         tool.recorder_module.record(event)
         assert game.revision == 2
-        assert_foreground_calls(harness, ["responder", "game", "recorder"])
-        assert "Error:" in tool.game_module.take_game_action("narratron_finalize", "{}", game.revision)
+        assert_foreground_calls(harness, ["responder", "narratron_game", "recorder"])
+        assert "Error:" in tool.narratron_game_module.take_game_action("narratron_finalize", "{}", game.revision)
 
 
 @pytest.mark.parametrize("attempt", ["prerequisite", "arguments", "actor"])
@@ -582,7 +611,8 @@ def test_response_recording_preserves_game_validation(
     game = make_game(tmp_path / "story-prerequisite", definition)
     game.act(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
     tool.canvas_manager.game = game
-    tool.game_module.game_state = game
+    tool.player_game_module.game_state = game
+    tool.narratron_game_module.game_state = game
     tool.planning_module.game_state = game
     before = game.serialize()
     errors: list[str] = []
@@ -592,10 +622,10 @@ def test_response_recording_preserves_game_validation(
         "actor": ("player_finalize", "{}"),
     }
 
-    def model(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
-        if role == "game":
+    def model(session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
+        if role == "narratron_game":
             name, arguments = actions[attempt]
-            errors.append(tool.game_module.take_game_action(name, arguments, game.revision))
+            errors.append(tool.narratron_game_module.take_game_action(name, arguments, game.revision))
         return harness.model_run(role, prompt)
 
     with patch_models(harness, model):
@@ -614,18 +644,16 @@ def test_response_recording_retries_receipt_completion_without_repeating_models(
     tool = harness.new_tool()
     game = make_game(tmp_path / "story-recovery", exchange_definition())
     tool.canvas_manager.game = game
-    tool.game_module.game_state = game
+    tool.player_game_module.game_state = game
+    tool.narratron_game_module.game_state = game
     tool.planning_module.game_state = game
-    commit = tool.recording_journal.commit
 
     def fail_receipt_commit(event_id: str, snapshot: NoteSnapshot) -> None:
-        if ":narratron:" in event_id:
-            raise OSError("receipt projection unavailable")
-        commit(event_id, snapshot)
+        raise OSError("receipt projection unavailable")
 
-    def model(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
-        if role == "game":
-            receipt = tool.game_module.take_game_action("narratron_place", '{"item":"green"}', game.revision)
+    def model(session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
+        if role == "narratron_game":
+            receipt = tool.narratron_game_module.take_game_action("narratron_place", '{"item":"green"}', game.revision)
             assert not receipt.startswith("Error:"), receipt
         return harness.model_run(role, prompt)
 
@@ -638,11 +666,11 @@ def test_response_recording_retries_receipt_completion_without_repeating_models(
         with failure:
             assert "error" in tool.resolve_action("Show me your offer")
         assert game.revision == 1
-        assert_foreground_calls(harness, ["responder", "game", "recorder"])
+        assert_foreground_calls(harness, ["responder", "narratron_game", "recorder"])
         tool.retry_pending_turns()
         assert tool.wait_for_pending_events(5)
     assert game.revision == 1
-    assert_foreground_calls(harness, ["responder", "game", "recorder"])
+    assert_foreground_calls(harness, ["responder", "narratron_game", "recorder"])
     turn = tool.turn_journal.turns()[0]
     assert turn.completed
     assert tool.recording_journal.is_game_control_completed(tool._recording_event(turn).event_id)
@@ -654,12 +682,12 @@ def test_recording_narratron_receipt_cannot_submit_more_actions(
 ) -> None:
     tool = harness.new_tool()
     game = make_game(tmp_path / "receipt-only", exchange_definition())
-    tool.game_module.game_state = game
+    tool.narratron_game_module.game_state = game
     errors: list[str] = []
 
-    def model(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
+    def model(session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
         if role == "recorder":
-            errors.append(tool.game_module.take_game_action("narratron_place", '{"item":"green"}', game.revision))
+            errors.append(tool.narratron_game_module.take_game_action("narratron_place", '{"item":"green"}', game.revision))
         return harness.model_run(role, prompt)
 
     event = RecordingEvent(
@@ -668,7 +696,7 @@ def test_recording_narratron_receipt_cannot_submit_more_actions(
     )
     with patch_models(harness, model):
         tool.recorder_module.record(event)
-    assert len(errors) == 1 and "active story-response or game-entry stage" in errors[0]
+    assert len(errors) == 1 and "active" in errors[0] and "game stage" in errors[0]
     assert game.revision == 0
     assert_foreground_calls(harness, ["recorder"])
     assert tool.recording_journal.pending() == []
@@ -680,7 +708,7 @@ def test_game_turn_skip_is_explicit_and_planning_runs_in_background(harness: Tur
     receipt = {"revision": 1, "state": {"secret": "raw game secret"}}
     tool._handle_player_game_action(action, receipt)
     assert tool.wait_for_pending_events(5)
-    assert_foreground_calls(harness, ["game", "recorder"])
+    assert_foreground_calls(harness, ["player_game", "recorder"])
     turn = tool.turn_journal.turns()[0]
     assert turn.entry_role == "game"
     assert turn.responder_skipped
@@ -688,7 +716,7 @@ def test_game_turn_skip_is_explicit_and_planning_runs_in_background(harness: Tur
     assert turn.completed
     tool._handle_player_game_action(action, receipt)
     assert tool.wait_for_pending_events(5)
-    assert_foreground_calls(harness, ["game", "recorder"])
+    assert_foreground_calls(harness, ["player_game", "recorder"])
 
 
 @pytest.mark.parametrize("recovery", ["retry", "next_game_action"])
@@ -700,7 +728,7 @@ def test_dropped_skipped_game_recording_stays_complete(
     tool._handle_player_game_action(GameAction(name="move", arguments={}, revision=0), {"revision": 1})
     assert tool.wait_for_pending_events(5)
     first = tool.turn_journal.turns()[0]
-    assert first.game_completed and first.responder_skipped and first.recorder_completed
+    assert first.player_game_completed and first.narratron_game_completed and first.responder_skipped and first.recorder_completed
     assert harness.calls.count("recorder") == 2
 
     harness.fail_recording = False
@@ -710,7 +738,7 @@ def test_dropped_skipped_game_recording_stays_complete(
         tool._handle_player_game_action(GameAction(name="move", arguments={}, revision=1), {"revision": 2})
     assert tool.wait_for_pending_events(5)
     assert all(turn.completed for turn in tool.turn_journal.turns())
-    assert harness.calls.count("game") == len(tool.turn_journal.turns())
+    assert harness.calls.count("player_game") == len(tool.turn_journal.turns())
 
 
 def test_significant_game_turn_narrates_brief_without_recording_again(harness: TurnHarness) -> None:
@@ -723,7 +751,7 @@ def test_significant_game_turn_narrates_brief_without_recording_again(harness: T
         "revision": 1, "state": {"raw_game_secret": 42}, "instructions": "private mechanics",
     })
     assert tool.wait_for_pending_events(5)
-    assert_foreground_calls(harness, ["game", "responder", "recorder"])
+    assert_foreground_calls(harness, ["player_game", "responder", "recorder"])
     responder_prompt = next(prompt for role, prompt in harness.prompts if role == "responder")
     assert "The merchant hands over the key" in responder_prompt
     assert "raw_game_secret" not in responder_prompt
@@ -743,7 +771,7 @@ def test_game_action_scene_reaction_allows_proposed_fact_changes_without_text_or
     delivered = MagicMock()
     tool.on_scene_reaction = delivered
 
-    def model(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
+    def model(session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
         response = harness.model_run(role, prompt)
         if role == "responder":
             return json.dumps({
@@ -765,7 +793,7 @@ def test_game_action_scene_reaction_allows_proposed_fact_changes_without_text_or
     }]
     assert tool.canvas_manager.story.narration == "The merchant also gives you a crown."
     assert tool.notepad.snapshot().notes["Inventory"] == "Key and crown"
-    assert_foreground_calls(harness, ["game", "responder", "recorder"])
+    assert_foreground_calls(harness, ["player_game", "responder", "recorder"])
     recorder_prompt = next(prompt for role, prompt in harness.prompts if role == "recorder")
     assert "# Associated Story Response" in recorder_prompt
     assert "Key and crown" in recorder_prompt
@@ -787,10 +815,10 @@ def test_game_action_recording_keeps_stable_source_revision_when_notepad_advance
     )
     tool = harness.new_tool()
 
-    def model(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
+    def model(session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
         response = harness.model_run(role, prompt)
-        if role == "game":
-            # Simulate background planner advancing notepad.revision between control_game and responder.
+        if role == "player_game":
+            # Simulate background planner advancing notepad.revision between PlayerGameModule and responder.
             tool.notepad.publish_role_updates("planner", {"Ambush": "Shifted"}, source=tool.notepad.snapshot())
         return response
 
@@ -816,7 +844,7 @@ def test_game_entry_repeated_rejections_stay_pending_without_live_agent_error(
     delivered = MagicMock()
     tool.on_scene_reaction = delivered
 
-    def model(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
+    def model(session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
         response = harness.model_run(role, prompt)
         if role == "responder":
             return json.dumps({
@@ -830,10 +858,10 @@ def test_game_entry_repeated_rejections_stay_pending_without_live_agent_error(
         assert not tool.wait_for_pending_events(5)
         failure.assert_not_called()
     delivered.assert_not_called()
-    assert_foreground_calls(harness, ["game", "responder"])
+    assert_foreground_calls(harness, ["player_game", "responder"])
     turn = tool.turn_journal.turns()[0]
     assert not tool.is_action_in_flight
-    assert turn.game_completed
+    assert turn.player_game_completed
     assert not turn.recorder_completed
     assert turn.response is None
     assert not turn.foreground_ready
@@ -848,7 +876,7 @@ def test_game_entry_repeated_rejections_stay_pending_without_live_agent_error(
     else:
         tool.retry_pending_turns()
     assert tool.wait_for_pending_events(5)
-    assert_foreground_calls(harness, ["game", "responder", "responder", "recorder"])
+    assert_foreground_calls(harness, ["player_game", "responder", "responder", "recorder"])
     assert tool.turn_journal.turns()[0].completed
 
 
@@ -919,6 +947,7 @@ def test_story_turn_publishes_processing_activity_until_foreground_work_complete
         publish: bool = True,
         game_entry: bool = False,
         stage_id: str = "",
+        game_brief: str = "",
     ) -> dict[str, JsonValue]:
         started.set()
         assert release.wait(5)
@@ -928,6 +957,7 @@ def test_story_turn_publishes_processing_activity_until_foreground_work_complete
             publish=publish,
             game_entry=game_entry,
             stage_id=stage_id,
+            game_brief=game_brief,
         )
 
     tool.response_module._resolve_user_action = block_resolver
@@ -987,7 +1017,8 @@ def test_models_have_only_their_authorized_mutation_tools(harness: TurnHarness) 
     assert planner.decisions is tool.decision_provider
     assert tool.planning_module.story_session is None
     assert tool.response_module.text_response_provider is tool.text_response_provider
-    assert tool.game_module.text_response_provider is tool.text_response_provider
+    assert tool.player_game_module.text_response_provider is tool.text_response_provider
+    assert tool.narratron_game_module.text_response_provider is tool.text_response_provider
     with pytest.raises(ValueError, match="cannot write"):
         tool.notepad.validate_role_update("planner", "Inventory", "Stolen")
     with pytest.raises(ValueError, match="cannot write"):
@@ -1003,7 +1034,7 @@ def test_restart_resumes_pending_narration_without_another_recorder(harness: Tur
     first = harness.new_tool()
     first._handle_player_game_action(GameAction(name="move", arguments={}, revision=0), {"revision": 1})
     assert not first.wait_for_pending_events(5)
-    assert_foreground_calls(harness, ["game", "responder"])
+    assert_foreground_calls(harness, ["player_game", "responder"])
     first.close()
     harness.tools.remove(first)
     harness.calls.clear()
@@ -1035,18 +1066,19 @@ def test_failed_receipt_write_recovers_from_game_commit_without_reexecuting(
     tool = harness.new_tool()
     game = make_game(tmp_path / "game-case", exchange_definition())
     tool.canvas_manager.game = game
-    tool.game_module.game_state = game
+    tool.player_game_module.game_state = game
+    tool.narratron_game_module.game_state = game
     tool.planning_module.game_state = game
     player = GameAction(name="player_place", arguments={"item": "red"}, revision=0)
     game.act(player)
     attempted = False
 
-    def model(session: StorySession, role: StoryRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
+    def model(session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "") -> str:
         nonlocal attempted
-        if role == "game" and not attempted:
+        if role == "narratron_game" and not attempted:
             attempted = True
-            tool.game_module.take_game_action("narratron_place", '{"item":"green"}', 1)
-        elif role == "game":
+            tool.narratron_game_module.take_game_action("narratron_place", '{"item":"green"}', 1)
+        elif role == "narratron_game":
             assert '"narratron_place"' in prompt
             assert "Already committed Narratron receipts" in prompt
         return harness.model_run(role, prompt)
@@ -1251,7 +1283,8 @@ def test_dropped_recording_allows_subsequent_player_game_action(
     tool = harness.new_tool()
     game = make_game(tmp_path / "game-recovery", exchange_definition())
     tool.canvas_manager.game = game
-    tool.game_module.game_state = game
+    tool.player_game_module.game_state = game
+    tool.narratron_game_module.game_state = game
     tool.planning_module.game_state = game
     game.on_player_action = tool._handle_player_game_action
 
@@ -1319,7 +1352,7 @@ def test_cycle_combines_game_receipts_and_all_spoken_actions(harness: TurnHarnes
     assert tool._story_log == []
 
     assert tool.wait_for_pending_events(5)
-    assert_foreground_calls(harness, ["game", "responder", "recorder", "recorder"])
+    assert_foreground_calls(harness, ["player_game", "responder", "recorder", "recorder"])
     prompt = next(prompt for role, prompt in harness.prompts if role == "responder")
     assert "Ask about the merchant" in prompt
     assert "Examine the key" in prompt
@@ -1349,12 +1382,15 @@ def test_game_commit_during_speech_processing_queues_without_waiting(
 
     def resolve(
         action: str, nudge: str = "", *, publish: bool = True,
-        game_entry: bool = False, stage_id: str = "",
+        game_entry: bool = False, stage_id: str = "", game_brief: str = "",
     ) -> dict[str, JsonValue]:
         if action == "Turn the key":
             started.set()
             assert release.wait(5)
-        return original(action, nudge, publish=publish, game_entry=game_entry, stage_id=stage_id)
+        return original(
+            action, nudge, publish=publish, game_entry=game_entry,
+            stage_id=stage_id, game_brief=game_brief,
+        )
 
     with patch.object(tool.response_module, "_resolve_user_action", side_effect=resolve):
         tool.process_user_action("Turn the key")
@@ -1475,7 +1511,7 @@ def test_game_only_cycle_records_each_receipt_and_narrates_once(harness: TurnHar
     tool._handle_player_game_action(GameAction(name="move", revision=0), {"revision": 1})
     tool._handle_player_game_action(GameAction(name="move", revision=1), {"revision": 2})
     assert tool.wait_for_pending_events(5)
-    assert_foreground_calls(harness, ["game", "game", "responder", "recorder", "recorder"])
+    assert_foreground_calls(harness, ["player_game", "player_game", "responder", "recorder", "recorder"])
     assert all(turn.completed for turn in tool.turn_journal.turns())
     assert len([entry for entry in tool._story_log if entry["type"] == "story_response"]) == 1
 
@@ -1490,7 +1526,8 @@ def test_out_of_order_callbacks_drain_durable_game_receipts_in_revision_order(
     pending = game.pending_story_actions()
     tool = harness.new_tool()
     tool.canvas_manager.game = game
-    tool.game_module.game_state = game
+    tool.player_game_module.game_state = game
+    tool.narratron_game_module.game_state = game
     tool.planning_module.game_state = game
     tool._handle_player_game_action(*pending[1])
     tool._handle_player_game_action(*pending[0])
@@ -1707,13 +1744,13 @@ def test_failed_game_action_logs_block_and_recovery_details(
 ) -> None:
     tool = harness.new_tool()
     with caplog.at_level("DEBUG"):
-        with patch.object(tool.game_module, "control_game", side_effect=ValueError("invalid game move")):
+        with patch.object(tool.player_game_module, "evaluate_ui_action", side_effect=ValueError("invalid game move")):
             tool._handle_player_game_action(GameAction(name="move", arguments={}, revision=0), {"revision": 1})
             assert not tool.wait_for_pending_events(5)
             result = tool.resolve_action("Check the lock")
             assert result == {"error": "An earlier story cycle requires recovery."}
         assert "[StoryEngine] _handle_player_game_action received" in caplog.text
-        assert "[StoryEngine] Running control_game for turn game:0" in caplog.text
+        assert "[StoryEngine] Running PlayerGameModule for UI turn game:0" in caplog.text
         assert "Story cycle game:0 remains pending" in caplog.text
         assert "left incomplete state -> BLOCKING subsequent cycles" in caplog.text
         assert "BLOCKED by earlier incomplete cycle" in caplog.text
@@ -1722,3 +1759,213 @@ def test_failed_game_action_logs_block_and_recovery_details(
         tool.retry_pending_turns()
         assert tool.wait_for_pending_events(5)
         assert all(turn.completed for turn in tool.turn_journal.turns())
+
+def test_spoken_player_game_brief_flows_into_responder_before_narratron_and_recorder(
+    harness: TurnHarness, tmp_path: Path,
+) -> None:
+    game = make_game(tmp_path / "unified-spoken", exchange_definition())
+    harness.should_take_player_game_action = 0.95
+    harness.should_take_narratron_game_action = 0.95
+    harness.player_game_decision = GameControlDecision(
+        game_actions=(GameAction(name="player_place", arguments={"item": "red"}, revision=0),),
+        narrative_brief="The player lays the red relic onto the obsidian slab.",
+        reason="Player placed red via speech.",
+    )
+    harness.narratron_game_decision = GameControlDecision(
+        game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),),
+        narration_request=None,
+        reason="Keeper counters with green.",
+    )
+    tool = harness.new_tool(game)
+    result = tool.resolve_action("Lay the red relic onto the slab", drain=True)
+    assert "error" not in result
+    assert_foreground_calls(harness, ["player_game", "responder", "narratron_game", "recorder"])
+    assert game.revision == 2
+    assert game.state["player_offer"] == ["red"]
+    assert game.state["narratron_offer"] == ["green"]
+
+    responder_prompt = next(prompt for role, prompt in harness.prompts if role == "responder")
+    assert "# Authoritative Game Outcome Brief" in responder_prompt
+    assert "The player lays the red relic onto the obsidian slab." in responder_prompt
+
+    recorder_prompt = next(prompt for role, prompt in harness.prompts if role == "recorder")
+    assert "# Committed Player Game Receipts" in recorder_prompt
+    assert "# Committed Narratron Game Receipts" in recorder_prompt
+    assert '"player_place"' in recorder_prompt
+    assert '"narratron_place"' in recorder_prompt
+
+    turn = tool.turn_journal.turns()[0]
+    assert turn.player_game_completed is True
+    assert turn.narratron_game_completed is True
+    assert turn.recorder_completed is True
+    assert turn.completed is True
+
+
+def test_ui_routine_move_with_dramatic_narratron_followup_narrates_once(
+    harness: TurnHarness, tmp_path: Path,
+) -> None:
+    game = make_game(tmp_path / "unified-sm2", exchange_definition())
+    harness.should_take_narratron_game_action = 0.95
+    harness.player_game_decision = GameControlDecision(
+        narration_request=None,
+        reason="Routine opening move.",
+    )
+    harness.narratron_game_decision = GameControlDecision(
+        game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),),
+        narration_request=NarrationRequest(
+            user_action="The Keeper counters dramatically",
+            brief="The Keeper slams down the emerald relic in answer.",
+        ),
+        reason="Dramatic counter-move warrants narration.",
+    )
+    tool = harness.new_tool(game)
+    delivered = MagicMock()
+    tool.on_scene_reaction = delivered
+    game.on_player_action = tool._handle_player_game_action
+
+    game.act(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
+    assert tool.wait_for_pending_events(5)
+
+    assert_foreground_calls(harness, ["player_game", "narratron_game", "responder", "recorder"])
+    assert game.revision == 2
+    delivered.assert_called_once()
+    responder_prompt = next(prompt for role, prompt in harness.prompts if role == "responder")
+    assert "The Keeper slams down the emerald relic in answer." in responder_prompt
+    turn = tool.turn_journal.turns()[0]
+    assert turn.player_game_completed is True
+    assert turn.narratron_game_completed is True
+    assert turn.responder_skipped is False
+    assert turn.completed is True
+
+
+def test_multi_move_ui_batch_with_narratron_followup_does_not_deadlock_recording(
+    harness: TurnHarness, tmp_path: Path,
+) -> None:
+    """Two batched UI moves where the first triggers a Narratron action must record cleanly without FIFO deadlock."""
+    game = make_game(tmp_path / "batch-ui-deadlock", exchange_definition())
+    harness.theater.config.return_value["story_planning"]["input_cycle_duration"] = 0.25
+    harness.should_take_player_game_action = 0.1
+    harness.should_take_narratron_game_action = 0.1
+    harness.player_game_decision = GameControlDecision(
+        narration_request=None,
+        reason="Routine UI placement.",
+    )
+    tool = harness.new_tool(game)
+    # Open the gathering window with an initial turn so the next two UI moves batch into one cycle.
+    assert "error" not in tool.resolve_action("Enter the exchange hall.", drain=True)
+
+    harness.should_take_narratron_game_action = 0.95
+    narratron_calls = 0
+
+    def run_model(
+        session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "",
+    ) -> str:
+        nonlocal narratron_calls
+        if role == "narratron_game":
+            harness.calls.append(role)
+            harness.prompts.append((role, prompt))
+            narratron_calls += 1
+            if narratron_calls == 1:
+                return GameControlDecision(
+                    game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=2),),
+                    narration_request=None,
+                    reason="Counter after player's first move in batch.",
+                ).model_dump_json()
+            return GameControlDecision(narration_request=None, reason="No further counter needed.").model_dump_json()
+        return harness.model_run(role, prompt)
+
+    harness.response_model = run_model
+    game.on_player_action = tool._handle_player_game_action
+
+    # Submit two UI moves rapidly inside one input cycle window -> single batch [g1, g2].
+    game.act(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
+    game.act(GameAction(name="player_place", arguments={"item": "blue"}, revision=1))
+    assert tool.wait_for_pending_events(5)
+
+    turns = tool.turn_journal.turns()[1:]
+    assert len(turns) == 2
+    assert turns[0].cycle_id == turns[1].cycle_id
+    assert all(t.player_game_completed and t.narratron_game_completed and t.recorder_completed and t.completed for t in turns)
+    assert tool.recording_journal.pending() == []
+    assert game.revision == 3
+    assert game.state["narratron_offer"] == ["green"]
+
+    # Follow-up spoken turn must proceed cleanly (proving the theater is not stuck).
+    harness.should_take_narratron_game_action = 0.1
+    result = tool.resolve_action("Check the exchange table.", drain=True)
+    assert "error" not in result
+
+
+def test_catch_up_recorder_does_not_prematurely_bypass_sm2_for_second_ui_move(
+    harness: TurnHarness, tmp_path: Path,
+) -> None:
+    """If crash occurs between g1 and g2 ui_followup in a batched UI cycle, restart must preserve SM2 for g2."""
+    game_dir = tmp_path / "batch-ui-sm2-restart"
+    game = make_game(game_dir, exchange_definition())
+    harness.theater.config.return_value["story_planning"]["input_cycle_duration"] = 0.25
+    harness.should_take_player_game_action = 0.1
+    harness.should_take_narratron_game_action = 0.1
+    harness.player_game_decision = GameControlDecision(
+        narration_request=None,
+        reason="Routine UI placement.",
+    )
+    tool1 = harness.new_tool(game)
+    assert "error" not in tool1.resolve_action("Enter the exchange hall.", drain=True)
+
+    harness.should_take_narratron_game_action = 0.95
+    narratron_calls = 0
+
+    def fail_on_second_move(
+        session: StorySession, role: OrchestrationRole, prompt: str, *, timeout: float = 60.0, stage_id: str = "",
+    ) -> str:
+        nonlocal narratron_calls
+        if role == "narratron_game":
+            harness.calls.append(role)
+            harness.prompts.append((role, prompt))
+            narratron_calls += 1
+            if narratron_calls == 1:
+                return GameControlDecision(narration_request=None, reason="First move stays routine.").model_dump_json()
+            raise RuntimeError("Simulated crash before second move ui_followup")
+        return harness.model_run(role, prompt)
+
+    harness.response_model = fail_on_second_move
+    game.on_player_action = tool1._handle_player_game_action
+
+    game.act(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
+    game.act(GameAction(name="player_place", arguments={"item": "blue"}, revision=1))
+    assert tool1.canvas_manager.story.input_cycle.wait(5)
+
+    turns_before = tool1.turn_journal.turns()[1:]
+    assert len(turns_before) == 2
+    assert turns_before[0].cycle_id == turns_before[1].cycle_id
+    assert turns_before[0].player_game_completed and turns_before[0].narratron_game_completed
+    assert not turns_before[0].recorder_completed
+    assert turns_before[1].player_game_completed and not turns_before[1].narratron_game_completed
+    tool1.close()
+
+    # Restart with g2's Narratron followup requesting SM2 narration.
+    harness.response_model = harness.default_response_model
+    harness.narratron_game_decision = GameControlDecision(
+        game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=2),),
+        narration_request=NarrationRequest(
+            user_action="The Keeper answers the second placement dramatically.",
+            brief="The Keeper slams the green relic onto the table.",
+        ),
+        reason="Dramatic counter on second batched move.",
+    )
+    harness.calls.clear()
+    game_reloaded = GameState(game_dir, MagicMock(), MagicMock())
+    game_reloaded.load(
+        {"definition_hash": game.definition_hash, "revision": game.revision, "state": game.state}
+    )
+    delivered = MagicMock()
+    tool2 = harness.new_tool(game_reloaded)
+    tool2.on_scene_reaction = delivered
+    assert tool2.wait_for_pending_events(5)
+
+    turns_after = tool2.turn_journal.turns()[1:]
+    assert turns_after[1].responder_skipped is False
+    assert turns_after[1].response is not None
+    assert all(t.completed and t.recorder_completed for t in turns_after)
+    assert "responder" in harness.calls
+    assert game_reloaded.revision == 3

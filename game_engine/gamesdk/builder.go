@@ -168,9 +168,10 @@ type GameDefinition struct {
 	Headless       bool                            `json:"headless,omitempty"`
 	LocalPreview   bool                            `json:"local_preview,omitempty"`
 	CanvasAPI      *CanvasAPIDefinition            `json:"canvas_api,omitempty"`
-	Keyboard       *KeyboardDefinition             `json:"keyboard,omitempty"`
-	Instructions   string                          `json:"instructions,omitempty"`
-	ModelState     *string                         `json:"model_state,omitempty"`
+	Keyboard        *KeyboardDefinition             `json:"keyboard,omitempty"`
+	Instructions    string                          `json:"instructions,omitempty"`
+	BootstrapAction string                          `json:"bootstrap_action,omitempty"`
+	ModelState      *string                         `json:"model_state,omitempty"`
 	Initial        map[string]any                  `json:"initial"`
 	StateSchema    Schema                          `json:"state_schema"`
 	Constants      map[string]any                  `json:"constants,omitempty"`
@@ -446,9 +447,10 @@ type GameBuilder struct {
 	headless       bool
 	localPreview   bool
 	canvasAPI      *CanvasAPIDefinition
-	keyboard       *KeyboardDefinition
-	instructions   string
-	modelState     *string
+	keyboard        *KeyboardDefinition
+	instructions    string
+	bootstrapAction string
+	modelState      *string
 	modelStateFn   any
 	stateType           reflect.Type
 	constantsType       reflect.Type
@@ -487,6 +489,13 @@ func (g *GameBuilder) LocalPreview(enabled bool) *GameBuilder {
 // Instructions sets the Narratron game controller / live-agent instructions.
 func (g *GameBuilder) Instructions(text string) *GameBuilder {
 	g.instructions = text
+	return g
+}
+
+// BootstrapAction designates a zero-argument narratron transition executed
+// automatically once at session startup before Turn 1.
+func (g *GameBuilder) BootstrapAction(name string) *GameBuilder {
+	g.bootstrapAction = name
 	return g
 }
 

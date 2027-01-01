@@ -110,6 +110,7 @@ type prepared struct {
 	View             []rendered               `json:"view"`
 	ModelState       interface{}              `json:"model_state"`
 	Actions          map[string]interface{}   `json:"actions"`
+	PlayerActions    map[string]interface{}   `json:"player_actions"`
 	Candidates       []map[string]interface{} `json:"candidates"`
 	SVGExpandedBytes int                      `json:"svg_expanded_bytes"`
 	CanvasEffects    []interface{}            `json:"canvas_effects,omitempty"`
@@ -844,7 +845,12 @@ func viewNodesAllowContributor(nodes []rendered, actionName string, actionArgs m
 }
 
 func (e *execution) prepare(state map[string]interface{}) (prepared, error) {
-	out := prepared{State: state, Actions: map[string]interface{}{}, Candidates: []map[string]interface{}{}}
+	out := prepared{
+		State:         state,
+		Actions:       map[string]interface{}{},
+		PlayerActions: map[string]interface{}{},
+		Candidates:    []map[string]interface{}{},
+	}
 	s, err := e.stateScope(state)
 	if err != nil {
 		return out, err
@@ -876,15 +882,20 @@ func (e *execution) prepare(state map[string]interface{}) (prepared, error) {
 		}
 	}
 	for name, t := range e.pkg.def.Transitions {
-		if t.Actor != "narratron" {
-			continue
-		}
-		v, err := e.eval(t.Available, s)
-		if err != nil {
-			return out, err
+		var v ref.Val = types.True
+		if t.Available != "" {
+			v, err = e.eval(t.Available, s)
+			if err != nil {
+				return out, err
+			}
 		}
 		if v == types.True {
-			out.Actions[name] = map[string]interface{}{"description": t.Description, "parameters": t.Parameters}
+			entry := map[string]interface{}{"description": t.Description, "parameters": t.Parameters}
+			if t.Actor == "narratron" {
+				out.Actions[name] = entry
+			} else {
+				out.PlayerActions[name] = entry
+			}
 		} else if v != types.False {
 			return out, fmt.Errorf("availability must be boolean")
 		}

@@ -1,6 +1,6 @@
 # ADR-004: Unified Player/Narratron Game Pipeline in StoryGameModule
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2027-01-01
 - Scope: Adventure Mode game orchestration in `components/story` and `game_engine`
 - Supersedes in part: [ADR-002](adr-002-story-game-module.md) (dual ingress paths and monolithic `StoryGameModule`)
@@ -111,3 +111,9 @@ Splitting `StoryGameModule` into `PlayerGameModule` and `NarratronGameModule` en
   2. *Dramatic UI or Narratron move* (Checkers): Brief triggers Responder once, with no duplicate narration or re-entry.
   3. *Voice/text move & blocked move* (Umbral Dungeon): Spoken descent resolves in `PlayerGameModule` before Responder; illegal descent (Level 2 bedrock or locked hatch) produces a grounded blocked brief and zero invalid `GameState` mutations; narrative-triggered `set_exit`/`update_room` executes afterward in `NarratronGameModule`.
 - **Crash/recovery tests**: Interrupt and replay turns after `player_game_completed` and after Responder completion to verify idempotent receipt reuse and no duplicate actions.
+
+## Implementation notes
+
+- **`game_engine`**: Added `"player"` audience to `GameState.story_snapshot`, `player_actions` across Python (`game_runtime.py`, `canvas_evaluation.py`) and Go (`cel_go_worker/main.go`, `go_cel.py`), actor-scoped `GameState.commit_story_action(..., actor=...)` (suppressing duplicate UI callbacks/pending queue on story commits), and `bootstrap_action` validation/execution (`GameDefinition.bootstrap_action`, `gamesdk.GameBuilder.BootstrapAction`, `GameState.bootstrap_if_needed()`).
+- **`components/story`**: Split `story_game_module.py` into actor-isolated `PlayerGameModule` and `NarratronGameModule` with `GameActorBoundaryError`; split `StoryTurn.game_completed` into `player_game_completed` and `narratron_game_completed` with legacy migration; namespaced `StoryRecordingJournal.game_control_decisions` by `stage` (`"player_game"` / `"narratron_game"`) with SQLite table migration and atomic commit of pre-response player receipts; injected `# Authoritative Game Outcome Brief` into `StoryResponseModule`; updated `StoryRecorderModule` to reconcile both player and Narratron receipts; unified `StoryEngine` execution and session bootstrap.
+- **Adventure migration**: Migrated `adventures/umbral-dungeon` (`bootstrap_action: "init_dungeon"`, `Actor("player")` on `move`/`update_inventory`/`mark_escaped`, removed the `Dungeon Map State` Recorder sticky bridge, and split `lore/GAME.md`) and updated `adventures/example_adventure/lore/GAME.md`.

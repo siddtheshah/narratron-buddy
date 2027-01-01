@@ -54,6 +54,7 @@ class Prepared(GameModel):
     view: list[RenderedNode]
     model_state: JsonValue
     actions: dict[str, JsonValue]
+    player_actions: dict[str, JsonValue] = Field(default_factory=dict)
     candidates: list[dict[str, JsonValue]] = Field(default_factory=list)
     svg_expanded_bytes: int = 0
     canvas_effects: list[JsonValue] = Field(default_factory=list)
@@ -293,6 +294,8 @@ def validate_prepared(program: GameProgram, prepared: Prepared) -> list[JsonValu
         raise ValueError("Model-facing game state exceeds its size budget.")
     if len(json.dumps(prepared.actions, ensure_ascii=False).encode("utf-8")) > MAX_VALUE_BYTES:
         raise ValueError("Model-facing game actions exceed their size budget.")
+    if len(json.dumps(prepared.player_actions, ensure_ascii=False).encode("utf-8")) > MAX_VALUE_BYTES:
+        raise ValueError("Model-facing player game actions exceed their size budget.")
     return view
 
 
@@ -327,6 +330,7 @@ def load_go_package(
     program.initial_view = validate_prepared(program, prepared)
     program.initial_model_state = prepared.model_state
     program.initial_narratron_actions = prepared.actions
+    program.initial_player_actions = prepared.player_actions
     return program
 
 

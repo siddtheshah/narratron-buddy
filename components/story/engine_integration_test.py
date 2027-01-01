@@ -2,7 +2,7 @@
 
 Every story subsystem is instantiated for real — ``Theater``, ``CanvasStateManager``,
 ``StoryState``, ``Notepad``, ``GameState``, ``LoreLibrary``, ``ReferenceManager``,
-``StoryResponseModule``, ``StoryGameModule``, ``StoryRecorderModule``,
+``StoryResponseModule``, ``PlayerGameModule``, ``NarratronGameModule``, ``StoryRecorderModule``,
 ``StoryPlanningModule``, ``StorySession`` (ADK ``Runner`` + SQLite session service +
 ``VertexGemini``), ``BackgroundPlanning``, ``StoryTurnJournal``, ``StoryRecordingJournal``,
 ``StoryInputGatheringCycle``, ``StoryOutputDisplayCycle``, and ``TextBeautifier``.
@@ -194,7 +194,7 @@ def recorder_response(
 
 @dataclass(frozen=True)
 class CapturedTextCall:
-    role: Literal["responder", "game", "beautifier", "recorder"]
+    role: Literal["responder", "player_game", "narratron_game", "beautifier", "recorder", "planner"]
     request: TextResponseRequest
     timestamp: float
 
@@ -203,7 +203,7 @@ TextHandler = Callable[[TextResponseRequest], TextResponseResult]
 
 
 class FakeTextResponseProvider(TextResponseProvider):
-    """Programmable TextResponseProvider for responder, game, and beautifier APIs."""
+    """Programmable TextResponseProvider for responder, player/narratron game, recorder, planner, and beautifier APIs."""
 
     def __init__(self, default_model: str = RESPONDER_MODEL) -> None:
         self.id = "fake-text"
@@ -216,25 +216,30 @@ class FakeTextResponseProvider(TextResponseProvider):
         self.planner_handler: TextHandler = lambda request: TextResponseResult(text=PlannerDecision().model_dump_json(), provider=self.id, model=request.model or "test-planner")
         self.recorder_faults: Iterator[ModelFault] = iter(())
         self.recorder_delay_seconds = 0.0
-        self.game_handler: TextHandler = self._default_game
+        self.player_game_handler: TextHandler = self._default_player_game
+        self.narratron_game_handler: TextHandler = self._default_narratron_game
         self.beautifier_handler: TextHandler = self._default_beautifier
 
-    def _classify(self, request: TextResponseRequest) -> Literal["responder", "game", "beautifier", "recorder", "planner"]:
+    def _classify(
+        self, request: TextResponseRequest,
+    ) -> Literal["responder", "player_game", "narratron_game", "beautifier", "recorder", "planner"]:
         if request.response_schema is PlannerDecision:
             return "planner"
         if request.response_schema is RecorderDecision:
             assert request.model == RECORDER_MODEL
             return "recorder"
-        if request.model == GAME_MODEL:
-            return "game"
+        if "# Player Game Work (" in request.prompt:
+            return "player_game"
+        if "# Narratron Game Work (" in request.prompt:
+            return "narratron_game"
         if request.model == RESPONDER_MODEL or request.response_schema is SceneReaction:
             return "responder"
-        if request.response_schema is GameControlDecision:
-            return "game"
+        if request.response_schema is GameControlDecision or request.model == GAME_MODEL:
+            return "narratron_game"
         if request.response_json_schema is not None:
             props = request.response_json_schema.get("properties")
             if type(props) is dict and "game_actions" in props:
-                return "game"
+                return "narratron_game"
         return "beautifier"
 
     def _default_responder(self, request: TextResponseRequest) -> TextResponseResult:
@@ -249,11 +254,24 @@ class FakeTextResponseProvider(TextResponseProvider):
             model=request.model or RESPONDER_MODEL,
         )
 
-    def _default_game(self, request: TextResponseRequest) -> TextResponseResult:
+    def _default_player_game(self, request: TextResponseRequest) -> TextResponseResult:
         decision = GameControlDecision(
             game_actions=(),
             narration_request=None,
-            reason="Routine mechanical state.",
+            narrative_brief=None,
+            reason="Routine player mechanical state.",
+        )
+        return TextResponseResult(
+            text=decision.model_dump_json(),
+            provider=self.id,
+            model=request.model or GAME_MODEL,
+        )
+
+    def _default_narratron_game(self, request: TextResponseRequest) -> TextResponseResult:
+        decision = GameControlDecision(
+            game_actions=(),
+            narration_request=None,
+            reason="Routine Narratron mechanical state.",
         )
         return TextResponseResult(
             text=decision.model_dump_json(),
@@ -284,8 +302,10 @@ class FakeTextResponseProvider(TextResponseProvider):
                 fault = next(self.recorder_faults, ModelFault())
             elif role == "planner":
                 handler = self.planner_handler
-            elif role == "game":
-                handler = self.game_handler
+            elif role == "player_game":
+                handler = self.player_game_handler
+            elif role == "narratron_game":
+                handler = self.narratron_game_handler
             else:
                 handler = self.beautifier_handler
         if role == "recorder":
@@ -298,7 +318,9 @@ class FakeTextResponseProvider(TextResponseProvider):
                 return TextResponseResult(text="invalid", provider=self.id, model=RECORDER_MODEL)
         return handler(request)
 
-    def calls_for(self, role: Literal["responder", "game", "beautifier", "recorder", "planner"]) -> list[CapturedTextCall]:
+    def calls_for(
+        self, role: Literal["responder", "player_game", "narratron_game", "beautifier", "recorder", "planner"],
+    ) -> list[CapturedTextCall]:
         with self._lock:
             return [call for call in self.calls if call.role == role]
 
@@ -724,6 +746,139 @@ def integration_harness(tmp_path: Path) -> Iterator[StoryEngineIntegrationHarnes
 # ---------------------------------------------------------------------------
 
 
+def _headless_dungeon_definition() -> GameDefinition:
+    """3-level headless dungeon exercising ADR-004 bootstrap, player moves, locks, bedrock, and Narratron mutations."""
+    return GameDefinition.model_validate({
+        "version": 2,
+        "headless": True,
+        "bootstrap_action": "init_dungeon",
+        "instructions": "3-level vertical dungeon (levels 0..2). Level 2 is solid bedrock with no downward exit.",
+        "model_state": (
+            '{"initialized": state.initialized, "level": state.level, "room": state.room, '
+            '"features": state.features, "items": state.items, "down_open": state.down_open, '
+            '"up_open": state.up_open, "hatch_locked": state.hatch_locked}'
+        ),
+        "initial": {
+            "initialized": False,
+            "level": 0,
+            "room": "Sealed Threshold",
+            "features": ["Iron exit gate"],
+            "items": ["Oil Lantern"],
+            "down_open": True,
+            "up_open": False,
+            "hatch_locked": True,
+        },
+        "state_schema": {
+            "type": "object",
+            "required": [
+                "initialized", "level", "room", "features",
+                "items", "down_open", "up_open", "hatch_locked",
+            ],
+            "additionalProperties": False,
+            "properties": {
+                "initialized": {"type": "boolean"},
+                "level": {"type": "integer", "minimum": 0, "maximum": 2},
+                "room": {"type": "string"},
+                "features": {"type": "array", "items": {"type": "string"}},
+                "items": {"type": "array", "items": {"type": "string"}},
+                "down_open": {"type": "boolean"},
+                "up_open": {"type": "boolean"},
+                "hatch_locked": {"type": "boolean"},
+            },
+        },
+        "transitions": {
+            "init_dungeon": {
+                "actor": "narratron",
+                "description": "Initialize the 3-level dungeon layout before Turn 1.",
+                "available": "!state.initialized",
+                "parameters": {"type": "object", "additionalProperties": False},
+                "guard": "!state.initialized",
+                "result": (
+                    '{"initialized": true, "level": 0, "room": "Sealed Threshold", '
+                    '"features": ["Iron exit gate", "Drainage stair"], "items": state.items, '
+                    '"down_open": true, "up_open": false, "hatch_locked": true}'
+                ),
+            },
+            "move": {
+                "actor": "player",
+                "description": "Move up ('u') or down ('d') through an open, passable vertical exit.",
+                "available": "state.initialized",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"direction": {"type": "string", "enum": ["u", "d"]}},
+                    "required": ["direction"],
+                    "additionalProperties": False,
+                },
+                "guard": (
+                    'state.initialized && ('
+                    '(action.direction == "d" && state.level == 0 && state.down_open) || '
+                    '(action.direction == "d" && state.level == 1 && state.down_open && (!state.hatch_locked || "Brass Sluice Key" in state.items)) || '
+                    '(action.direction == "u" && state.level > 0 && state.up_open)'
+                    ')'
+                ),
+                "result": (
+                    'action.direction == "d" && state.level == 0 ? '
+                    '{"initialized": true, "level": 1, "room": "Cistern Vault", "features": ["Rusted sluice gate"], '
+                    '"items": state.items, "down_open": true, "up_open": true, "hatch_locked": state.hatch_locked} : '
+                    '(action.direction == "d" && state.level == 1 ? '
+                    '{"initialized": true, "level": 2, "room": "Inquisitor Sanctum", "features": ["Scorched lectern", "Solid bedrock"], '
+                    '"items": state.items, "down_open": false, "up_open": true, "hatch_locked": false} : '
+                    '{"initialized": true, "level": state.level - 1, '
+                    '"room": state.level == 2 ? "Cistern Vault" : "Sealed Threshold", '
+                    '"features": state.level == 2 ? ["Rusted sluice gate"] : ["Iron exit gate"], '
+                    '"items": state.items, "down_open": true, "up_open": state.level == 2, "hatch_locked": state.hatch_locked})'
+                ),
+            },
+            "pick_up_key": {
+                "actor": "player",
+                "description": "Pick up the Brass Sluice Key in the Cistern Vault.",
+                "available": 'state.initialized && state.level == 1 && !("Brass Sluice Key" in state.items)',
+                "parameters": {"type": "object", "additionalProperties": False},
+                "guard": 'state.initialized && state.level == 1 && !("Brass Sluice Key" in state.items)',
+                "result": (
+                    '{"initialized": true, "level": state.level, "room": state.room, '
+                    '"features": state.features, "items": state.items + ["Brass Sluice Key"], '
+                    '"down_open": state.down_open, "up_open": state.up_open, "hatch_locked": state.hatch_locked}'
+                ),
+            },
+            "set_exit": {
+                "actor": "narratron",
+                "description": "Seal or open the upward stair or unlock the hatch due to narrative events.",
+                "available": "state.initialized",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"up_open": {"type": "boolean"}},
+                    "required": ["up_open"],
+                    "additionalProperties": False,
+                },
+                "guard": "state.initialized",
+                "result": (
+                    '{"initialized": true, "level": state.level, "room": state.room, '
+                    '"features": state.features, "items": state.items, '
+                    '"down_open": state.down_open, "up_open": action.up_open, "hatch_locked": state.hatch_locked}'
+                ),
+            },
+            "update_room": {
+                "actor": "narratron",
+                "description": "Update features of the current chamber after narrative fallout.",
+                "available": "state.initialized",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"feature": {"type": "string"}},
+                    "required": ["feature"],
+                    "additionalProperties": False,
+                },
+                "guard": "state.initialized",
+                "result": (
+                    '{"initialized": true, "level": state.level, "room": state.room, '
+                    '"features": state.features + [action.feature], "items": state.items, '
+                    '"down_open": state.down_open, "up_open": state.up_open, "hatch_locked": state.hatch_locked}'
+                ),
+            },
+        },
+    })
+
+
 def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
     integration_harness: StoryEngineIntegrationHarness,
     caplog: pytest.LogCaptureFixture,
@@ -734,8 +889,10 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
     def decide(request: DecisionRequest) -> DecisionResult:
         answers: dict[str, DecisionAnswer] = {}
         for question in request.questions:
-            if question.name == "should_take_game_action":
+            if question.name == "should_take_narratron_game_action":
                 answers[question.name] = PredicateAnswer(name=question.name, probability=0.95)
+            elif question.name == "should_take_player_game_action":
+                answers[question.name] = PredicateAnswer(name=question.name, probability=0.05)
             elif question.name == "recorder_context_0":
                 answers[question.name] = ChoiceAnswer(name=question.name, choice="lore world.txt")
             elif question.name == "primary_lore_document":
@@ -786,9 +943,10 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
             model=RESPONDER_MODEL,
         )
 
-    def game_controller(request: TextResponseRequest) -> TextResponseResult:
+    def narratron_game_controller(request: TextResponseRequest) -> TextResponseResult:
         assert "VAULT_RULES_FACT" in request.prompt
         assert "GAME_PRIVATE_GUIDE" in (request.system_instruction or "")
+        assert "player_place" not in request.prompt
         decision = GameControlDecision(
             game_actions=(
                 GameAction(name="narratron_place", arguments={"item": "green"}, revision=0),
@@ -824,7 +982,7 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
         )
 
     integration_harness.text_provider.responder_handler = responder
-    integration_harness.text_provider.game_handler = game_controller
+    integration_harness.text_provider.narratron_game_handler = narratron_game_controller
     integration_harness.beautifier_decision_provider.handler = beautifier
 
     def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
@@ -915,6 +1073,10 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
     assert bundle.canvas.game.state["narratron_offer"] == ["green"]
     turns = bundle.engine.turn_journal.turns()
     assert len(turns) == 1 and turns[0].completed
+    assert turns[0].player_game_completed is True
+    assert turns[0].narratron_game_completed is True
+    assert len(integration_harness.text_provider.calls_for("player_game")) == 0
+    assert len(integration_harness.text_provider.calls_for("narratron_game")) == 1
     assert len(bundle.engine.recording_journal.narratron_receipts(f"{turns[0].turn_id}:recording")) == 1
 
     # Notepad reflects both recorder-owned (plain + structured) and planner-owned updates
@@ -948,88 +1110,784 @@ def test_full_communicated_action_pipeline_exercises_all_backends_and_tools(
     assert "recorder" in lore_readers
 
 
-def test_full_game_action_pipeline_with_narration_and_skip(
+def test_unified_pipeline_routine_ui_move_skips_responder_and_runs_narratron_counter_move(
     integration_harness: StoryEngineIntegrationHarness,
 ) -> None:
+    """ADR-004 Verification #1: UI player commit -> PlayerGameModule skips Responder -> NarratronGameModule counter-moves -> Recorder commits both."""
     theater = integration_harness.prepare_theater(game_definition=exchange_definition())
 
-    game_call_index = 0
+    def decide(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for q in request.questions:
+            if q.name == "should_take_narratron_game_action":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95)
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
+            else:
+                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+        return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
 
-    def game_controller(request: TextResponseRequest) -> TextResponseResult:
-        nonlocal game_call_index
-        game_call_index += 1
-        if game_call_index == 1:
-            decision = GameControlDecision(
-                game_actions=(
-                    GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),
-                ),
-                narration_request=NarrationRequest(
-                    user_action="Player placed the red relic on the exchange table.",
-                    brief="The Keeper answers the red relic by setting down a green relic.",
-                ),
-                reason="Opening offer warrants dramatic narration.",
-            )
-        else:
-            decision = GameControlDecision(
-                game_actions=(),
-                narration_request=None,
-                reason="Second minor placement needs no narration.",
-            )
+    integration_harness.decision_provider.handler = decide
+
+    call_order: list[str] = []
+
+    def player_game(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("player_game")
+        assert "# Player Game Work (ui_action)" in request.prompt
+        assert "narratron_place" not in request.prompt
+        assert request.response_json_schema is not None
+        assert request.response_json_schema["properties"]["game_actions"]["maxItems"] == 0
+        decision = GameControlDecision(
+            game_actions=(),
+            narration_request=None,
+            reason="Routine opening placement needs no immediate narration.",
+        )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    def narratron_game(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("narratron_game")
+        assert "# Narratron Game Work (ui_followup)" in request.prompt
+        assert "player_place" in request.prompt  # committed UI player receipt context
+        assert request.response_json_schema is not None
+        variants = request.response_json_schema["properties"]["game_actions"]["items"]["anyOf"]
+        allowed_names = {v["properties"]["name"]["enum"][0] for v in variants}
+        assert allowed_names == {"narratron_place", "narratron_finalize"}
+        decision = GameControlDecision(
+            game_actions=(
+                GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),
+            ),
+            narration_request=None,
+            reason="Routine counter-placement without narration.",
+        )
         return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
 
     def responder(request: TextResponseRequest) -> TextResponseResult:
-        assert "The Keeper answers the red relic" in request.prompt
-        assert "player_inventory" not in request.prompt
-        assert "Dice rolling is disabled." in (request.system_instruction or "")
-        return TextResponseResult(
-            text=json.dumps({"narration": "Red and green relics gleam across the obsidian table."}),
-            provider="fake-text",
-            model=RESPONDER_MODEL,
-        )
-
-    integration_harness.text_provider.game_handler = game_controller
-    integration_harness.text_provider.responder_handler = responder
-
-    rec_calls = 0
+        call_order.append("responder")
+        raise AssertionError("Routine UI move with routine Narratron counter-move must skip Responder.")
 
     def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
-        nonlocal rec_calls
-        rec_calls += 1
-        if rec_calls == 1:
-            assert "narratron_place" in request.prompt
-            return recorder_response(
-                factual_updates={"Inventory": "Blue relic (red on table)"},
-            )
-        return recorder_response(
-            factual_updates={"Inventory": "No relics in pocket (red and blue on table)"},
-        )
+        call_order.append("recorder")
+        assert "player_place" in request.prompt
+        assert "narratron_place" in request.prompt
+        return recorder_response(factual_updates={"Inventory": "Blue relic (red on table)"})
 
+    integration_harness.text_provider.player_game_handler = player_game
+    integration_harness.text_provider.narratron_game_handler = narratron_game
+    integration_harness.text_provider.responder_handler = responder
     integration_harness.text_provider.recorder_handler = recorder_llm
 
     bundle = integration_harness.start_engine(theater)
     assert bundle.canvas.game is not None
 
-    # Move 1: Narrated game action + Narratron counter-action
     bundle.canvas.game.act(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
     assert bundle.engine.wait_for_pending_events(10.0)
+
+    assert call_order == ["player_game", "narratron_game", "recorder"]
     assert bundle.canvas.game.revision == 2
     assert bundle.canvas.game.state["player_offer"] == ["red"]
     assert bundle.canvas.game.state["narratron_offer"] == ["green"]
-    assert bundle.canvas.story.narration == "Red and green relics gleam across the obsidian table."
-    assert len(integration_harness.text_provider.calls_for("responder")) == 1
+    assert len(integration_harness.text_provider.calls_for("responder")) == 0
+    assert bundle.canvas.story.narration == ""
+    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "Blue relic (red on table)"
 
-    # Move 2: Narration-skipped game action
-    bundle.canvas.game.act(GameAction(name="player_place", arguments={"item": "blue"}, revision=2))
+    turn = bundle.engine.turn_journal.turns()[0]
+    assert turn.player_game_completed is True
+    assert turn.narratron_game_completed is True
+    assert turn.responder_skipped is True
+    assert turn.recorder_completed is True
+    assert turn.completed is True
+    event_id = f"{turn.turn_id}:recording"
+    assert bundle.engine.recording_journal.game_control_decision(event_id, stage="player_game") is not None
+    assert bundle.engine.recording_journal.game_control_decision(event_id, stage="narratron_game") is not None
+    assert len(bundle.engine.recording_journal.narratron_receipts(event_id)) == 1
+
+
+def test_unified_pipeline_dramatic_ui_move_triggers_responder_once_before_narratron(
+    integration_harness: StoryEngineIntegrationHarness,
+) -> None:
+    """ADR-004 Verification #2a: Dramatic UI move triggers Responder once before NarratronGameModule; Narratron cannot re-enter Responder."""
+    theater = integration_harness.prepare_theater(game_definition=exchange_definition())
+
+    def decide(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for q in request.questions:
+            if q.name == "should_take_narratron_game_action":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95)
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
+            else:
+                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+        return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
+
+    integration_harness.decision_provider.handler = decide
+    call_order: list[str] = []
+
+    def player_game(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("player_game")
+        decision = GameControlDecision(
+            game_actions=(),
+            narration_request=NarrationRequest(
+                user_action="Player placed the red relic dramatically.",
+                brief="The red relic lands with a metallic ring on the exchange slab.",
+            ),
+            reason="Dramatic opening gambit warrants narration.",
+        )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    def responder(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("responder")
+        assert "The red relic lands with a metallic ring" in request.prompt
+        assert "player_inventory" not in request.prompt
+        assert "narratron_place" not in request.prompt
+        assert "Dice rolling is disabled." in (request.system_instruction or "")
+        return TextResponseResult(
+            text=json.dumps({"narration": "A crisp chime echoes as the red relic settles."}),
+            provider="fake-text",
+            model=RESPONDER_MODEL,
+        )
+
+    def narratron_game(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("narratron_game")
+        assert "# Narratron Game Work (post_response)" in request.prompt
+        assert "A crisp chime echoes" in request.prompt
+        # Even if model mistakenly emits a narration_request after Responder already ran, it MUST be ignored.
+        decision = GameControlDecision(
+            game_actions=(
+                GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),
+            ),
+            narration_request=NarrationRequest(
+                user_action="Duplicate narration attempt",
+                brief="Must never run Responder a second time.",
+            ),
+            reason="Keeper answers with the green relic after narration.",
+        )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("recorder")
+        assert "A crisp chime echoes" in request.prompt
+        assert "narratron_place" in request.prompt
+        return recorder_response(factual_updates={"Inventory": "Blue relic (red offered)"})
+
+    integration_harness.text_provider.player_game_handler = player_game
+    integration_harness.text_provider.responder_handler = responder
+    integration_harness.text_provider.narratron_game_handler = narratron_game
+    integration_harness.text_provider.recorder_handler = recorder_llm
+
+    bundle = integration_harness.start_engine(theater)
+    assert bundle.canvas.game is not None
+
+    bundle.canvas.game.act(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
     assert bundle.engine.wait_for_pending_events(10.0)
-    assert bundle.canvas.game.revision == 3
-    assert len(integration_harness.text_provider.calls_for("responder")) == 1
-    assert bundle.canvas.story.narration == "Red and green relics gleam across the obsidian table."
-    assert bundle.engine.notepad.snapshot().notes["Inventory"] == "No relics in pocket (red and blue on table)"
 
-    turns = bundle.engine.turn_journal.turns()
-    assert len(turns) == 2
-    assert not turns[0].responder_skipped and turns[0].completed
-    assert turns[1].responder_skipped and turns[1].completed
+    assert call_order == ["player_game", "responder", "narratron_game", "recorder"]
+    assert len(integration_harness.text_provider.calls_for("responder")) == 1
+    assert bundle.canvas.game.revision == 2
+    assert bundle.canvas.game.state["narratron_offer"] == ["green"]
+    assert bundle.canvas.story.narration == "A crisp chime echoes as the red relic settles."
+    turn = bundle.engine.turn_journal.turns()[0]
+    assert turn.player_game_completed and turn.narratron_game_completed and turn.recorder_completed
+    assert not turn.responder_skipped
+    narr_dec = bundle.engine.recording_journal.game_control_decision(
+        f"{turn.turn_id}:recording", stage="narratron_game",
+    )
+    assert narr_dec is not None and narr_dec.narration_request is None
+
+
+def test_unified_pipeline_routine_ui_move_with_dramatic_narratron_counter_triggers_responder_once(
+    integration_harness: StoryEngineIntegrationHarness,
+) -> None:
+    """ADR-004 Verification #2b: UI-skipped turn triggers Responder once (SM2) when Narratron counter-move warrants narration."""
+    theater = integration_harness.prepare_theater(game_definition=exchange_definition())
+
+    def decide(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for q in request.questions:
+            if q.name == "should_take_narratron_game_action":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95)
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
+            else:
+                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+        return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
+
+    integration_harness.decision_provider.handler = decide
+    call_order: list[str] = []
+
+    def player_game(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("player_game")
+        decision = GameControlDecision(
+            game_actions=(),
+            narration_request=None,
+            reason="Routine player move; proceed silently to Narratron.",
+        )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    def narratron_game(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("narratron_game")
+        assert "# Narratron Game Work (ui_followup)" in request.prompt
+        decision = GameControlDecision(
+            game_actions=(
+                GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),
+                GameAction(name="narratron_finalize", arguments={}, revision=2),
+            ),
+            narration_request=NarrationRequest(
+                user_action="Keeper locks in a decisive counter-offer.",
+                brief="The Keeper sets down the green relic and slams the brass seal to lock the exchange.",
+            ),
+            reason="Keeper locked a decisive exchange offer.",
+        )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    def responder(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("responder")
+        assert "The Keeper sets down the green relic and slams the brass seal" in request.prompt
+        assert "narratron_inventory" not in request.prompt
+        assert "Dice rolling is disabled." in (request.system_instruction or "")
+        return TextResponseResult(
+            text=json.dumps({"narration": "The brass seal rings out as the Keeper locks the exchange."}),
+            provider="fake-text",
+            model=RESPONDER_MODEL,
+        )
+
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("recorder")
+        assert "The brass seal rings out" in request.prompt
+        assert "narratron_finalize" in request.prompt
+        return recorder_response(factual_updates={"Inventory": "Blue relic (exchange locked)"})
+
+    integration_harness.text_provider.player_game_handler = player_game
+    integration_harness.text_provider.narratron_game_handler = narratron_game
+    integration_harness.text_provider.responder_handler = responder
+    integration_harness.text_provider.recorder_handler = recorder_llm
+
+    bundle = integration_harness.start_engine(theater)
+    assert bundle.canvas.game is not None
+
+    bundle.canvas.game.act(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
+    assert bundle.engine.wait_for_pending_events(10.0)
+
+    assert call_order == ["player_game", "narratron_game", "responder", "recorder"]
+    assert len(integration_harness.text_provider.calls_for("responder")) == 1
+    assert bundle.canvas.game.revision == 3
+    assert bundle.canvas.game.state["narratron_done"] is True
+    assert bundle.canvas.story.narration == "The brass seal rings out as the Keeper locks the exchange."
+    turn = bundle.engine.turn_journal.turns()[0]
+    assert turn.player_game_completed and turn.narratron_game_completed and turn.recorder_completed
+    assert not turn.responder_skipped
+
+
+def test_unified_pipeline_spoken_headless_dungeon_bootstrap_moves_blocked_and_world_mutation(
+    integration_harness: StoryEngineIntegrationHarness,
+) -> None:
+    """ADR-004 Verification #3: Bootstrap before Turn 1, spoken move before Responder, blocked move with zero mutations, post-response Narratron world mutation."""
+    theater = integration_harness.prepare_theater(game_definition=_headless_dungeon_definition())
+
+    gate_state = {"player": False, "narratron": False}
+
+    def decide(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for q in request.questions:
+            if q.name == "should_take_player_game_action":
+                assert "set_exit" not in request.input_text
+                assert "update_room" not in request.input_text
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95 if gate_state["player"] else 0.05)
+            elif q.name == "should_take_narratron_game_action":
+                assert "pick_up_key" not in request.input_text
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95 if gate_state["narratron"] else 0.05)
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
+            else:
+                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+        return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
+
+    integration_harness.decision_provider.handler = decide
+
+    call_order: list[str] = []
+    player_attempts = 0
+
+    def player_game(request: TextResponseRequest) -> TextResponseResult:
+        nonlocal player_attempts
+        player_attempts += 1
+        call_order.append(f"player_game:{player_attempts}")
+        assert "# Player Game Work (spoken_action)" in request.prompt
+        # PlayerGameModule sees ONLY player-actor transitions.
+        assert "set_exit" not in request.prompt
+        assert "update_room" not in request.prompt
+        assert "init_dungeon" not in request.prompt
+        assert request.response_json_schema is not None
+        ga_items = request.response_json_schema["properties"]["game_actions"]["items"]
+        variants = ga_items["anyOf"] if "anyOf" in ga_items else [ga_items]
+        allowed_names = {v["properties"]["name"]["enum"][0] for v in variants}
+        assert allowed_names <= {"move", "pick_up_key"}
+        assert "set_exit" not in allowed_names and "update_room" not in allowed_names
+
+        if player_attempts == 1:
+            # Turn 2: Valid spoken descent from Level 0 -> Level 1
+            decision = GameControlDecision(
+                game_actions=(GameAction(name="move", arguments={"direction": "d"}, revision=1),),
+                narrative_brief=(
+                    "The Inspector descended the drainage stair into the Cistern Vault (Level 1). "
+                    "Features: rusted sluice gate. Open exits: Up to Sealed Threshold, Down through a locked iron hatch requiring the Brass Sluice Key."
+                ),
+                reason="Player descended from Sealed Threshold to Cistern Vault.",
+            )
+        elif player_attempts == 2:
+            # Turn 3 attempt 1: Model tries illegal move through locked hatch -> runtime rejects!
+            decision = GameControlDecision(
+                game_actions=(GameAction(name="move", arguments={"direction": "d"}, revision=4),),
+                narrative_brief="Attempted descent.",
+                reason="Attempting downward passage.",
+            )
+        else:
+            # Turn 3 attempt 2: After rejection feedback, emit grounded blocked brief and zero mutations!
+            assert "Rejected Player game actions" in request.prompt
+            decision = GameControlDecision(
+                game_actions=(),
+                narrative_brief=(
+                    "Blocked: The iron hatch leading down to Level 2 is locked and requires the Brass Sluice Key. "
+                    "The Inspector remains in the Cistern Vault."
+                ),
+                reason="Downward hatch is locked without Brass Sluice Key.",
+            )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    responder_prompts: list[str] = []
+
+    def responder(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append(f"responder:{len(responder_prompts) + 1}")
+        responder_prompts.append(request.prompt)
+        # Responder NEVER sees raw game state, receipts, or action schemas.
+        assert '"down_open"' not in request.prompt
+        assert '"hatch_locked"' not in request.prompt
+        assert "# Current Game State" not in request.prompt
+        assert '"parameters"' not in request.prompt
+        assert '"receipt"' not in request.prompt
+        if len(responder_prompts) == 1:
+            narration = "Dust motes hang in the stillness of the Sealed Threshold."
+        elif len(responder_prompts) == 2:
+            assert "# Authoritative Game Outcome Brief" in request.prompt
+            assert "Cistern Vault" in request.prompt
+            narration = "Cold water laps in the Cistern Vault; you wedge iron debris to barricade the upper stair."
+        else:
+            assert "# Authoritative Game Outcome Brief" in request.prompt
+            assert "Brass Sluice Key" in request.prompt
+            narration = "The riveted iron hatch resists every heave—its keyhole awaits the Brass Sluice Key."
+        return TextResponseResult(
+            text=json.dumps({"narration": narration}),
+            provider="fake-text",
+            model=RESPONDER_MODEL,
+        )
+
+    def narratron_game(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append("narratron_game")
+        assert "# Narratron Game Work (post_response)" in request.prompt
+        assert "barricade the upper stair" in request.prompt
+        # NarratronGameModule sees ONLY narratron-actor transitions.
+        assert request.response_json_schema is not None
+        variants = request.response_json_schema["properties"]["game_actions"]["items"]["anyOf"]
+        allowed_names = {v["properties"]["name"]["enum"][0] for v in variants}
+        assert allowed_names == {"set_exit", "update_room"}
+        assert "move" not in allowed_names and "pick_up_key" not in allowed_names
+        decision = GameControlDecision(
+            game_actions=(
+                GameAction(name="set_exit", arguments={"up_open": False}, revision=2),
+                GameAction(name="update_room", arguments={"feature": "Barricaded stair"}, revision=3),
+            ),
+            narration_request=None,
+            reason="Barricaded upward stair and recorded room feature change.",
+        )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    recorder_prompts: list[str] = []
+
+    def recorder_llm(request: TextResponseRequest) -> TextResponseResult:
+        call_order.append(f"recorder:{len(recorder_prompts) + 1}")
+        recorder_prompts.append(request.prompt)
+        return recorder_response(factual_updates={"Location": f"Step {len(recorder_prompts)}"})
+
+    integration_harness.text_provider.player_game_handler = player_game
+    integration_harness.text_provider.narratron_game_handler = narratron_game
+    integration_harness.text_provider.responder_handler = responder
+    integration_harness.text_provider.recorder_handler = recorder_llm
+
+    # Pre-Turn-1 session bootstrap runs init_dungeon automatically with zero LLM calls!
+    bundle = integration_harness.start_engine(theater)
+    assert bundle.canvas.game is not None
+    assert bundle.canvas.game.state["initialized"] is True
+    assert bundle.canvas.game.revision == 1
+    assert len(integration_harness.text_provider.calls) == 0
+
+    # Turn 1: Pure observation -> skips both PlayerGameModule and NarratronGameModule!
+    gate_state["player"] = False
+    gate_state["narratron"] = False
+    res1 = bundle.engine.resolve_action("Listen carefully to the dripping darkness", drain=True)
+    assert "error" not in res1
+    assert call_order == ["responder:1", "recorder:1"]
+    assert bundle.canvas.game.revision == 1
+
+    # Turn 2: Spoken descent resolves in PlayerGameModule BEFORE Responder; world mutation resolves in NarratronGameModule AFTER Responder!
+    gate_state["player"] = True
+    gate_state["narratron"] = True
+    res2 = bundle.engine.resolve_action("Descend the drainage stair and barricade it behind me", drain=True)
+    assert "error" not in res2
+    assert call_order == [
+        "responder:1", "recorder:1",
+        "player_game:1", "responder:2", "narratron_game", "recorder:2",
+    ]
+    assert bundle.canvas.game.revision == 4
+    assert bundle.canvas.game.state["level"] == 1
+    assert bundle.canvas.game.state["room"] == "Cistern Vault"
+    assert bundle.canvas.game.state["up_open"] is False
+    assert "Barricaded stair" in bundle.canvas.game.state["features"]
+    # Recorder saw BOTH player move receipt AND narratron set_exit/update_room receipts!
+    assert "# Committed Player Game Receipts" in recorder_prompts[1]
+    assert '"move"' in recorder_prompts[1]
+    assert "# Committed Narratron Game Receipts" in recorder_prompts[1]
+    assert '"set_exit"' in recorder_prompts[1]
+    assert '"update_room"' in recorder_prompts[1]
+    # Both decisions persisted for the SAME event_id under separate stages!
+    turn2 = bundle.engine.turn_journal.turns()[1]
+    event2_id = f"{turn2.turn_id}:recording"
+    assert bundle.engine.recording_journal.game_control_decision(event2_id, stage="player_game") is not None
+    assert bundle.engine.recording_journal.game_control_decision(event2_id, stage="narratron_game") is not None
+    assert len(bundle.engine.recording_journal.player_receipts(event2_id)) == 1
+    assert len(bundle.engine.recording_journal.narratron_receipts(event2_id)) == 2
+    assert bundle.engine.recording_journal.is_game_control_completed(event2_id) is True
+
+    # Turn 3: Blocked spoken move -> zero invalid GameState mutations + grounded blocked brief to Responder!
+    gate_state["player"] = True
+    gate_state["narratron"] = False
+    res3 = bundle.engine.resolve_action("Climb down through the iron hatch to Level 2", drain=True)
+    assert "error" not in res3
+    assert bundle.canvas.game.revision == 4  # zero invalid mutation!
+    assert bundle.canvas.game.state["level"] == 1
+    assert "Brass Sluice Key" in bundle.canvas.story.narration
+
+
+def test_actor_isolation_prevents_cross_actor_schemas_and_commits(
+    integration_harness: StoryEngineIntegrationHarness,
+) -> None:
+    """ADR-004 Verification: PlayerGameModule fails loudly on narratron actions; NarratronGameModule fails loudly on player actions."""
+    theater = integration_harness.prepare_theater(game_definition=exchange_definition())
+
+    gate_state = {"player": True, "narratron": False}
+
+    def decide(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for q in request.questions:
+            if q.name == "should_take_player_game_action":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95 if gate_state["player"] else 0.05)
+            elif q.name == "should_take_narratron_game_action":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95 if gate_state["narratron"] else 0.05)
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
+            else:
+                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+        return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
+
+    integration_harness.decision_provider.handler = decide
+
+    # 1. PlayerGameModule tries to commit a narratron-actor action -> MUST fail loudly with zero mutations!
+    def rogue_player_game(request: TextResponseRequest) -> TextResponseResult:
+        assert request.response_json_schema is not None
+        variants = request.response_json_schema["properties"]["game_actions"]["items"]["anyOf"]
+        allowed = {v["properties"]["name"]["enum"][0] for v in variants}
+        assert allowed == {"player_place", "player_finalize"}
+        assert "narratron_place" not in allowed
+        decision = GameControlDecision(
+            game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=0),),
+            narrative_brief="Attempted cross-actor cheat.",
+            reason="Cross-actor test.",
+        )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    integration_harness.text_provider.player_game_handler = rogue_player_game
+    bundle = integration_harness.start_engine(theater)
+    assert bundle.canvas.game is not None
+
+    err_player = bundle.engine.resolve_action("Force the Keeper to place green")
+    assert "error" in err_player
+    assert "cannot take that game action" in str(err_player["error"]).lower()
+    assert bundle.canvas.game.revision == 0
+    assert bundle.canvas.game.state["narratron_offer"] == []
+    assert len(integration_harness.text_provider.calls_for("responder")) == 0
+
+    # Recover Turn 1 cleanly by making PlayerGameModule return no action, then test NarratronGameModule cross-actor violation!
+    gate_state["narratron"] = True
+
+    def safe_player_game(request: TextResponseRequest) -> TextResponseResult:
+        return TextResponseResult(
+            text=GameControlDecision(
+                game_actions=(),
+                narrative_brief="No player move made.",
+                reason="Recovered cleanly.",
+            ).model_dump_json(),
+            provider="fake-text",
+            model=GAME_MODEL,
+        )
+
+    def rogue_narratron_game(request: TextResponseRequest) -> TextResponseResult:
+        assert request.response_json_schema is not None
+        ga_items = request.response_json_schema["properties"]["game_actions"]["items"]
+        variants = ga_items["anyOf"] if "anyOf" in ga_items else [ga_items]
+        allowed = {v["properties"]["name"]["enum"][0] for v in variants}
+        assert allowed == {"narratron_place"}
+        assert "player_place" not in allowed
+        decision = GameControlDecision(
+            game_actions=(GameAction(name="player_place", arguments={"item": "red"}, revision=0),),
+            narration_request=None,
+            reason="Cross-actor test.",
+        )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    integration_harness.text_provider.player_game_handler = safe_player_game
+    integration_harness.text_provider.narratron_game_handler = rogue_narratron_game
+
+    bundle.engine.retry_pending_turns()
+    assert not bundle.engine.wait_for_pending_events(10.0)
+    assert bundle.canvas.game.revision == 0
+    assert bundle.canvas.game.state["player_offer"] == []
+    turn = bundle.engine.turn_journal.turns()[0]
+    assert turn.player_game_completed is True
+    assert turn.narratron_game_completed is False
+    assert turn.recorder_completed is False
+
+
+def test_crash_recovery_at_player_game_and_post_responder_boundaries(
+    integration_harness: StoryEngineIntegrationHarness,
+) -> None:
+    """ADR-004 Verification #4: Crash/restart after player_game_completed and after Responder completion reuses receipts with zero duplicate actions."""
+    theater = integration_harness.prepare_theater(game_definition=exchange_definition())
+
+    def decide(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for q in request.questions:
+            if q.name in ("should_take_player_game_action", "should_take_narratron_game_action"):
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95)
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
+            else:
+                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+        return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
+
+    integration_harness.decision_provider.handler = decide
+
+    fail_state = {"responder": True, "narratron": True}
+
+    def player_game(request: TextResponseRequest) -> TextResponseResult:
+        decision = GameControlDecision(
+            game_actions=(GameAction(name="player_place", arguments={"item": "red"}, revision=0),),
+            narrative_brief="Player placed the red relic on the exchange table.",
+            reason="Spoken placement committed.",
+        )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    def responder(request: TextResponseRequest) -> TextResponseResult:
+        if fail_state["responder"]:
+            raise TextResponseProviderError("503 Responder crashed after PlayerGameModule")
+        assert "Player placed the red relic on the exchange table." in request.prompt
+        return TextResponseResult(
+            text=json.dumps({"narration": "The red relic gleams on the obsidian table."}),
+            provider="fake-text",
+            model=RESPONDER_MODEL,
+        )
+
+    def narratron_game(request: TextResponseRequest) -> TextResponseResult:
+        if fail_state["narratron"]:
+            raise TextResponseProviderError("503 Narratron crashed after Responder")
+        decision = GameControlDecision(
+            game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),),
+            narration_request=None,
+            reason="Keeper placed green relic after restart recovery.",
+        )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    integration_harness.text_provider.player_game_handler = player_game
+    integration_harness.text_provider.responder_handler = responder
+    integration_harness.text_provider.narratron_game_handler = narratron_game
+
+    # Stage 1: PlayerGameModule commits player_place (rev 0 -> 1), then Responder crashes!
+    first = integration_harness.start_engine(theater)
+    err1 = first.engine.resolve_action("Place the red relic on the table")
+    assert "error" in err1
+    assert first.canvas.game is not None and first.canvas.game.revision == 1
+    assert first.canvas.game.state["player_offer"] == ["red"]
+    t1 = first.engine.turn_journal.turns()[0]
+    assert t1.player_game_completed is True
+    assert t1.response is None
+    assert t1.narratron_game_completed is False
+    assert t1.recorder_completed is False
+    assert len(integration_harness.text_provider.calls_for("player_game")) == 1
+    integration_harness.close_bundle(first)
+
+    # Cold restart #1: Responder recovers, delivers, then NarratronGameModule crashes!
+    fail_state["responder"] = False
+    second = integration_harness.start_engine(theater)
+    assert not second.engine.wait_for_pending_events(10.0)
+    # PlayerGameModule was NOT re-invoked and player_place was NOT duplicated!
+    assert len(integration_harness.text_provider.calls_for("player_game")) == 1
+    assert second.canvas.game is not None and second.canvas.game.revision == 1
+    assert second.canvas.story.narration == "The red relic gleams on the obsidian table."
+    t2 = second.engine.turn_journal.turns()[0]
+    assert t2.player_game_completed is True
+    assert t2.response is not None and t2.delivered is True
+    assert t2.narratron_game_completed is False
+    assert t2.recorder_completed is False
+    responder_calls_after_second = len(integration_harness.text_provider.calls_for("responder"))
+    integration_harness.close_bundle(second)
+
+    # Cold restart #2: NarratronGameModule recovers & commits narratron_place (rev 1 -> 2), Recorder finishes!
+    fail_state["narratron"] = False
+    third = integration_harness.start_engine(theater)
+    assert third.engine.wait_for_pending_events(10.0)
+    assert len(integration_harness.text_provider.calls_for("player_game")) == 1
+    assert len(integration_harness.text_provider.calls_for("responder")) == responder_calls_after_second
+    assert third.canvas.game is not None and third.canvas.game.revision == 2
+    assert third.canvas.game.state["player_offer"] == ["red"]
+    assert third.canvas.game.state["narratron_offer"] == ["green"]
+    t3 = third.engine.turn_journal.turns()[0]
+    assert t3.player_game_completed and t3.narratron_game_completed and t3.recorder_completed and t3.completed
+    event_id = f"{t3.turn_id}:recording"
+    assert len(third.engine.recording_journal.player_receipts(event_id)) == 1
+    assert len(third.engine.recording_journal.narratron_receipts(event_id)) == 1
+    assert third.engine.recording_journal.pending() == []
+
+
+def test_crash_recovery_after_ui_narratron_requests_sm2_and_after_player_commit_before_journal(
+    integration_harness: StoryEngineIntegrationHarness,
+) -> None:
+    """ADR-004 Verification #4: UI SM2 crash recovery and PlayerGameModule pre-journal receipt recovery."""
+    # Part A: UI routine move skips SM -> NarratronGameModule commits counter-move & requests SM2 -> SM2 crashes -> restart runs only SM2 + Recorder.
+    theater_ui = integration_harness.prepare_theater("vault-ui-sm2", game_definition=exchange_definition())
+
+    def decide_ui(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for q in request.questions:
+            if q.name == "should_take_narratron_game_action":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95)
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
+            else:
+                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+        return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
+
+    integration_harness.decision_provider.handler = decide_ui
+    fail_sm2 = {"fail": True}
+
+    def ui_player_game(request: TextResponseRequest) -> TextResponseResult:
+        return TextResponseResult(
+            text=GameControlDecision(narration_request=None, reason="Routine UI move.").model_dump_json(),
+            provider="fake-text",
+            model=GAME_MODEL,
+        )
+
+    def ui_narratron_game(request: TextResponseRequest) -> TextResponseResult:
+        return TextResponseResult(
+            text=GameControlDecision(
+                game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),),
+                narration_request=NarrationRequest(
+                    user_action="Keeper slams down the green relic.",
+                    brief="The Keeper slams down the green relic in answer.",
+                ),
+                reason="Dramatic counter-move warrants SM2.",
+            ).model_dump_json(),
+            provider="fake-text",
+            model=GAME_MODEL,
+        )
+
+    def sm2_responder(request: TextResponseRequest) -> TextResponseResult:
+        if fail_sm2["fail"]:
+            raise TextResponseProviderError("503 SM2 crashed")
+        assert "The Keeper slams down the green relic in answer." in request.prompt
+        return TextResponseResult(
+            text=json.dumps({"narration": "Recovered SM2 narration of the Keeper's move."}),
+            provider="fake-text",
+            model=RESPONDER_MODEL,
+        )
+
+    integration_harness.text_provider.player_game_handler = ui_player_game
+    integration_harness.text_provider.narratron_game_handler = ui_narratron_game
+    integration_harness.text_provider.responder_handler = sm2_responder
+
+    run1 = integration_harness.start_engine(theater_ui)
+    assert run1.canvas.game is not None
+    run1.canvas.game.act(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
+    assert not run1.engine.wait_for_pending_events(10.0)
+    assert run1.canvas.game.revision == 2
+    turn_ui = run1.engine.turn_journal.turns()[0]
+    assert turn_ui.player_game_completed is True
+    assert turn_ui.narratron_game_completed is True
+    assert turn_ui.response is None
+    assert turn_ui.responder_skipped is False
+    pg_calls_before = len(integration_harness.text_provider.calls_for("player_game"))
+    ng_calls_before = len(integration_harness.text_provider.calls_for("narratron_game"))
+    integration_harness.close_bundle(run1)
+
+    fail_sm2["fail"] = False
+    run2 = integration_harness.start_engine(theater_ui)
+    assert run2.engine.wait_for_pending_events(10.0)
+    assert len(integration_harness.text_provider.calls_for("player_game")) == pg_calls_before
+    assert len(integration_harness.text_provider.calls_for("narratron_game")) == ng_calls_before
+    assert run2.canvas.game is not None and run2.canvas.game.revision == 2
+    assert run2.canvas.story.narration == "Recovered SM2 narration of the Keeper's move."
+    assert run2.engine.turn_journal.turns()[0].completed is True
+    integration_harness.close_bundle(run2)
+
+    # Part B: Spoken PlayerGameModule commits to GameState, then crashes before journal write -> retry recovers receipt without re-executing!
+    theater_rec = integration_harness.prepare_theater("vault-player-receipt-rec", game_definition=exchange_definition())
+
+    def decide_spoken(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for q in request.questions:
+            if q.name == "should_take_player_game_action":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95)
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
+            else:
+                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+        return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
+
+    integration_harness.decision_provider.handler = decide_spoken
+    spoken_attempts = 0
+
+    def spoken_player_game(request: TextResponseRequest) -> TextResponseResult:
+        nonlocal spoken_attempts
+        spoken_attempts += 1
+        if spoken_attempts == 1:
+            decision = GameControlDecision(
+                game_actions=(GameAction(name="player_place", arguments={"item": "red"}, revision=0),),
+                narrative_brief="Red relic placed.",
+                reason="First attempt before journal failure.",
+            )
+        else:
+            assert "Already committed Player receipts" in request.prompt
+            assert '"player_place"' in request.prompt
+            decision = GameControlDecision(
+                game_actions=(),
+                narrative_brief="Red relic already placed on the table.",
+                reason="Reused committed player receipt without repeating.",
+            )
+        return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
+
+    integration_harness.text_provider.player_game_handler = spoken_player_game
+    integration_harness.text_provider.responder_handler = integration_harness.text_provider._default_responder
+
+    bundle_rec = integration_harness.start_engine(theater_rec)
+    assert bundle_rec.canvas.game is not None
+    with patch.object(bundle_rec.engine.recording_journal, "record_game_receipt", side_effect=OSError("journal offline")):
+        err = bundle_rec.engine.resolve_action("Place the red relic")
+        assert "error" in err
+    assert bundle_rec.canvas.game.revision == 1
+    assert bundle_rec.canvas.game.state["player_offer"] == ["red"]
+
+    bundle_rec.engine.retry_pending_turns()
+    assert bundle_rec.engine.wait_for_pending_events(10.0)
+    assert bundle_rec.canvas.game.revision == 1  # NOT re-executed!
+    assert spoken_attempts == 2
+    turn_rec = bundle_rec.engine.turn_journal.turns()[0]
+    assert turn_rec.completed is True
+    assert len(bundle_rec.engine.recording_journal.player_receipts(f"{turn_rec.turn_id}:recording")) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1042,14 +1900,16 @@ def test_decision_provider_failure_at_responder_lore_and_game_gate_recovers_clea
 ) -> None:
     theater = integration_harness.prepare_theater(game_definition=exchange_definition())
 
-    fail_mode: dict[str, str] = {"stage": "responder_lore"}
+    fail_mode: dict[str, str] = {"stage": "player_game_gate"}
 
     def decide(request: DecisionRequest) -> DecisionResult:
         names = {q.name for q in request.questions}
+        if fail_mode["stage"] == "player_game_gate" and "should_take_player_game_action" in names:
+            raise DecisionProviderError("Decision API 503 during player game gate")
         if fail_mode["stage"] == "responder_lore" and "primary_lore_document" in names:
             raise DecisionProviderError("Decision API 503 during lore selection")
-        if fail_mode["stage"] == "game_gate" and "should_take_game_action" in names:
-            raise DecisionProviderError("Decision API timeout during game gate")
+        if fail_mode["stage"] == "narratron_game_gate" and "should_take_narratron_game_action" in names:
+            raise DecisionProviderError("Decision API timeout during narratron game gate")
         answers: dict[str, DecisionAnswer] = {}
         for q in request.questions:
             if q.question_type == "predicate":
@@ -1064,25 +1924,33 @@ def test_decision_provider_failure_at_responder_lore_and_game_gate_recovers_clea
     integration_harness.decision_provider.handler = decide
     bundle = integration_harness.start_engine(theater)
 
-    # Phase A: Fail at responder lore pre-selection
-    res1 = bundle.engine.resolve_action("Check the vault inscription")
-    assert "error" in res1
-    assert "Decision API 503" in str(res1["error"])
+    # Phase A0: Fail at pre-response player game gate
+    res0 = bundle.engine.resolve_action("Check the vault inscription")
+    assert "error" in res0
+    assert "player game gate" in str(res0["error"])
     assert not bundle.engine.is_action_in_flight
     assert bundle.canvas.story.narration == ""
     assert len(integration_harness.text_provider.calls_for("responder")) == 0
 
-    # Phase B: Recover lore selection, fail at background game gate after responder succeeds
-    fail_mode["stage"] = "game_gate"
+    # Phase A: Recover player game gate, fail at responder lore pre-selection
+    fail_mode["stage"] = "responder_lore"
     bundle.engine.retry_pending_turns()
     assert not bundle.engine.wait_for_pending_events(10.0)
-    # Scene was already delivered to canvas even though background game gate failed!
+    assert bundle.canvas.story.narration == ""
+    assert len(integration_harness.text_provider.calls_for("responder")) == 0
+
+    # Phase B: Recover lore selection, fail at background narratron game gate after responder succeeds
+    fail_mode["stage"] = "narratron_game_gate"
+    bundle.engine.retry_pending_turns()
+    assert not bundle.engine.wait_for_pending_events(10.0)
+    # Scene was already delivered to canvas even though background narratron game gate failed!
     assert bundle.canvas.story.narration == "The brass lock yields with a crisp click."
     assert len(integration_harness.text_provider.calls_for("responder")) == 1
     turn = bundle.engine.turn_journal.turns()[0]
-    assert turn.response is not None and turn.delivered and not turn.recorder_completed
+    assert turn.player_game_completed is True
+    assert turn.response is not None and turn.delivered and not turn.narratron_game_completed and not turn.recorder_completed
 
-    # Phase C: Recover game gate -> retries recording without re-calling responder
+    # Phase C: Recover narratron game gate -> retries recording without re-calling responder
     fail_mode["stage"] = "healthy"
     bundle.engine.retry_pending_turns()
     assert bundle.engine.wait_for_pending_events(10.0)
@@ -1165,12 +2033,25 @@ def test_game_module_invalid_action_corrective_retry_and_timeout_recovery(
 ) -> None:
     theater = integration_harness.prepare_theater(game_definition=exchange_definition())
 
+    def decide(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for q in request.questions:
+            if q.name == "should_take_narratron_game_action":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95)
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
+            else:
+                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+        return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
+
+    integration_harness.decision_provider.handler = decide
+
     timeout_entered = Event()
     timeout_release = Event()
     game_attempt = 0
     keep_game_down = False
 
-    def game_controller(request: TextResponseRequest) -> TextResponseResult:
+    def narratron_game_controller(request: TextResponseRequest) -> TextResponseResult:
         nonlocal game_attempt
         game_attempt += 1
         if game_attempt == 1:
@@ -1212,9 +2093,9 @@ def test_game_module_invalid_action_corrective_retry_and_timeout_recovery(
         )
         return TextResponseResult(text=recovered.model_dump_json(), provider="fake-text", model=GAME_MODEL)
 
-    integration_harness.text_provider.game_handler = game_controller
+    integration_harness.text_provider.narratron_game_handler = narratron_game_controller
     bundle = integration_harness.start_engine(theater)
-    bundle.engine.game_module.game_action_timeout_seconds = 0.15
+    bundle.engine.narratron_game_module.game_action_timeout_seconds = 0.15
     assert bundle.canvas.game is not None
 
     try:
@@ -1225,7 +2106,7 @@ def test_game_module_invalid_action_corrective_retry_and_timeout_recovery(
         assert bundle.canvas.game.revision == 2
         assert bundle.canvas.game.state["narratron_offer"] == ["green"]
 
-        # Turn 2: Game API times out -> blocks subsequent spoken action while game API stays down
+        # Turn 2: Narratron game API times out -> blocks subsequent spoken action while game API stays down
         keep_game_down = True
         bundle.canvas.game.act(GameAction(name="player_place", arguments={"item": "blue"}, revision=2))
         assert timeout_entered.wait(5.0)
@@ -2051,11 +2932,13 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
     def decide(request: DecisionRequest) -> DecisionResult:
         answers: dict[str, DecisionAnswer] = {}
         for q in request.questions:
-            if q.name == "should_take_game_action":
+            if q.name == "should_take_narratron_game_action":
                 answers[q.name] = PredicateAnswer(
                     name=q.name,
                     probability=0.95 if should_act_in_game else 0.05,
                 )
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
             else:
                 if q.name.startswith("planner_context_"):
                     answers[q.name] = PredicateAnswer(name=q.name, probability=0.0)
@@ -2065,7 +2948,7 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
 
     integration_harness.decision_provider.handler = decide
 
-    def game_controller(request: TextResponseRequest) -> TextResponseResult:
+    def narratron_game_controller(request: TextResponseRequest) -> TextResponseResult:
         decision = GameControlDecision(
             game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=0),),
             narration_request=None,
@@ -2073,7 +2956,7 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
         )
         return TextResponseResult(text=decision.model_dump_json(), provider="fake-text", model=GAME_MODEL)
 
-    integration_harness.text_provider.game_handler = game_controller
+    integration_harness.text_provider.narratron_game_handler = narratron_game_controller
 
     turn_counter = 0
 
@@ -2140,7 +3023,7 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
     assert first.engine.notepad.snapshot().notes["Inventory"] == "Recovered item v1"
     assert first.engine.notepad.snapshot().notes["Ambush"] == "PERSISTED_PLANNER_NOTE_V1"
 
-    # Turn 2: Responder delivers & StoryGameModule commits narratron_place (game rev -> 1),
+    # Turn 2: Responder delivers & NarratronGameModule commits narratron_place (game rev -> 1),
     # then recorder crashes with 503!
     should_act_in_game = True
     recorder_fail = True
@@ -2148,7 +3031,8 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
     assert "error" not in res2
     assert first.canvas.story.narration == "RESTART_NARRATION_2"
     assert first.canvas.game is not None and first.canvas.game.revision == 1
-    assert first.engine.turn_journal.turns()[1].game_completed is True
+    assert first.engine.turn_journal.turns()[1].player_game_completed is True
+    assert first.engine.turn_journal.turns()[1].narratron_game_completed is True
     assert first.engine.turn_journal.turns()[1].recorder_completed is True
 
     # Shut down Engine 1 completely
@@ -2158,14 +3042,14 @@ def test_engine_restart_recovery_across_mid_flight_recorder_failure_with_real_pe
     recorder_fail = False
     should_act_in_game = False
     responder_calls_before_restart = len(integration_harness.text_provider.calls_for("responder"))
-    game_calls_before_restart = len(integration_harness.text_provider.calls_for("game"))
+    game_calls_before_restart = len(integration_harness.text_provider.calls_for("narratron_game"))
 
     restarted = integration_harness.start_engine(theater)
     assert restarted.engine.wait_for_pending_events(10.0)
 
-    # Turn 2's responder and game controller were NOT re-invoked, and game revision stayed 1!
+    # Turn 2's responder and narratron game controller were NOT re-invoked, and game revision stayed 1!
     assert len(integration_harness.text_provider.calls_for("responder")) == responder_calls_before_restart
-    assert len(integration_harness.text_provider.calls_for("game")) == game_calls_before_restart
+    assert len(integration_harness.text_provider.calls_for("narratron_game")) == game_calls_before_restart
     assert restarted.canvas.game is not None and restarted.canvas.game.revision == 1
 
     assert len(integration_harness.text_provider.calls_for("recorder")) == 3
@@ -2232,7 +3116,8 @@ def test_concurrent_spoken_and_game_ingress_under_variable_backend_latency(
         )
 
     integration_harness.text_provider.responder_handler = responder
-    integration_harness.text_provider.game_handler = game_controller
+    integration_harness.text_provider.player_game_handler = game_controller
+    integration_harness.text_provider.narratron_game_handler = game_controller
     integration_harness.text_provider.recorder_handler = recorder_llm
     integration_harness.genai_client.planner_delay_seconds = 0.03
 
@@ -2283,9 +3168,22 @@ def test_game_module_partial_chain_commit_preserves_receipt_across_corrective_re
 ) -> None:
     theater = integration_harness.prepare_theater(game_definition=exchange_definition())
 
+    def decide(request: DecisionRequest) -> DecisionResult:
+        answers: dict[str, DecisionAnswer] = {}
+        for q in request.questions:
+            if q.name == "should_take_narratron_game_action":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.95)
+            elif q.question_type == "predicate":
+                answers[q.name] = PredicateAnswer(name=q.name, probability=0.05)
+            else:
+                answers[q.name] = ChoiceAnswer(name=q.name, choice="none")
+        return DecisionResult(provider="fake-decision", model="fake-decision-model", answers=answers)
+
+    integration_harness.decision_provider.handler = decide
+
     game_attempt = 0
 
-    def game_controller(request: TextResponseRequest) -> TextResponseResult:
+    def narratron_game_controller(request: TextResponseRequest) -> TextResponseResult:
         nonlocal game_attempt
         game_attempt += 1
         if game_attempt == 1:
@@ -2314,7 +3212,7 @@ def test_game_module_partial_chain_commit_preserves_receipt_across_corrective_re
         )
         return TextResponseResult(text=corrected.model_dump_json(), provider="fake-text", model=GAME_MODEL)
 
-    integration_harness.text_provider.game_handler = game_controller
+    integration_harness.text_provider.narratron_game_handler = narratron_game_controller
     bundle = integration_harness.start_engine(theater)
     assert bundle.canvas.game is not None
 
@@ -2326,7 +3224,7 @@ def test_game_module_partial_chain_commit_preserves_receipt_across_corrective_re
     assert bundle.canvas.game.state["narratron_offer"] == ["green"]
     assert bundle.canvas.game.state["narratron_done"] is True
     turn = bundle.engine.turn_journal.turns()[0]
-    assert turn.completed
+    assert turn.player_game_completed and turn.narratron_game_completed and turn.completed
     receipts = bundle.engine.recording_journal.narratron_receipts(f"{turn.turn_id}:recording")
     assert [r.action.name for r in receipts] == ["narratron_place", "narratron_finalize"]
 

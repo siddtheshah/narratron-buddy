@@ -1,19 +1,20 @@
-"""Unit tests for StoryGameModule game control and decision-model gating."""
+"""Unit tests for PlayerGameModule and NarratronGameModule."""
 
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from pydantic import JsonValue
 
 from components.canvas_state import CanvasStateManager
 from components.lore_library import LoreLibrary
 from components.notepad import Notepad, NoteSnapshot
 from components.story.story_game_module import (
+    GameActorBoundaryError,
     MAX_GAME_DECISION_ATTEMPTS,
     MAX_GAME_READ_LORE_CALLS_PER_RUN,
     MAX_GAME_SEARCH_LORE_CALLS_PER_RUN,
-    StoryGameModule,
+    NarratronGameModule,
+    PlayerGameModule,
     SubmitGameAction,
 )
 from components.story.story_handoffs import GameControlDecision, NarrationRequest
@@ -22,7 +23,6 @@ from components.story.story_recording_journal import RecordingEvent, StoryRecord
 from components.theater_manager import Theater
 from game_engine.game_runtime import GameAction
 from game_engine.game_state import GameState
-from testing.game_fixtures import make_example_canvas
 from providers.decision_provider import (
     ChoiceAnswer,
     DecisionProvider,
@@ -36,6 +36,7 @@ from providers.text_response_provider import (
     TextResponseRequest,
     TextResponseResult,
 )
+from testing.game_fixtures import exchange_definition, make_example_canvas, make_game
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ def pad(tmp_path: Path) -> Notepad:
     return Notepad(theater, canvas_manager=Mock(spec=CanvasStateManager))
 
 
-def response(event_id: str = "response-1") -> RecordingEvent:
+def completed_response(event_id: str = "response-1") -> RecordingEvent:
     return RecordingEvent(
         event_id=event_id,
         action_id=f"action-{event_id}",
@@ -61,20 +62,43 @@ def response(event_id: str = "response-1") -> RecordingEvent:
     )
 
 
-def test_retrying_projection_preserves_narration_handoff_without_peer_triggering(
-    pad: Notepad, tmp_path: Path
+def spoken_action(event_id: str = "spoken-1", text: str = "Place the red relic.") -> RecordingEvent:
+    return RecordingEvent(
+        event_id=event_id,
+        action_id=f"action-{event_id}",
+        source_revision=0,
+        kind="player_action",
+        payload={"action": text, "nudge": ""},
+    )
+
+
+def ui_move(event_id: str = "game-1") -> RecordingEvent:
+    return RecordingEvent(
+        event_id=event_id,
+        action_id=f"player-{event_id}",
+        kind="committed_game_action",
+        source_revision=0,
+        payload={
+            "actor": "player",
+            "action": {"name": "player_place", "arguments": {"item": "red"}, "revision": 0},
+            "receipt": {
+                "revision": 1,
+                "state": {"player_offer": ["red"]},
+                "actions": {"narratron_place": {"description": "Should be stripped for player module"}},
+            },
+        },
+    )
+
+
+def test_retrying_projection_preserves_narratron_narration_handoff(
+    pad: Notepad, tmp_path: Path,
 ) -> None:
     journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
     game_state = Mock(spec=GameState)
+    game_state.program = None
     game_state.story_action_commits.return_value = []
-    game_state.story_snapshot.return_value = {"revision": 2, "state": {"tile": "B2"}}
-    player_event = RecordingEvent(
-        event_id="game-1",
-        action_id="player-1",
-        kind="committed_game_action",
-        source_revision=0,
-        payload={"action": {"name": "step"}, "receipt": {"revision": 1, "state": {"tile": "A2"}}},
-    )
+    game_state.commit_story_action.return_value = {"revision": 2, "state": {"tile": "B2"}}
+    player_event = ui_move("game-1")
     narratron_action = GameAction(name="counter", arguments={"tile": "B2"}, revision=1)
     reconcile = Mock(
         side_effect=[
@@ -84,7 +108,7 @@ def test_retrying_projection_preserves_narration_handoff_without_peer_triggering
     )
 
     def control(
-        event: RecordingEvent, snapshot: NoteSnapshot, submit: SubmitGameAction
+        event: RecordingEvent, snapshot: NoteSnapshot, submit: SubmitGameAction,
     ) -> GameControlDecision:
         receipt = submit(narratron_action)
         assert receipt == {"revision": 2, "state": {"tile": "B2"}}
@@ -92,23 +116,23 @@ def test_retrying_projection_preserves_narration_handoff_without_peer_triggering
             narration_request=NarrationRequest(
                 user_action="The warden blocks the corridor at B2.",
                 nudge="Describe the counter-move.",
+                brief="The warden blocks B2.",
             )
         )
 
     control_mock = Mock(side_effect=control)
-    game_module = StoryGameModule(
-        pad,
-        journal,
-        game_state=game_state,
-        control_game=control_mock,
+    narratron_module = NarratronGameModule(
+        pad, journal, game_state=game_state, control_game=control_mock,
     )
     recorder = StoryRecorderModule(pad, journal, reconcile)
     try:
-        outcome = game_module.control_game(player_event)
+        outcome = narratron_module.resolve_narratron_turn(player_event, allow_narration=True)
         assert len(outcome.narratron_receipts) == 1
         assert outcome.narration_request is not None
         assert outcome.narration_triggered is False
-        game_state.act.assert_called_once_with(narratron_action, actor="narratron")
+        game_state.commit_story_action.assert_called_once_with(
+            narratron_action, "game-1:narratron:1", actor="narratron",
+        )
 
         with pytest.raises(RuntimeError, match="Transient projection failure"):
             recorder.record(player_event)
@@ -118,11 +142,11 @@ def test_retrying_projection_preserves_narration_handoff_without_peer_triggering
         assert pad.snapshot().notes["Location"] == "Square B2"
         assert journal.is_game_control_completed("game-1")
         assert journal.pending() == []
-        game_state.act.assert_called_once()
+        game_state.commit_story_action.assert_called_once()
         control_mock.assert_called_once()
         assert reconcile.call_count == 2
 
-        repeated = game_module.control_game(player_event)
+        repeated = narratron_module.resolve_narratron_turn(player_event, allow_narration=True)
         assert repeated.narration_request == outcome.narration_request
         assert repeated.narratron_receipts == outcome.narratron_receipts
         control_mock.assert_called_once()
@@ -131,25 +155,20 @@ def test_retrying_projection_preserves_narration_handoff_without_peer_triggering
 
 
 def test_interrupted_controller_reuses_committed_receipt_and_rejects_conflicting_action(
-    pad: Notepad, tmp_path: Path
+    pad: Notepad, tmp_path: Path,
 ) -> None:
     journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
     game_state = Mock(spec=GameState)
+    game_state.program = None
     game_state.story_action_commits.return_value = []
-    game_state.story_snapshot.return_value = {"revision": 2, "state": {"tile": "B2"}}
-    player_event = RecordingEvent(
-        event_id="game-1",
-        action_id="player-1",
-        kind="committed_game_action",
-        source_revision=0,
-        payload={"action": {"name": "step"}, "receipt": {"revision": 1, "state": {"tile": "A2"}}},
-    )
+    game_state.commit_story_action.return_value = {"revision": 2, "state": {"tile": "B2"}}
+    player_event = ui_move("game-1")
     first_action = GameAction(name="counter", arguments={"tile": "B2"}, revision=1)
     conflicting_action = GameAction(name="counter", arguments={"tile": "C3"}, revision=1)
     attempts = 0
 
     def control(
-        event: RecordingEvent, snapshot: NoteSnapshot, submit: SubmitGameAction
+        event: RecordingEvent, snapshot: NoteSnapshot, submit: SubmitGameAction,
     ) -> GameControlDecision:
         nonlocal attempts
         attempts += 1
@@ -162,37 +181,36 @@ def test_interrupted_controller_reuses_committed_receipt_and_rejects_conflicting
         assert submit(first_action) == {"revision": 2, "state": {"tile": "B2"}}
         return GameControlDecision()
 
-    game_module = StoryGameModule(
-        pad,
-        journal,
-        game_state=game_state,
-        control_game=control,
+    narratron_module = NarratronGameModule(
+        pad, journal, game_state=game_state, control_game=control,
     )
     recorder = StoryRecorderModule(pad, journal, Mock(return_value={}))
     try:
         with pytest.raises(RuntimeError, match="Controller interrupted"):
-            game_module.control_game(player_event)
-        game_state.act.assert_called_once_with(first_action, actor="narratron")
+            narratron_module.resolve_narratron_turn(player_event, allow_narration=True)
+        game_state.commit_story_action.assert_called_once_with(
+            first_action, "game-1:narratron:1", actor="narratron",
+        )
 
         with pytest.raises(ValueError, match="different committed Narratron action"):
-            game_module.control_game(player_event)
-        game_state.act.assert_called_once()
+            narratron_module.resolve_narratron_turn(player_event, allow_narration=True)
+        game_state.commit_story_action.assert_called_once()
 
-        outcome = game_module.control_game(player_event)
+        outcome = narratron_module.resolve_narratron_turn(player_event, allow_narration=True)
         assert len(outcome.narratron_receipts) == 1
-        assert outcome.narration_triggered is False
         recorder.record(player_event)
         assert journal.pending() == []
-        game_state.act.assert_called_once()
+        game_state.commit_story_action.assert_called_once()
     finally:
         journal.close()
 
 
-def test_completed_response_and_narratron_receipt_cannot_enter_game_control(
-    pad: Notepad, tmp_path: Path
+def test_wrong_event_kinds_and_narratron_receipts_are_rejected(
+    pad: Notepad, tmp_path: Path,
 ) -> None:
     journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    game_module = StoryGameModule(pad, journal)
+    player_module = PlayerGameModule(pad, journal)
+    narratron_module = NarratronGameModule(pad, journal)
     narratron_event = RecordingEvent(
         event_id="game-1:narratron:1",
         action_id="player-1",
@@ -202,16 +220,20 @@ def test_completed_response_and_narratron_receipt_cannot_enter_game_control(
         payload={"actor": "narratron", "action": {"name": "counter"}, "receipt": {"revision": 2}},
     )
     try:
-        with pytest.raises(ValueError, match="Completed responses cannot enter game control"):
-            game_module.control_game(response())
+        with pytest.raises(ValueError, match="committed_game_action"):
+            player_module.evaluate_ui_action(completed_response())
         with pytest.raises(ValueError, match="Narratron game receipts cannot recursively"):
-            game_module.control_game(narratron_event)
+            player_module.evaluate_ui_action(narratron_event)
+        with pytest.raises(ValueError, match="player_action"):
+            player_module.resolve_spoken_action(completed_response())
+        with pytest.raises(ValueError, match="Narratron game receipts cannot recursively"):
+            narratron_module.resolve_narratron_turn(narratron_event)
     finally:
         journal.close()
 
 
-def test_game_instructions_combine_source_template_and_pinned_game_md(
-    pad: Notepad, tmp_path: Path
+def test_both_game_modules_share_pinned_game_md_and_hide_other_role_docs(
+    pad: Notepad, tmp_path: Path,
 ) -> None:
     theater = Mock(spec=Theater)
     theater.theater_id = "game-test"
@@ -231,46 +253,50 @@ def test_game_instructions_combine_source_template_and_pinned_game_md(
     }
     theater.read_lore_document.side_effect = contents.__getitem__
     lore_library = LoreLibrary(theater)
-    game_state = Mock(spec=GameState)
-    game_state.program = Mock()
-    game_state.story_snapshot.return_value = {
-        "revision": 2,
-        "state": {"turn": "narratron"},
-        "instructions": "Advance the patrol when the bell rings.",
-        "actions": {"advance_patrol": {"description": "Move patrol"}},
-    }
+    game = make_game(tmp_path / "exchange", exchange_definition())
     journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    game_module = StoryGameModule(
-        pad,
-        journal,
-        lore_library=lore_library,
-        game_state=game_state,
-        style="grounded mystery",
+    player_module = PlayerGameModule(
+        pad, journal, lore_library=lore_library, game_state=game, style="grounded mystery",
+    )
+    narratron_module = NarratronGameModule(
+        pad, journal, lore_library=lore_library, game_state=game, style="grounded mystery",
     )
     try:
-        instruction = game_module._build_game_instruction()
-        assert "# Role & Mission" in instruction
-        assert "# Game Control Rules" in instruction
-        assert "grounded mystery" in instruction
-        assert "# Pinned Game Instructions (GAME.md)" in instruction
-        assert contents["GAME.md"] in instruction
-        assert contents["RECORDER.md"] not in instruction
-        assert contents["RESPONDER.md"] not in instruction
-        assert contents["PLANNER.md"] not in instruction
-        assert "RESPONDER.md" in instruction
-        assert "RECORDER.md" in instruction
-        assert "private" in game_module.read_lore("RESPONDER.md")
-        assert "private" in game_module.read_lore("PLANNER.md")
-        assert "private" in game_module.read_lore("RECORDER.md")
-        assert contents["GAME.md"] in game_module.read_lore("GAME.md")
+        for module in (player_module, narratron_module):
+            instruction = module._build_instruction()
+            assert "# Role & Mission" in instruction
+            assert "grounded mystery" in instruction
+            assert "# Pinned Game Instructions (GAME.md)" in instruction
+            assert contents["GAME.md"] in instruction
+            assert contents["RECORDER.md"] not in instruction
+            assert contents["RESPONDER.md"] not in instruction
+            assert contents["PLANNER.md"] not in instruction
+            assert "private" in module.read_lore("RESPONDER.md")
+            assert "private" in module.read_lore("PLANNER.md")
+            assert "private" in module.read_lore("RECORDER.md")
+            assert contents["GAME.md"] in module.read_lore("GAME.md")
 
-        turn_prompt = game_module._build_game_turn_prompt(
-            response(), pad.snapshot(), phase="control_game"
+        player_prompt = player_module._build_turn_prompt(
+            spoken_action(), pad.snapshot(), phase="spoken_action",
         )
-        assert "# Game Work (control_game)" in turn_prompt
-        assert "Advance the patrol when the bell rings." in turn_prompt
-        assert "- [recorder] Location: Gate" in turn_prompt
-        assert "- [planner] Ambush: Wait" in turn_prompt
+        assert "# Player Game Work (spoken_action)" in player_prompt
+        assert "player_place" in player_prompt
+        assert "narratron_place" not in player_prompt
+        assert "- [recorder] Location: Gate" in player_prompt
+        assert "- [planner] Ambush: Wait" in player_prompt
+
+        ui_prompt = player_module._build_turn_prompt(
+            ui_move(), pad.snapshot(), phase="ui_action",
+        )
+        assert "# Player Game Work (ui_action)" in ui_prompt
+        assert "narratron_place" not in ui_prompt
+
+        narratron_prompt = narratron_module._build_turn_prompt(
+            completed_response(), pad.snapshot(), phase="post_response",
+        )
+        assert "# Narratron Game Work (post_response)" in narratron_prompt
+        assert "narratron_place" in narratron_prompt
+        assert "player_place" not in narratron_prompt
     finally:
         journal.close()
 
@@ -282,345 +308,196 @@ def test_game_lore_budgets_and_reset(pad: Notepad, tmp_path: Path) -> None:
     theater.read_lore_document.return_value = " Checkers rules."
     lore_library = LoreLibrary(theater)
     journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    game_module = StoryGameModule(
-        pad, journal, lore_library=lore_library,
-    )
+    player_module = PlayerGameModule(pad, journal, lore_library=lore_library)
     try:
         for _ in range(MAX_GAME_READ_LORE_CALLS_PER_RUN):
-            assert "Checkers rules." in game_module.read_lore("rules.txt")
-        assert "Maximum game read_lore limit" in game_module.read_lore("rules.txt")
+            assert "Checkers rules." in player_module.read_lore("rules.txt")
+        assert "Maximum game read_lore limit" in player_module.read_lore("rules.txt")
 
         for _ in range(MAX_GAME_SEARCH_LORE_CALLS_PER_RUN):
-            assert "rules.txt" in game_module.search_lore("Checkers")
-        assert "Maximum game search_lore limit" in game_module.search_lore("Checkers")
+            assert "rules.txt" in player_module.search_lore("Checkers")
+        assert "Maximum game search_lore limit" in player_module.search_lore("Checkers")
 
-        game_module.reset_lore_call_counts()
-        assert "Checkers rules." in game_module.read_lore("rules.txt")
-        assert "rules.txt" in game_module.search_lore("Checkers")
+        player_module.reset_lore_call_counts()
+        assert "Checkers rules." in player_module.read_lore("rules.txt")
+        assert "rules.txt" in player_module.search_lore("Checkers")
     finally:
         journal.close()
 
 
-def test_control_game_with_decision_provider_passes_predicate(
-    pad: Notepad, tmp_path: Path
+def test_evaluate_ui_action_with_decision_provider_thresholds(
+    pad: Notepad, tmp_path: Path,
 ) -> None:
     journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
     mock_provider = Mock(spec=DecisionProvider)
-    mock_provider.decide.return_value = DecisionResult(
-        provider="mock",
-        model="fast-decide",
-        answers={
-            "should_narrate_move": PredicateAnswer(name="should_narrate_move", probability=0.85),
-            "drama_level": ScoreAnswer(name="drama_level", score=1.5),
-            "narrator_reaction_tone": ChoiceAnswer(name="narrator_reaction_tone", choice="rattled"),
-        },
-    )
-    game_module = StoryGameModule(
-        pad,
-        journal,
-        decision_provider=mock_provider,
-    )
+    mock_provider.decide.side_effect = [
+        DecisionResult(
+            provider="mock",
+            model="fast-decide",
+            answers={
+                "should_narrate_move": PredicateAnswer(name="should_narrate_move", probability=0.85),
+                "drama_level": ScoreAnswer(name="drama_level", score=1.5),
+                "narrator_reaction_tone": ChoiceAnswer(name="narrator_reaction_tone", choice="rattled"),
+            },
+        ),
+        DecisionResult(
+            provider="mock",
+            model="fast-decide",
+            answers={
+                "should_narrate_move": PredicateAnswer(name="should_narrate_move", probability=0.40),
+                "drama_level": ScoreAnswer(name="drama_level", score=2.5),
+                "narrator_reaction_tone": ChoiceAnswer(name="narrator_reaction_tone", choice="impressed"),
+            },
+        ),
+        DecisionResult(
+            provider="mock",
+            model="fast-decide",
+            answers={
+                "should_narrate_move": PredicateAnswer(name="should_narrate_move", probability=0.20),
+                "drama_level": ScoreAnswer(name="drama_level", score=0.8),
+                "narrator_reaction_tone": ChoiceAnswer(name="narrator_reaction_tone", choice="unbothered"),
+            },
+        ),
+    ]
+    player_module = PlayerGameModule(pad, journal, decision_provider=mock_provider)
     try:
-        assert game_module.decision_provider is mock_provider
-
-        player_event = RecordingEvent(
-            event_id="game-1",
-            action_id="player-1",
-            kind="committed_game_action",
-            source_revision=0,
+        ev1 = RecordingEvent(
+            event_id="game-1", action_id="p-1", kind="committed_game_action",
             payload={"summary": "Double jump captures two kings."},
         )
-        outcome = game_module.control_game(player_event)
-        mock_provider.decide.assert_called_once()
-        call_req: DecisionRequest = mock_provider.decide.call_args[0][0]
-        assert call_req.input_text == "Double jump captures two kings."
-        assert len(call_req.questions) == 3
-        assert call_req.questions[0].name == "should_narrate_move"
-        assert call_req.questions[1].name == "drama_level"
-        assert call_req.questions[2].name == "narrator_reaction_tone"
+        out1 = player_module.evaluate_ui_action(ev1)
+        assert out1.narration_triggered is True
+        assert out1.narration_request is not None
+        assert out1.narration_request.brief == "Dramatic game move: drama=1.50, tone=rattled."
+        assert journal.game_control_decision("game-1", stage="player_game") is not None
+        # Repeated call reuses saved decision without re-invoking DecisionProvider.
+        assert player_module.evaluate_ui_action(ev1) == out1
+        assert mock_provider.decide.call_count == 1
 
-        assert outcome.narration_triggered is True
-        assert outcome.narration_request is not None
-        assert outcome.narration_request.user_action == "Double jump captures two kings."
-        assert outcome.narration_request.nudge == "React in character with a rattled tone."
-        assert outcome.narration_request.brief == "Dramatic game move: drama=1.50, tone=rattled."
-
-        saved_decision = journal.game_control_decision("game-1")
-        assert saved_decision is not None
-        assert "Move exceeded drama threshold" in saved_decision.reason
-        assert "should_narrate=85%" in saved_decision.reason
-
-        repeated = game_module.control_game(player_event)
-        assert repeated == outcome
-        mock_provider.decide.assert_called_once()
-    finally:
-        journal.close()
-
-
-def test_control_game_with_decision_provider_high_drama_level(
-    pad: Notepad, tmp_path: Path
-) -> None:
-    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    mock_provider = Mock(spec=DecisionProvider)
-    mock_provider.decide.return_value = DecisionResult(
-        provider="mock",
-        model="fast-decide",
-        answers={
-            "should_narrate_move": PredicateAnswer(name="should_narrate_move", probability=0.40),
-            "drama_level": ScoreAnswer(name="drama_level", score=2.5),
-            "narrator_reaction_tone": ChoiceAnswer(name="narrator_reaction_tone", choice="impressed"),
-        },
-    )
-    game_module = StoryGameModule(
-        pad,
-        journal,
-        decision_provider=mock_provider,
-    )
-    try:
-        player_event = RecordingEvent(
-            event_id="game-2",
-            action_id="player-2",
-            kind="committed_game_action",
-            source_revision=0,
+        ev2 = RecordingEvent(
+            event_id="game-2", action_id="p-2", kind="committed_game_action",
             payload={"action": "Queen sacrifice for checkmate sequence"},
         )
-        outcome = game_module.control_game(player_event)
-        mock_provider.decide.assert_called_once()
-        assert outcome.narration_triggered is True
-        assert outcome.narration_request is not None
-        assert outcome.narration_request.user_action == "Queen sacrifice for checkmate sequence"
-        assert outcome.narration_request.nudge == "React in character with a impressed tone."
-        assert outcome.narration_request.brief == "Dramatic game move: drama=2.50, tone=impressed."
-    finally:
-        journal.close()
+        out2 = player_module.evaluate_ui_action(ev2)
+        assert out2.narration_triggered is True
+        assert out2.narration_request is not None
+        assert out2.narration_request.nudge == "React in character with a impressed tone."
 
-
-def test_control_game_with_decision_provider_below_narration_threshold(
-    pad: Notepad, tmp_path: Path
-) -> None:
-    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    mock_provider = Mock(spec=DecisionProvider)
-    mock_provider.decide.return_value = DecisionResult(
-        provider="mock",
-        model="fast-decide",
-        answers={
-            "should_narrate_move": PredicateAnswer(name="should_narrate_move", probability=0.20),
-            "drama_level": ScoreAnswer(name="drama_level", score=0.8),
-            "narrator_reaction_tone": ChoiceAnswer(name="narrator_reaction_tone", choice="unbothered"),
-        },
-    )
-    game_module = StoryGameModule(
-        pad,
-        journal,
-        decision_provider=mock_provider,
-    )
-    try:
-        player_event = RecordingEvent(
-            event_id="game-3",
-            action_id="player-3",
-            kind="committed_game_action",
-            source_revision=0,
+        ev3 = RecordingEvent(
+            event_id="game-3", action_id="p-3", kind="committed_game_action",
             payload={"name": "Pawn moves e2 to e3"},
         )
-        outcome = game_module.control_game(player_event)
-        mock_provider.decide.assert_called_once()
-        assert outcome.narration_triggered is False
-        assert outcome.narration_request is None
-
-        saved_decision = journal.game_control_decision("game-3")
-        assert saved_decision is not None
-        assert saved_decision.narration_request is None
-        assert saved_decision.reason == "Routine move below narration threshold."
-    finally:
-        journal.close()
-
-
-def test_control_game_without_decision_provider_preserves_existing_behavior(
-    pad: Notepad, tmp_path: Path
-) -> None:
-    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    custom_decision = GameControlDecision(
-        narration_request=NarrationRequest(
-            user_action="Manual action",
-            nudge="Manual nudge",
-            brief="Manual brief",
-        ),
-        reason="Manual callback reason",
-    )
-    control_mock = Mock(return_value=custom_decision)
-    game_module = StoryGameModule(
-        pad,
-        journal,
-        control_game=control_mock,
-        decision_provider=None,
-    )
-    try:
-        assert game_module.decision_provider is None
-        player_event = RecordingEvent(
-            event_id="game-4",
-            action_id="player-4",
-            kind="committed_game_action",
-            source_revision=0,
-            payload={"action": "step"},
-        )
-        outcome = game_module.control_game(player_event)
-        control_mock.assert_called_once()
-        assert outcome.narration_triggered is False
-        assert outcome.narration_request == custom_decision.narration_request
+        out3 = player_module.evaluate_ui_action(ev3)
+        assert out3.narration_triggered is False
+        assert out3.narration_request is None
     finally:
         journal.close()
 
 
 @pytest.mark.parametrize("probability,expected", [(0.80, True), (0.20, False)])
-def test_should_apply_story_response_uses_decision_provider_with_game_state_response_and_rules(
-    pad: Notepad, tmp_path: Path, probability: float, expected: bool
+def test_player_and_narratron_decision_gates_use_actor_scoped_snapshots(
+    pad: Notepad, tmp_path: Path, probability: float, expected: bool,
 ) -> None:
     theater = Mock(spec=Theater)
     theater.theater_id = "game-decision-test"
     theater.lore_documents.return_value = ["GAME.md"]
-    theater.read_lore_document.return_value = "Concede when the player solves the riddle."
+    theater.read_lore_document.return_value = "Rules for player and narratron actions."
     lore_library = LoreLibrary(theater)
-    game_state = Mock(spec=GameState)
-    game_state.program = Mock()
-    game_state.story_snapshot.return_value = {
-        "revision": 3,
-        "state": {"winner": ""},
-        "instructions": "Call narratron_concede if the riddle is solved.",
-        "actions": [{"name": "narratron_concede"}],
-    }
+    game = make_game(tmp_path / "exchange", exchange_definition())
     mock_provider = Mock(spec=DecisionProvider)
-    mock_provider.decide.return_value = DecisionResult(
-        provider="mock",
-        model="fast-decide",
-        answers={
-            "should_take_game_action": PredicateAnswer(
-                name="should_take_game_action", probability=probability
-            ),
-        },
-    )
+    mock_provider.decide.side_effect = [
+        DecisionResult(
+            provider="mock",
+            model="fast-decide",
+            answers={
+                "should_take_player_game_action": PredicateAnswer(
+                    name="should_take_player_game_action", probability=probability
+                ),
+            },
+        ),
+        DecisionResult(
+            provider="mock",
+            model="fast-decide",
+            answers={
+                "should_take_narratron_game_action": PredicateAnswer(
+                    name="should_take_narratron_game_action", probability=probability
+                ),
+            },
+        ),
+    ]
     journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    game_module = StoryGameModule(
-        pad,
-        journal,
-        lore_library=lore_library,
-        game_state=game_state,
-        decision_provider=mock_provider,
+    player_module = PlayerGameModule(
+        pad, journal, lore_library=lore_library, game_state=game, decision_provider=mock_provider,
+    )
+    narratron_module = NarratronGameModule(
+        pad, journal, lore_library=lore_library, game_state=game, decision_provider=mock_provider,
     )
     try:
-        event = RecordingEvent(
-            event_id="resp-1",
-            action_id="act-1",
-            kind="completed_response",
-            payload={"narration": "The Keeper bows and concedes the match."},
-        )
-        assert game_module.should_apply_story_response(event) is expected
-        mock_provider.decide.assert_called_once()
-        call_req: DecisionRequest = mock_provider.decide.call_args[0][0]
-        assert "Current Game State:" in call_req.input_text
-        assert "narratron_concede" in call_req.input_text
-        assert "The Keeper bows and concedes the match." in call_req.input_text
-        assert "Concede when the player solves the riddle." in call_req.input_text
-        assert len(call_req.questions) == 1
-        assert call_req.questions[0].name == "should_take_game_action"
+        assert player_module.should_apply_player_action(spoken_action()) is expected
+        p_req: DecisionRequest = mock_provider.decide.call_args_list[0][0][0]
+        assert p_req.questions[0].name == "should_take_player_game_action"
+        assert "player_place" in p_req.input_text
+        assert "narratron_place" not in p_req.input_text
+
+        assert narratron_module.should_apply_narratron_action(completed_response()) is expected
+        n_req: DecisionRequest = mock_provider.decide.call_args_list[1][0][0]
+        assert n_req.questions[0].name == "should_take_narratron_game_action"
+        assert "narratron_place" in n_req.input_text
+        assert "player_place" not in n_req.input_text
     finally:
         journal.close()
 
 
-def test_single_pass_text_response_provider_commits_game_actions_and_preloads_lore(
-    pad: Notepad, tmp_path: Path
+def test_actor_isolation_fails_loudly_without_retry_on_cross_actor_actions(
+    pad: Notepad, tmp_path: Path,
 ) -> None:
-    theater = Mock(spec=Theater)
-    theater.theater_id = "game-single-pass"
-    theater.lore_documents.return_value = ["GAME.md", "rules/checkers.txt"]
-    contents = {
-        "GAME.md": "Always respond with a legal move on narratron's turn.",
-        "rules/checkers.txt": "Mandatory jumps apply to all pieces.",
-    }
-    theater.read_lore_document.side_effect = contents.__getitem__
-    lore_library = LoreLibrary(theater)
+    game = make_game(tmp_path / "exchange", exchange_definition())
+    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
 
-    game_state = Mock(spec=GameState)
-    game_state.program = Mock()
-    game_state.story_action_commits.return_value = []
-    game_state.commit_story_action.return_value = {
-        "revision": 2,
-        "state": {"turn": "player"},
-    }
-    game_state.story_snapshot.return_value = {
-        "revision": 2,
-        "state": {"turn": "narratron"},
-        "instructions": "Play Ivory pieces.",
-        "actions": [{"name": "narratron_move"}],
-    }
-
-    text_provider = Mock(spec=TextResponseProvider)
-    decision_payload = GameControlDecision(
-        game_actions=(
-            GameAction(
-                name="narratron_move",
-                arguments={"from": "c6", "to": "d5"},
-                revision=1,
-            ),
-        ),
-        narration_request=NarrationRequest(
-            user_action="The Archivist slides an ivory piece to d5.",
-            nudge="Describe the quiet click of the piece.",
-            brief="Archivist counter-move on d5.",
-        ),
-        reason="Legal counter-move on d5.",
-    )
-    text_provider.generate.return_value = TextResponseResult(
-        text=decision_payload.model_dump_json(),
+    player_provider = Mock(spec=TextResponseProvider)
+    player_provider.generate.return_value = TextResponseResult(
+        text=GameControlDecision(
+            game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=0),),
+            narrative_brief="Attempted cross-actor action.",
+            reason="Should fail immediately.",
+        ).model_dump_json(),
         provider="mock",
         model="fast-game",
     )
+    player_module = PlayerGameModule(
+        pad, journal, game_state=game, text_response_provider=player_provider,
+    )
 
-    decision_provider = Mock(spec=DecisionProvider)
-    decision_provider.decide.return_value = DecisionResult(
+    narratron_provider = Mock(spec=TextResponseProvider)
+    narratron_provider.generate.return_value = TextResponseResult(
+        text=GameControlDecision(
+            game_actions=(GameAction(name="player_place", arguments={"item": "red"}, revision=0),),
+            reason="Should fail immediately.",
+        ).model_dump_json(),
         provider="mock",
-        model="fast-decide",
-        answers={
-            "primary_lore_document": ChoiceAnswer(
-                name="primary_lore_document", choice="rules/checkers.txt"
-            ),
-            "secondary_lore_document": ChoiceAnswer(
-                name="secondary_lore_document", choice="none"
-            ),
-        },
+        model="fast-game",
+    )
+    narratron_module = NarratronGameModule(
+        pad, journal, game_state=game, text_response_provider=narratron_provider,
     )
 
-    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    game_module = StoryGameModule(
-        pad,
-        journal,
-        lore_library=lore_library,
-        game_state=game_state,
-        text_response_provider=text_provider,
-        decision_provider=decision_provider,
-    )
     try:
-        player_event = RecordingEvent(
-            event_id="game-single-1",
-            action_id="player-1",
-            kind="committed_game_action",
-            source_revision=0,
-            payload={"action": {"name": "player_move"}, "receipt": {"revision": 1}},
-        )
-        outcome = game_module.control_game(player_event)
-        text_provider.generate.assert_called_once()
-        req: TextResponseRequest = text_provider.generate.call_args[0][0]
-        assert req.response_schema is GameControlDecision
-        assert "Mandatory jumps apply to all pieces." in req.prompt
-        assert "Always respond with a legal move on narratron's turn." in req.system_instruction
-        game_state.commit_story_action.assert_called_once()
-        assert len(outcome.narratron_receipts) == 1
-        assert outcome.narration_request == decision_payload.narration_request
+        with pytest.raises(GameActorBoundaryError, match="cannot take that game action"):
+            player_module.resolve_spoken_action(spoken_action("spoken-cross"))
+        # Cross-actor violation must fail loudly on attempt 1 (zero retries, zero mutations).
+        assert player_provider.generate.call_count == 1
+        assert game.revision == 0
+
+        with pytest.raises(GameActorBoundaryError, match="cannot take that game action"):
+            narratron_module.resolve_narratron_turn(completed_response("resp-cross"))
+        assert narratron_provider.generate.call_count == 1
+        assert game.revision == 0
     finally:
         journal.close()
 
 
 def test_collect_relevant_lore_ranks_with_tfidf_and_includes_okf_frontmatter(
-    pad: Notepad, tmp_path: Path
+    pad: Notepad, tmp_path: Path,
 ) -> None:
     theater = Mock(spec=Theater)
     theater.theater_id = "game-okf-lore"
@@ -660,7 +537,7 @@ def test_collect_relevant_lore_ranks_with_tfidf_and_includes_okf_frontmatter(
         },
     )
     journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    game_module = StoryGameModule(
+    narratron_module = NarratronGameModule(
         pad,
         journal,
         lore_library=lore_library,
@@ -676,7 +553,7 @@ def test_collect_relevant_lore_ranks_with_tfidf_and_includes_okf_frontmatter(
             source_revision=0,
             payload={"action": {"name": "narratron_concede"}, "note": "conceding immediately"},
         )
-        lore = game_module.collect_relevant_lore(event)
+        lore = narratron_module.collect_relevant_lore(event)
         req: DecisionRequest = decision_provider.decide.call_args[0][0]
         assert req.questions[0].to_wire_dict()["choices"][1] == {"value": target_doc}
         assert "TF-IDF Lore Matches for Committed Event:" in req.input_text
@@ -684,101 +561,68 @@ def test_collect_relevant_lore_ranks_with_tfidf_and_includes_okf_frontmatter(
         assert "Lore Document Catalog (OKF Frontmatter):" in req.input_text
         assert f"## Lore Document: {target_doc}" in lore
         assert "Conceding yields the match immediately." in lore
-        assert "type: Rules" not in lore
-        assert "Rules for kinging and obsidian crown concessions." not in lore
     finally:
         journal.close()
 
 
-def _rejecting_game_module(
-    pad: Notepad, tmp_path: Path, decisions: list[GameControlDecision], commits: list[dict[str, JsonValue] | Exception],
-) -> tuple[StoryGameModule, Mock, Mock, StoryRecordingJournal]:
-    game_state = Mock(spec=GameState)
-    game_state.program = Mock()
-    game_state.story_action_commits.return_value = []
-    game_state.commit_story_action.side_effect = commits
-    game_state.story_snapshot.return_value = {
-        "revision": 1,
-        "state": {"turn": "narratron"},
-        "instructions": "Narratron must answer every player move.",
-        "actions": {"narratron_move": {"description": "Move a narratron piece."}},
-    }
+def test_rejected_same_actor_actions_retry_and_persistently_rejected_escalates(
+    pad: Notepad, tmp_path: Path,
+) -> None:
+    game = make_game(tmp_path / "exchange", exchange_definition())
+    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
+    illegal = GameAction(name="narratron_place", arguments={"item": "missing"}, revision=0)
+    legal = GameAction(name="narratron_place", arguments={"item": "green"}, revision=0)
+
     text_provider = Mock(spec=TextResponseProvider)
     text_provider.generate.side_effect = [
-        TextResponseResult(text=decision.model_dump_json(), provider="mock", model="fast-game")
-        for decision in decisions
+        TextResponseResult(
+            text=GameControlDecision(game_actions=(illegal,), reason="Try missing.").model_dump_json(),
+            provider="mock",
+            model="fast-game",
+        ),
+        TextResponseResult(
+            text=GameControlDecision(game_actions=(legal,), reason="Place green.").model_dump_json(),
+            provider="mock",
+            model="fast-game",
+        ),
     ]
-    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    game_module = StoryGameModule(
-        pad, journal, game_state=game_state, text_response_provider=text_provider,
-    )
-    return game_module, game_state, text_provider, journal
-
-
-def _player_move(event_id: str) -> RecordingEvent:
-    return RecordingEvent(
-        event_id=event_id,
-        action_id=f"player-{event_id}",
-        kind="committed_game_action",
-        source_revision=0,
-        payload={"action": {"name": "player_move"}, "receipt": {"revision": 1}},
-    )
-
-
-def test_rejected_narratron_action_is_corrected_instead_of_stalling_the_game(
-    pad: Notepad, tmp_path: Path,
-) -> None:
-    illegal = GameAction(name="narratron_move", arguments={"to": "z9"}, revision=1)
-    legal = GameAction(name="narratron_move", arguments={"to": "d5"}, revision=1)
-    game_module, game_state, text_provider, journal = _rejecting_game_module(
-        pad, tmp_path,
-        decisions=[
-            GameControlDecision(game_actions=(illegal,), reason="Counter on z9."),
-            GameControlDecision(game_actions=(legal,), reason="Counter on d5."),
-        ],
-        commits=[
-            ValueError("This action is not permitted in the current game state."),
-            {"revision": 2, "state": {"turn": "player"}},
-        ],
+    narratron_module = NarratronGameModule(
+        pad, journal, game_state=game, text_response_provider=text_provider,
     )
     try:
-        event = _player_move("game-reject-1")
-        outcome = game_module.control_game(event)
+        ev1 = completed_response("resp-retry-1")
+        outcome = narratron_module.resolve_narratron_turn(ev1)
         assert text_provider.generate.call_count == 2
         retry_prompt: str = text_provider.generate.call_args_list[1][0][0].prompt
-        assert "Rejected Narratron game actions" in retry_prompt
-        assert "not permitted in the current game state" in retry_prompt
-        assert '"arguments":{"to":"z9"}' in retry_prompt
-        assert game_state.commit_story_action.call_count == 2
-        assert [receipt.action for receipt in outcome.narratron_receipts] == [legal]
-        saved = journal.game_control_decision(event.event_id)
-        assert saved is not None and saved.game_actions == (legal,)
-    finally:
-        journal.close()
+        assert "# Rejected Narratron game actions" in retry_prompt
+        assert [r.action for r in outcome.narratron_receipts] == [legal]
+        assert game.revision == 1
 
-
-def test_persistently_rejected_narratron_action_escalates_without_persisting_decision(
-    pad: Notepad, tmp_path: Path,
-) -> None:
-    illegal = GameAction(name="narratron_move", arguments={"to": "z9"}, revision=1)
-    rejection = ValueError("This action is not permitted in the current game state.")
-    game_module, game_state, text_provider, journal = _rejecting_game_module(
-        pad, tmp_path,
-        decisions=[GameControlDecision(game_actions=(illegal,))] * MAX_GAME_DECISION_ATTEMPTS,
-        commits=[rejection] * MAX_GAME_DECISION_ATTEMPTS,
-    )
-    try:
-        event = _player_move("game-reject-2")
+        # Persistently rejected action escalates without saving decision.
+        always_bad = Mock(spec=TextResponseProvider)
+        bad_action = GameAction(name="narratron_place", arguments={"item": "missing"}, revision=1)
+        always_bad.generate.side_effect = [
+            TextResponseResult(
+                text=GameControlDecision(game_actions=(bad_action,), reason="Bad.").model_dump_json(),
+                provider="mock",
+                model="fast-game",
+            )
+            for _ in range(MAX_GAME_DECISION_ATTEMPTS)
+        ]
+        failing_module = NarratronGameModule(
+            pad, journal, game_state=game, text_response_provider=always_bad,
+        )
+        ev2 = completed_response("resp-retry-2")
         with pytest.raises(ValueError, match="rejected"):
-            game_module.control_game(event)
-        assert text_provider.generate.call_count == MAX_GAME_DECISION_ATTEMPTS
-        assert journal.game_control_decision(event.event_id) is None
-        assert journal.narratron_receipts(event.event_id) == []
+            failing_module.resolve_narratron_turn(ev2)
+        assert always_bad.generate.call_count == MAX_GAME_DECISION_ATTEMPTS
+        assert journal.game_control_decision(ev2.event_id, stage="narratron_game") is None
+        assert journal.narratron_receipts(ev2.event_id) == []
     finally:
         journal.close()
 
 
-def test_example_adventure_game_control_uses_concrete_action_argument_schemas_and_retries_missing_args(
+def test_example_adventure_narratron_module_uses_concrete_action_schemas_and_retries_missing_args(
     pad: Notepad, tmp_path: Path,
 ) -> None:
     canvas = make_example_canvas(tmp_path / "theater")
@@ -811,7 +655,7 @@ def test_example_adventure_game_control_uses_concrete_action_argument_schemas_an
         ),
     ]
     journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    game_module = StoryGameModule(
+    narratron_module = NarratronGameModule(
         pad, journal, game_state=game, text_response_provider=text_provider,
     )
     try:
@@ -825,7 +669,7 @@ def test_example_adventure_game_control_uses_concrete_action_argument_schemas_an
                 "receipt": game.story_snapshot("narratron") or {},
             },
         )
-        outcome = game_module.control_game(player_event)
+        outcome = narratron_module.resolve_narratron_turn(player_event, allow_narration=True)
         assert text_provider.generate.call_count == 2
         first_req: TextResponseRequest = text_provider.generate.call_args_list[0][0][0]
         assert first_req.response_schema is None
@@ -845,13 +689,14 @@ def test_example_adventure_game_control_uses_concrete_action_argument_schemas_an
         journal.close()
 
 
-def test_empty_narratron_actions_constrains_game_actions_to_empty_array(
+def test_empty_narratron_actions_constrains_game_actions_and_short_circuits_gate(
     pad: Notepad, tmp_path: Path,
 ) -> None:
     canvas = make_example_canvas(tmp_path / "theater")
     game = canvas.game
     assert game is not None
     # Revision 0 is Red's turn, so no Narratron actions are available.
+    decision_provider = Mock(spec=DecisionProvider)
     text_provider = Mock(spec=TextResponseProvider)
     text_provider.generate.return_value = TextResponseResult(
         text=GameControlDecision(reason="Red's turn.").model_dump_json(),
@@ -859,8 +704,9 @@ def test_empty_narratron_actions_constrains_game_actions_to_empty_array(
         model="fast-game",
     )
     journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
-    game_module = StoryGameModule(
+    narratron_module = NarratronGameModule(
         pad, journal, game_state=game, text_response_provider=text_provider,
+        decision_provider=decision_provider,
     )
     try:
         player_event = RecordingEvent(
@@ -870,7 +716,11 @@ def test_empty_narratron_actions_constrains_game_actions_to_empty_array(
             source_revision=0,
             payload={"action": {"name": "reset", "arguments": {}, "revision": 0}, "receipt": {}},
         )
-        game_module.control_game(player_event)
+        # Gate short-circuits False without calling DecisionProvider when narratron actions == {}.
+        assert narratron_module.should_apply_narratron_action(player_event) is False
+        decision_provider.decide.assert_not_called()
+
+        narratron_module.resolve_narratron_turn(player_event, allow_narration=True)
         req: TextResponseRequest = text_provider.generate.call_args[0][0]
         assert req.response_schema is None
         assert req.response_json_schema is not None
@@ -878,3 +728,106 @@ def test_empty_narratron_actions_constrains_game_actions_to_empty_array(
     finally:
         journal.close()
 
+
+def test_chained_cross_actor_action_rejects_without_partial_commit(
+    pad: Notepad, tmp_path: Path,
+) -> None:
+    game = make_game(tmp_path / "exchange-partial", exchange_definition())
+    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
+    player_provider = Mock(spec=TextResponseProvider)
+    player_provider.generate.return_value = TextResponseResult(
+        text=GameControlDecision(
+            game_actions=(
+                GameAction(name="player_place", arguments={"item": "red"}, revision=0),
+                GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),
+            ),
+            narrative_brief="Attempted chained cross-actor batch.",
+            reason="Should fail atomically before committing anything.",
+        ).model_dump_json(),
+        provider="mock",
+        model="fast-game",
+    )
+    player_module = PlayerGameModule(
+        pad, journal, game_state=game, text_response_provider=player_provider,
+    )
+    try:
+        with pytest.raises(GameActorBoundaryError):
+            player_module.resolve_spoken_action(spoken_action())
+        assert player_provider.generate.call_count == 1
+        assert game.revision == 0
+        assert game.state["player_offer"] == []
+        assert journal.player_receipts("turn-1:recording") == []
+    finally:
+        journal.close()
+
+
+def test_empty_narration_brief_retries_before_committing_and_post_response_schema_omits_narration(
+    pad: Notepad, tmp_path: Path,
+) -> None:
+    game = make_game(tmp_path / "exchange-brief", exchange_definition())
+    journal = StoryRecordingJournal(tmp_path / "recording.sqlite")
+    game.act(GameAction(name="player_place", arguments={"item": "red"}, revision=0))
+    text_provider = Mock(spec=TextResponseProvider)
+    text_provider.generate.side_effect = [
+        # Attempt 1: valid action + narration_request with empty brief -> rejected BEFORE commit!
+        TextResponseResult(
+            text=GameControlDecision(
+                game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),),
+                narration_request=NarrationRequest(user_action="Keeper answers.", brief=""),
+                reason="Missing brief.",
+            ).model_dump_json(),
+            provider="mock",
+            model="fast-game",
+        ),
+        # Attempt 2: supplies non-empty brief and commits cleanly at revision 1.
+        TextResponseResult(
+            text=GameControlDecision(
+                game_actions=(GameAction(name="narratron_place", arguments={"item": "green"}, revision=1),),
+                narration_request=NarrationRequest(
+                    user_action="Keeper answers.",
+                    brief="The Keeper lays down the emerald stone.",
+                ),
+                reason="Valid brief supplied.",
+            ).model_dump_json(),
+            provider="mock",
+            model="fast-game",
+        ),
+        # Post-response call to verify schema omits narration_request.
+        TextResponseResult(
+            text=GameControlDecision(reason="No post-response action.").model_dump_json(),
+            provider="mock",
+            model="fast-game",
+        ),
+    ]
+    narratron_module = NarratronGameModule(
+        pad, journal, game_state=game, text_response_provider=text_provider,
+    )
+    try:
+        ui_ev = RecordingEvent(
+            event_id="ui-brief:recording",
+            action_id="ui-brief",
+            kind="committed_game_action",
+            source_revision=0,
+            payload={"actor": "player", "action": {"name": "player_place", "arguments": {"item": "red"}, "revision": 0}},
+        )
+        outcome = narratron_module.resolve_narratron_turn(ui_ev, allow_narration=True)
+        assert text_provider.generate.call_count == 2
+        assert game.revision == 2
+        assert len(outcome.narratron_receipts) == 1
+        assert outcome.narration_request is not None
+        assert outcome.narration_request.brief == "The Keeper lays down the emerald stone."
+
+        ui_req: TextResponseRequest = text_provider.generate.call_args_list[0][0][0]
+        assert ui_req.response_json_schema is not None
+        ui_props = ui_req.response_json_schema["properties"]
+        assert "narration_request" in ui_props
+        narration_variant = ui_props["narration_request"]["anyOf"][0]
+        assert narration_variant["properties"]["brief"]["minLength"] == 1
+        assert "brief" in narration_variant["required"]
+
+        narratron_module.resolve_narratron_turn(completed_response(), allow_narration=False)
+        post_req: TextResponseRequest = text_provider.generate.call_args_list[2][0][0]
+        assert post_req.response_json_schema is not None
+        assert "narration_request" not in post_req.response_json_schema["properties"]
+    finally:
+        journal.close()

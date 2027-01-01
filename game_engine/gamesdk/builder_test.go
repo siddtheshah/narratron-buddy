@@ -381,3 +381,78 @@ func TestHeadlessGameCompiles(t *testing.T) {
 		t.Fatalf("expected rendered_canvas to be omitted in headless JSON")
 	}
 }
+
+func TestBootstrapActionCompilesAndValidates(t *testing.T) {
+	g := NewGame()
+	g.StateBool("ready", false)
+	g.Action("init").
+		Actor("narratron").
+		Available(`!state.ready`).
+		Guard(`!state.ready`).
+		PatchResult(map[string]string{"ready": "true"})
+	g.Action("move").
+		Actor("player").
+		Available(`state.ready`).
+		Guard(`state.ready`).
+		PatchResult(map[string]string{"ready": "true"})
+	g.BootstrapAction("init")
+	g.Headless()
+
+	compiled, err := g.Compile()
+	if err != nil {
+		t.Fatalf("expected valid bootstrap_action game, got error: %v", err)
+	}
+	if compiled.Definition.BootstrapAction != "init" {
+		t.Fatalf("expected BootstrapAction=init, got %q", compiled.Definition.BootstrapAction)
+	}
+	if !strings.Contains(string(compiled.JSON), `"bootstrap_action":"init"`) {
+		t.Fatalf("expected bootstrap_action in JSON, got:\n%s", string(compiled.JSON))
+	}
+
+	// Reject unknown, player-actor, and required-argument targets.
+	for _, tc := range []struct {
+		name   string
+		target string
+		setup  func(b *GameBuilder)
+	}{
+		{name: "unknown", target: "missing"},
+		{name: "player_actor", target: "move"},
+		{
+			name:   "required_arg",
+			target: "param_init",
+			setup: func(b *GameBuilder) {
+				b.Action("param_init").Actor("narratron").ParamString("seed").PatchResult(map[string]string{"ready": "true"})
+			},
+		},
+		{
+			name:   "too_long",
+			target: strings.Repeat("a", 81),
+			setup: func(b *GameBuilder) {
+				b.Action(strings.Repeat("a", 81)).Actor("narratron").PatchResult(map[string]string{"ready": "true"})
+			},
+		},
+		{
+			name:   "min_properties",
+			target: "min_props_init",
+			setup: func(b *GameBuilder) {
+				b.Action("min_props_init").Actor("narratron").ParametersSchema(map[string]any{
+					"type":          "object",
+					"minProperties": 1,
+				}).PatchResult(map[string]string{"ready": "true"})
+			},
+		},
+	} {
+		bad := NewGame()
+		bad.StateBool("ready", false)
+		bad.Action("init").Actor("narratron").PatchResult(map[string]string{"ready": "true"})
+		bad.Action("move").Actor("player").PatchResult(map[string]string{"ready": "true"})
+		if tc.setup != nil {
+			tc.setup(bad)
+		}
+		bad.BootstrapAction(tc.target)
+		bad.Headless()
+		if _, err := bad.Compile(); err == nil {
+			t.Fatalf("expected compile error for %s bootstrap_action %q", tc.name, tc.target)
+		}
+	}
+}

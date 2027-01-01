@@ -25,7 +25,8 @@ class StoryTurn(BaseModel):
     source_revision: int = 0
     game_payload: dict[str, JsonValue] = Field(default_factory=dict)
     response: dict[str, JsonValue] | None = None
-    game_completed: bool = False
+    player_game_completed: bool = False
+    narratron_game_completed: bool = False
     recorder_completed: bool = False
     responder_skipped: bool = False
     narration_reason: str | None = None
@@ -35,6 +36,18 @@ class StoryTurn(BaseModel):
     delivered: bool = False
     cycle_id: str | None = None
     response_owner_id: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_legacy_game_completed(cls, data: JsonValue) -> JsonValue:
+        if type(data) is dict and "game_completed" in data:
+            migrated = dict(data)
+            legacy = bool(migrated.pop("game_completed"))
+            has_response = migrated.get("response") is not None
+            migrated.setdefault("player_game_completed", legacy or has_response)
+            migrated.setdefault("narratron_game_completed", legacy)
+            return migrated
+        return data
 
     @model_validator(mode="after")
     def validate_entry_role(self) -> "StoryTurn":
@@ -118,11 +131,12 @@ class StoryTurnJournal:
                 (turn.model_dump_json(), turn.turn_id),
             )
         logger.debug(
-            "[StoryTurnJournal] Saved turn %s (pos=%d, cycle=%s, game_done=%s, rec_done=%s, skip=%s, deliv=%s)",
+            "[StoryTurnJournal] Saved turn %s (pos=%d, cycle=%s, player_game_done=%s, narratron_game_done=%s, rec_done=%s, skip=%s, deliv=%s)",
             turn.turn_id,
             turn.position,
             turn.cycle_id,
-            turn.game_completed,
+            turn.player_game_completed,
+            turn.narratron_game_completed,
             turn.recorder_completed,
             turn.responder_skipped,
             turn.delivered,

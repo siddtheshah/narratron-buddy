@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 from celpy import Environment, Runner, celtypes
 from celpy.adapter import json_to_cel
 from celpy.evaluation import Activation, CELEvalError, Evaluator, Result, bool_eq, bool_ne
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, ValidationError as SchemaValidationError
 from lark import Token, Tree
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, TypeAdapter, ValidationError, field_validator, model_validator
 from typing_extensions import Self, TypeAliasType
@@ -176,13 +176,22 @@ def _omit_absent_view(view: ViewNode | None) -> bool:
     return view is None
 
 
+def _omit_absent_str(value: str | None) -> bool:
+    return value is None
+
+
+def _omit_false(value: bool) -> bool:
+    return not value
+
+
 class GameDefinition(GameModel):
     version: Literal[2]
-    headless: bool = False
+    headless: bool = Field(default=False, exclude_if=_omit_false)
     local_preview: bool = False
     canvas_api: CanvasAPI | None = None
     keyboard: KeyboardDefinition | None = None
     instructions: str = Field(default="", max_length=4000)
+    bootstrap_action: str | None = Field(default=None, min_length=1, max_length=80, exclude_if=_omit_absent_str)
     model_state: str | None = Field(default=None, min_length=1, max_length=4000)
     initial: dict[str, JsonValue]
     state_schema: dict[str, JsonValue]
@@ -525,9 +534,20 @@ class GameProgram:
         self.initial_view: list[JsonValue] = []
         self.initial_model_state: JsonValue = definition.initial
         self.initial_narratron_actions: dict[str, JsonValue] = {}
+        self.initial_player_actions: dict[str, JsonValue] = {}
         self.state_validator = validate_schema(definition.state_schema)
         self.action_validators = {name: validate_schema(transition.parameters) for name, transition in definition.transitions.items()}
         self.state_validator.validate(definition.initial)
+        if definition.bootstrap_action is not None:
+            bootstrap = definition.transitions.get(definition.bootstrap_action)
+            if bootstrap is None:
+                raise ValueError("bootstrap_action must reference a declared transition.")
+            if bootstrap.actor != "narratron":
+                raise ValueError("bootstrap_action must target a narratron transition.")
+            try:
+                self.action_validators[definition.bootstrap_action].validate({})
+            except SchemaValidationError as exc:
+                raise ValueError("bootstrap_action must accept empty arguments ({}).") from exc
         allowed_functions = {"size", "string", "int", "bool", "random_int"}
         for name, function in definition.functions.items():
             if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,39}", name) or name in allowed_functions:
@@ -738,8 +758,8 @@ class Execution:
 
     def model_context(
         self, context: dict[str, JsonValue], canvas: CanvasSnapshot | None = None,
-    ) -> tuple[JsonValue, dict[str, JsonValue]]:
-        """Render package-selected model facts and currently available Narratron actions."""
+    ) -> tuple[JsonValue, dict[str, JsonValue], dict[str, JsonValue]]:
+        """Render package-selected model facts and currently available Narratron and Player actions."""
         definition = self.program.definition
         model_state = (
             self.evaluate(definition.model_state, context)
@@ -747,16 +767,21 @@ class Execution:
         )
         if definition.model_state is not None and len(json.dumps(model_state, ensure_ascii=False).encode("utf-8")) > MAX_MODEL_STATE_BYTES:
             raise ValueError("Model-facing game state exceeds its size budget.")
-        actions: dict[str, JsonValue] = {}
+        narratron_actions: dict[str, JsonValue] = {}
+        player_actions: dict[str, JsonValue] = {}
+        action_context = context if canvas is None else {**context, "canvas": canvas.model_dump(mode="json")}
         for name, transition in definition.transitions.items():
-            if transition.actor != "narratron":
-                continue
-            action_context = context if canvas is None else {**context, "canvas": canvas.model_dump(mode="json")}
             if BOOL_ADAPTER.validate_python(self.evaluate(transition.available, action_context), strict=True):
-                actions[name] = {"description": transition.description, "parameters": transition.parameters}
-        if len(json.dumps(actions, ensure_ascii=False).encode("utf-8")) > MAX_VALUE_BYTES:
+                entry: dict[str, JsonValue] = {"description": transition.description, "parameters": transition.parameters}
+                if transition.actor == "narratron":
+                    narratron_actions[name] = entry
+                else:
+                    player_actions[name] = entry
+        if len(json.dumps(narratron_actions, ensure_ascii=False).encode("utf-8")) > MAX_VALUE_BYTES:
             raise ValueError("Model-facing game actions exceed their size budget.")
-        return model_state, actions
+        if len(json.dumps(player_actions, ensure_ascii=False).encode("utf-8")) > MAX_VALUE_BYTES:
+            raise ValueError("Model-facing player game actions exceed their size budget.")
+        return model_state, narratron_actions, player_actions
 
     def render_presentation(self, context: dict[str, JsonValue]) -> list[JsonValue]:
         if self.program.presentation is None:
@@ -855,18 +880,21 @@ def validate_game_package(
             canvas = CanvasSnapshot.empty() if definition.canvas_api is not None else None
             view_context = context if canvas is None else {**context, "canvas": canvas.model_dump(mode="json")}
             view = execution.render_presentation(view_context)
-            model_state, actions = execution.model_context(context, canvas)
+            model_state, actions, player_actions = execution.model_context(context, canvas)
             if canvas is not None:
                 from game_engine.canvas_evaluation import CanvasEvaluation, check_evaluation_limits, resolve_shortcuts
 
                 shortcuts = resolve_shortcuts(execution, view_context)
                 check_evaluation_limits(CanvasEvaluation(
-                    state=definition.initial, view=view, model_state=model_state, actions=actions, shortcuts=shortcuts,
+                    state=definition.initial, view=view, model_state=model_state,
+                    actions=actions, player_actions=player_actions, shortcuts=shortcuts,
                 ), execution.svg_expanded_bytes)
             if len(json.dumps(view).encode("utf-8")) - execution.svg_expanded_bytes > MAX_VALUE_BYTES:
                 raise ValueError("Rendered view exceeds its size budget.")
             program.initial_view = view
-            program.initial_model_state, program.initial_narratron_actions = model_state, actions
+            program.initial_model_state = model_state
+            program.initial_narratron_actions = actions
+            program.initial_player_actions = player_actions
 
         evaluate_with_recovery(prepare_initial)
         return program

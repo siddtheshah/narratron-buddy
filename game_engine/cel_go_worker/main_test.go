@@ -88,3 +88,59 @@ func TestHeadlessPrepareAndAct(t *testing.T) {
 		t.Fatalf("expected narratron action 'tick' to be available")
 	}
 }
+
+func TestPrepareSplitsPlayerAndNarratronActions(t *testing.T) {
+	pkg, err := compile(request{
+		Sources: map[string][]string{
+			"state":            {},
+			"state.count == 0": {"state"},
+			"state.count > 0":  {"state"},
+		},
+		Definition: definition{
+			Headless:   true,
+			Initial:    map[string]interface{}{"count": int64(0)},
+			ModelState: stringPointer("state"),
+			Transitions: map[string]transition{
+				"init": {
+					Actor:     "narratron",
+					Available: "state.count == 0",
+					Guard:     "state.count == 0",
+					Result:    `state`,
+				},
+				"move": {
+					Actor:     "player",
+					Available: "state.count > 0",
+					Guard:     "state.count > 0",
+					Result:    `state`,
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &execution{ctx: context.Background(), pkg: pkg, cache: map[string]ref.Val{}, costLimit: defaultCostLimit}
+	pkg.active = e
+
+	before, err := e.prepare(map[string]interface{}{"count": int64(0)})
+	if err != nil {
+		t.Fatalf("prepare before init failed: %v", err)
+	}
+	if _, ok := before.Actions["init"]; !ok || len(before.Actions) != 1 {
+		t.Fatalf("expected only narratron 'init', got %v", before.Actions)
+	}
+	if len(before.PlayerActions) != 0 {
+		t.Fatalf("expected no player actions before init, got %v", before.PlayerActions)
+	}
+
+	after, err := e.prepare(map[string]interface{}{"count": int64(1)})
+	if err != nil {
+		t.Fatalf("prepare after init failed: %v", err)
+	}
+	if len(after.Actions) != 0 {
+		t.Fatalf("expected no narratron actions after init, got %v", after.Actions)
+	}
+	if _, ok := after.PlayerActions["move"]; !ok || len(after.PlayerActions) != 1 {
+		t.Fatalf("expected only player 'move', got %v", after.PlayerActions)
+	}
+}

@@ -1,6 +1,6 @@
 # Story processing
 
-`StoryEngine` binds the responder, game module, recorder, planner, journals, references, and
+`StoryEngine` binds the responder, player and Narratron game modules, recorder, planner, journals, references, and
 ADK session to a theater. `tools/story/story_tool.py` is the live-agent adapter.
 `StoryInputGatheringCycle` in `input_gathering_cycle.py` gathers spoken actions
 (including auto-begin) and committed game receipts through
@@ -38,11 +38,16 @@ saved with canvas state and restored when an engine starts. Engine shutdown
 cancels output timers while retaining that checkpoint.
 
 At dispatch, the turn journal atomically freezes cycle membership. The sole
-cycle worker evaluates each game receipt through `StoryGameModule`, resolves all
-spoken actions and game narrative briefs in one response, optionally applies any
-story-driven game actions through `StoryGameModule`, records factual state through
-`StoryRecorderModule`, and stages output once. Game-only cycles honor the game
-module's explicit decision to skip narration.
+cycle worker runs the unified ADR-004 pipeline: `PlayerGameModule` (`actor="player"`)
+resolves player-initiated game transitions (spoken/text actions via a fast
+`DecisionProvider` gate or UI receipts) and produces a grounded narrative brief
+before `StoryResponseModule` narrates; routine UI moves may skip the responder
+and proceed straight to `NarratronGameModule` (`actor="narratron"`), which executes
+opponent counter-moves or post-response world mutations (and may request narration
+once on a UI-skipped turn); `StoryRecorderModule` reconciles player receipts,
+narration, and Narratron receipts atomically; and `StoryPlanningModule` plans
+asynchronously in the background. Game-only cycles honor explicit decisions to
+skip narration.
 
 The turn journal remains separate. All other story events live in
 `StoryRecordingJournal` in `story.sqlite`, with one canonical event payload per
@@ -168,7 +173,8 @@ input and joins the planner before closing the session and journals.
 
 The earlier design and role contracts are recorded in
 [`adr-001-recorder-planner-responder.md`](adr/adr-001-recorder-planner-responder.md),
-and the extraction of single-pass game control into `StoryGameModule` with
-`lore/GAME.md` is recorded in
-[`adr-002-story-game-module.md`](adr/adr-002-story-game-module.md).
+the extraction of single-pass game control with `lore/GAME.md` is recorded in
+[`adr-002-story-game-module.md`](adr/adr-002-story-game-module.md),
+and the unified `PlayerGameModule` / `NarratronGameModule` pipeline is recorded in
+[`adr-004-unified-game-pipeline.md`](adr/adr-004-unified-game-pipeline.md).
 Its foreground wait hook and tool-owned scheduling are superseded by this cycle.

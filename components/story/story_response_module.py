@@ -164,6 +164,7 @@ Respond ONLY with valid JSON conforming to the scene reaction schema.
 
 # Supplied Context
 - **Grounded Lore**: Ground the story in the relevant lore supplied with the turn. Invent details only where they do not contradict established facts.
+- **Authoritative Game Outcome Brief**: When an `# Authoritative Game Outcome Brief` section is supplied, its committed transitions, locations, exits, items, and blocked/rejected attempts are already established by the game runtime. Narrate faithfully from those established outcomes and never invent illegal transitions or bypass blocked guards.
 {% if enable_dice -%}
 - **Dice Results**: A provisional application-supplied d20 is available. Decide whether the action needs a check from the established fiction, independently of the roll's value. Certain outcomes need no check: set dice_used=false and ignore the roll. For a genuinely uncertain outcome, set dice_used=true and resolve it using the supplied roll and its low, middle, or high tier. Set dice_procedural=true only for a hidden background world check; otherwise false. Include a concise dice_reason when used. Never invent additional rolls or alter the supplied result.
 {% else -%}
@@ -231,6 +232,11 @@ No lore documents are available for this theater. Invent the lore, world details
 _RESPONDER_TURN_PROMPT_TEMPLATE = Template(
 """# Current Story State
 {{ story_state }}
+{% if game_brief -%}
+
+# Authoritative Game Outcome Brief
+{{ game_brief }}
+{% endif -%}
 {% if relevant_lore -%}
 
 # Relevant Lore Context
@@ -350,6 +356,7 @@ def build_responder_turn_prompt(
     nudge: str = "",
     game_state_json: str = "",
     relevant_lore: str = "",
+    game_brief: str = "",
 ) -> str:
     return _RESPONDER_TURN_PROMPT_TEMPLATE.render(
         story_state=story_state,
@@ -357,6 +364,7 @@ def build_responder_turn_prompt(
         nudge=nudge,
         game_state_json=game_state_json,
         relevant_lore=relevant_lore,
+        game_brief=game_brief.strip(),
     ).strip()
 
 
@@ -596,6 +604,7 @@ class StoryResponseModule:
         nudge: str = "",
         sticky_snapshot: Optional[NoteSnapshot] = None,
         contextual_documents: frozenset[str] = frozenset(),
+        game_brief: str = "",
     ) -> str:
         if self._decision_provider is None:
             return ""
@@ -614,6 +623,8 @@ class StoryResponseModule:
         sticky_text = "\n".join(sticky_lines)
 
         input_parts: list[str] = [f"Player Action:\n{user_action.strip()}"]
+        if game_brief and game_brief.strip():
+            input_parts.append(f"Authoritative Game Outcome Brief:\n{game_brief.strip()}")
         if nudge and nudge.strip():
             input_parts.append(f"Live Agent Nudge:\n{nudge.strip()}")
         if sticky_lines:
@@ -624,7 +635,13 @@ class StoryResponseModule:
         # Keep the best text matches eligible even when the catalog exceeds the choice limit.
         candidate_set = set(candidate_docs)
         matched_documents: list[str] = []
-        for source, query in (("Player Action", user_action), ("Active Sticky Notes", sticky_text)):
+        match_queries: list[tuple[str, str]] = [
+            ("Player Action", user_action),
+            ("Active Sticky Notes", sticky_text),
+        ]
+        if game_brief and game_brief.strip():
+            match_queries.append(("Game Outcome Brief", game_brief))
+        for source, query in match_queries:
             lines: list[str] = []
             for match in self.lore_library.match_lore(query, limit=MAX_LORE_MATCHES_PER_SOURCE):
                 if match.document in candidate_set:
@@ -1040,7 +1057,11 @@ class StoryResponseModule:
         )
 
     def _build_responder_turn_prompt(
-        self, user_action: str, nudge: str = "", relevant_lore: str = ""
+        self,
+        user_action: str,
+        nudge: str = "",
+        relevant_lore: str = "",
+        game_brief: str = "",
     ) -> str:
         snapshot, changed_topics = self.notepad.consume_responder_snapshot()
         self._turn_note_snapshot = snapshot
@@ -1056,6 +1077,7 @@ class StoryResponseModule:
             user_action=user_action,
             relevant_lore=relevant_lore,
             nudge=nudge,
+            game_brief=game_brief.strip(),
         )
         return prompt
 
@@ -1076,11 +1098,13 @@ class StoryResponseModule:
             return None
         return self._sample_dice()
 
-    def _generate_response(self, user_action: str, nudge: str = "") -> dict[str, JsonValue]:
+    def _generate_response(
+        self, user_action: str, nudge: str = "", *, game_brief: str = "",
+    ) -> dict[str, JsonValue]:
         """Prepare context with decisions, then request exactly one scene delta."""
         started = time.perf_counter()
         self.reset_lore_call_counts()
-        prompt = self._build_responder_turn_prompt(user_action, nudge=nudge)
+        prompt = self._build_responder_turn_prompt(user_action, nudge=nudge, game_brief=game_brief)
         # Freeze the exact context before recording new reads. They must neither
         # duplicate lore in this prompt nor evict a document we decided to reuse.
         history = ""
@@ -1101,6 +1125,7 @@ class StoryResponseModule:
         relevant_lore = self.collect_relevant_lore(
             user_action, nudge=nudge, sticky_snapshot=self._turn_note_snapshot,
             contextual_documents=contextual_documents,
+            game_brief=game_brief.strip(),
         )
         lore_seconds = time.perf_counter() - lore_started
         if relevant_lore:
@@ -1326,24 +1351,29 @@ class StoryResponseModule:
 
     def _resolve_user_action(
         self, action: str, nudge: str = "", *, publish: bool = True, game_entry: bool = False,
-        stage_id: str = "",
+        stage_id: str = "", game_brief: str = "",
     ) -> Dict[str, JsonValue]:
         if not self.adventure_mode:
             return {"error": "Adventure Mode is not enabled for this theater."}
 
         logger.debug(
-            "[StoryResponseModule] _resolve_user_action started (stage=%s, game_entry=%s, publish=%s, notepad_rev=%d)",
+            "[StoryResponseModule] _resolve_user_action started (stage=%s, game_entry=%s, publish=%s, notepad_rev=%d, has_game_brief=%s)",
             stage_id,
             game_entry,
             publish,
             self.notepad.revision,
+            bool(game_brief),
         )
         self._planning_request_reason = None
         self._game_entry = game_entry
         self._story_stage_id = stage_id
         self._turn_note_snapshot = self.notepad.snapshot()
         try:
-            parsed = self._generate_response(action, nudge=nudge)
+            parsed = (
+                self._generate_response(action, nudge=nudge, game_brief=game_brief)
+                if game_brief
+                else self._generate_response(action, nudge=nudge)
+            )
             if game_entry and "error" not in parsed and self.get_die_rolls_this_turn():
                 logger.warning(
                     "[StoryResponseModule] Rejecting game-entry narration (stage=%s): dice=True",

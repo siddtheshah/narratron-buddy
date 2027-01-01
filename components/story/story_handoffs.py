@@ -1,6 +1,6 @@
 """Validated content passed between story roles, separate from routing metadata."""
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from typing import Literal
 
 from components.notepad import MAX_STICKY_NOTE_INFO_CHARS
@@ -45,13 +45,14 @@ class NarrationRequest(BaseModel):
 
 
 class CommittedGameReceipt(BaseModel):
-    """A validated Narratron game action and the state snapshot produced when it committed."""
+    """A validated game action and the state snapshot produced when it committed."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     event_id: str = Field(min_length=1)
     parent_event_id: str = Field(min_length=1)
     action_id: str = Field(min_length=1)
+    actor: Literal["player", "narratron"] = "narratron"
     source_revision: int = Field(ge=0)
     action: GameAction
     receipt: dict[str, JsonValue]
@@ -72,25 +73,37 @@ class CanonicalReferenceUpdate(BaseModel):
 
 
 class GameControlDecision(BaseModel):
-    """The game-control outcome selected for one committed player game event."""
+    """The game-control outcome selected by PlayerGameModule or NarratronGameModule."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     game_actions: tuple[GameAction, ...] = ()
     narration_request: NarrationRequest | None = None
+    narrative_brief: str | None = Field(default=None, max_length=4000)
     reason: str = Field(default="Routine mechanical action.", min_length=1, max_length=1000)
     factual_updates: dict[str, str] = Field(default_factory=dict)
     reference_updates: tuple[CanonicalReferenceUpdate, ...] = ()
 
+    @field_validator("narrative_brief")
+    @classmethod
+    def _normalize_narrative_brief(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
 
 class GameControlOutcome(BaseModel):
-    """Durable result of recording and controlling a player game action."""
+    """Durable result of a PlayerGameModule or NarratronGameModule stage."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     event_id: str = Field(min_length=1)
-    player_recorded_revision: int = Field(ge=0)
+    stage: Literal["player_game", "narratron_game"] = "narratron_game"
+    player_recorded_revision: int = Field(default=0, ge=0)
+    player_receipts: tuple[CommittedGameReceipt, ...] = ()
     narratron_receipts: tuple[CommittedGameReceipt, ...] = ()
-    final_recorded_revision: int = Field(ge=0)
+    final_recorded_revision: int = Field(default=0, ge=0)
     narration_request: NarrationRequest | None = None
+    narrative_brief: str | None = None
     narration_triggered: bool = False

@@ -27,7 +27,7 @@ from providers import DecisionProvider, SpeechProvider, TextResponseProvider
 from components.reference_manager import ReferenceManager
 from components.lore_library import LoreLibrary
 from components.story.background_planning import BackgroundPlanning
-from components.story.story_game_module import StoryGameModule
+from components.story.story_game_module import NarratronGameModule, PlayerGameModule
 from components.story.story_planning_module import PlannerProviders, StoryPlanningModule
 from components.story.story_response_module import GameEntryNarrationRejected, StoryResponseModule
 from components.story.story_handoffs import ProposedFactChange
@@ -49,7 +49,8 @@ STORY_LOG_CONTEXT_LINES = 200
 def _turn_summary(turn: StoryTurn) -> str:
     return (
         f"turn_id={turn.turn_id} pos={turn.position} cycle={turn.cycle_id} "
-        f"ingress={turn.ingress} game_done={turn.game_completed} "
+        f"ingress={turn.ingress} player_game_done={turn.player_game_completed} "
+        f"narratron_game_done={turn.narratron_game_completed} "
         f"rec_done={turn.recorder_completed} skip={turn.responder_skipped} "
         f"has_resp={turn.response is not None} deliv={turn.delivered} "
         f"owner={turn.response_owner_id} ready={turn.foreground_ready}"
@@ -166,7 +167,13 @@ class StoryEngine:
             history_event_limit=self.history_event_limit,
             history_chunk_size=self.history_chunk_size,
         )
-        self.game_module = StoryGameModule(
+        self.player_game_module = PlayerGameModule(
+            self.notepad, self.recording_journal,
+            lore_library=self.lore_library, game_state=canvas_manager.game,
+            text_response_provider=self.text_response_provider,
+            decision_provider=decision_provider,
+        )
+        self.narratron_game_module = NarratronGameModule(
             self.notepad, self.recording_journal,
             lore_library=self.lore_library, game_state=canvas_manager.game,
             text_response_provider=self.text_response_provider,
@@ -190,29 +197,40 @@ class StoryEngine:
         self.output_cycle.cycle_length = story_output_cycle_duration(self.config)
         self._closed = False
         self.notepad.on_change = self.response_module.save_to_session_state
-        self.sync_character_bindings()
-        self.output_cycle.start()
-        self.cycle.bind(self._process_cycle)
-        logger.info(
-            "[StoryEngine] Initialized (theater=%s, has_game=%s, input_cycle=%.1fs, output_cycle=%.1fs, history_limit=%d, chunk_size=%d)",
-            theater.theater_id,
-            canvas_manager.game is not None,
-            self.input_cycle.cycle_length,
-            self.output_cycle.cycle_length,
-            self.history_event_limit,
-            self.history_chunk_size,
-        )
-        if canvas_manager.game is not None:
-            canvas_manager.game.on_player_action = self._handle_player_game_action
-            pending_game = canvas_manager.game.pending_story_actions()
-            logger.debug(
-                "[StoryEngine] Draining %d pending game story action(s) at init",
-                len(pending_game),
+        try:
+            self.sync_character_bindings()
+            self.output_cycle.start()
+            self.cycle.bind(self._process_cycle)
+            logger.info(
+                "[StoryEngine] Initialized (theater=%s, has_game=%s, input_cycle=%.1fs, output_cycle=%.1fs, history_limit=%d, chunk_size=%d)",
+                theater.theater_id,
+                canvas_manager.game is not None,
+                self.input_cycle.cycle_length,
+                self.output_cycle.cycle_length,
+                self.history_event_limit,
+                self.history_chunk_size,
             )
-            for action, receipt in pending_game:
-                self._handle_player_game_action(action, receipt)
-        self._catch_up_recorder()
-        self.retry_pending_turns()
+            if canvas_manager.game is not None:
+                try:
+                    canvas_manager.game.bootstrap_if_needed()
+                except Exception as exc:
+                    logger.warning(
+                        "[StoryEngine] Failed to bootstrap game state at init time; will retry before first turn: %s",
+                        exc,
+                    )
+                canvas_manager.game.on_player_action = self._handle_player_game_action
+                pending_game = canvas_manager.game.pending_story_actions()
+                logger.debug(
+                    "[StoryEngine] Draining %d pending game story action(s) at init",
+                    len(pending_game),
+                )
+                for action, receipt in pending_game:
+                    self._handle_player_game_action(action, receipt)
+            self._catch_up_recorder()
+            self.retry_pending_turns()
+        except BaseException:
+            self.close()
+            raise
 
     def sync_character_voice_tags(self) -> None:
         self.sync_character_bindings()
@@ -313,6 +331,29 @@ class StoryEngine:
     def _history_input_id(turn: StoryTurn) -> str:
         return f"{turn.turn_id}:recording" if turn.ingress == "game_action" else f"{turn.turn_id}:input"
 
+    def _sync_game_state(self) -> None:
+        game = self.canvas_manager.game
+        if game is None:
+            return
+        if self.player_game_module.game_state is None:
+            self.player_game_module.game_state = game
+        if self.narratron_game_module.game_state is None:
+            self.narratron_game_module.game_state = game
+        game.bootstrap_if_needed()
+
+    @staticmethod
+    def _player_game_event(spoken: list[StoryTurn], owner: StoryTurn) -> RecordingEvent:
+        return RecordingEvent(
+            event_id=f"{owner.turn_id}:recording",
+            action_id=owner.turn_id,
+            kind="player_action",
+            source_revision=owner.source_revision,
+            payload={
+                "action": "\n".join(turn.action for turn in spoken),
+                "nudge": "\n".join(turn.nudge for turn in spoken if turn.nudge),
+            },
+        )
+
     def _completed_receipts(self, turn: StoryTurn) -> list[StoryHistoryEvent]:
         return [
             StoryHistoryEvent(
@@ -320,7 +361,7 @@ class StoryEngine:
                 source_event_ids=(self._history_input_id(turn),),
                 payload=self.recording_journal.receipt_recording_event(receipt).payload,
             )
-            for receipt in self.recording_journal.narratron_receipts(f"{turn.turn_id}:recording")
+            for receipt in self.recording_journal.game_receipts(f"{turn.turn_id}:recording")
         ]
 
     def _game_completion_events(self, turn: StoryTurn) -> list[StoryHistoryEvent]:
@@ -442,9 +483,7 @@ class StoryEngine:
             owner.turn_id if owner is not None else None,
             len(spoken),
         )
-        if self.game_module.game_state is None and self.canvas_manager.game is not None:
-            logger.debug("[StoryEngine] Attaching canvas_manager.game to game_module in recording task")
-            self.game_module.game_state = self.canvas_manager.game
+        self._sync_game_state()
         try:
             for turn in turns:
                 if turn.ingress == "game_action" and not turn.recorder_completed:
@@ -454,8 +493,45 @@ class StoryEngine:
                         turn.position,
                     )
                     recording_event = self._recording_event(turn)
-                    if not spoken and owner is not None and turn.turn_id == owner.turn_id and owner.response is not None:
-                        self.recorder_module.record(recording_event, story_response=owner.response)
+                    associated_response = (
+                        owner.response
+                        if not spoken and owner is not None and turn.turn_id == owner.turn_id and owner.response is not None
+                        else None
+                    )
+                    if not turn.narratron_game_completed:
+                        if not spoken:
+                            if (
+                                self.narratron_game_module.game_state is not None
+                                and self.narratron_game_module.game_state.program is not None
+                            ):
+                                self.recording_journal.enqueue(recording_event)
+                                self.narratron_game_module.recover_game_receipts(recording_event)
+                            has_decision = (
+                                self.recording_journal.game_control_decision(
+                                    recording_event.event_id, stage="narratron_game"
+                                )
+                                is not None
+                            )
+                            has_receipts = bool(
+                                self.recording_journal.narratron_receipts(recording_event.event_id)
+                            )
+                            should_apply = (
+                                has_decision
+                                or has_receipts
+                                or self.narratron_game_module.should_apply_narratron_action(
+                                    recording_event, story_response=associated_response
+                                )
+                            )
+                            if should_apply:
+                                self.narratron_game_module.resolve_narratron_turn(
+                                    recording_event,
+                                    story_response=associated_response,
+                                    allow_narration=False,
+                                )
+                        turn.narratron_game_completed = True
+                        self.turn_journal.save(turn)
+                    if associated_response is not None:
+                        self.recorder_module.record(recording_event, story_response=associated_response)
                     else:
                         self.recorder_module.record(recording_event)
                     self.recording_journal.complete_history(self._game_completion_events(turn))
@@ -468,34 +544,47 @@ class StoryEngine:
             if spoken and owner is not None and not owner.recorder_completed:
                 event = self._recording_event(owner)
                 logger.debug(
-                    "[StoryEngine] Recording spoken owner turn %s (game_completed=%s, event_id=%s)",
+                    "[StoryEngine] Recording spoken owner turn %s (narratron_game_completed=%s, event_id=%s)",
                     owner.turn_id,
-                    owner.game_completed,
+                    owner.narratron_game_completed,
                     event.event_id,
                 )
-                if not owner.game_completed:
-                    if self.game_module.game_state is not None and self.game_module.game_state.program is not None:
+                if not owner.narratron_game_completed:
+                    if (
+                        self.narratron_game_module.game_state is not None
+                        and self.narratron_game_module.game_state.program is not None
+                    ):
                         self.recording_journal.enqueue(event)
-                        self.game_module.recover_game_receipts(event)
-                    has_decision = self.recording_journal.game_control_decision(event.event_id) is not None
+                        self.narratron_game_module.recover_game_receipts(event)
+                    player_receipts = tuple(self.recording_journal.player_receipts(event.event_id))
+                    has_decision = (
+                        self.recording_journal.game_control_decision(
+                            event.event_id, stage="narratron_game"
+                        )
+                        is not None
+                    )
                     has_receipts = bool(self.recording_journal.narratron_receipts(event.event_id))
                     should_apply = (
                         has_decision
                         or has_receipts
-                        or self.game_module.should_apply_story_response(event)
+                        or self.narratron_game_module.should_apply_narratron_action(
+                            event, player_receipts=player_receipts
+                        )
                     )
                     logger.debug(
-                        "[StoryEngine] Story response game-control gate for %s: has_decision=%s, has_receipts=%s, should_apply=%s",
+                        "[StoryEngine] Post-response Narratron game gate for %s: has_decision=%s, has_receipts=%s, should_apply=%s",
                         event.event_id,
                         has_decision,
                         has_receipts,
                         should_apply,
                     )
                     if should_apply:
-                        self.game_module.control_story_response(event)
-                    owner.game_completed = True
+                        self.narratron_game_module.resolve_narratron_turn(
+                            event, allow_narration=False
+                        )
+                    owner.narratron_game_completed = True
                     self.turn_journal.save(owner)
-                    logger.debug("[StoryEngine] Completed game phase for spoken owner %s", owner.turn_id)
+                    logger.debug("[StoryEngine] Completed Narratron game phase for spoken owner %s", owner.turn_id)
                 self.recorder_module.record(event)
                 self.recording_journal.complete_history(self._response_completion_events(turns, owner))
                 owner.recorder_completed = True
@@ -547,7 +636,15 @@ class StoryEngine:
                 if owner.response is None or owner.recorder_completed:
                     continue
             else:
-                if not any(t.ingress == "game_action" and t.game_completed and not t.recorder_completed for t in members):
+                game_turns = [t for t in members if t.ingress == "game_action"]
+                if (
+                    not game_turns
+                    or not all(
+                        t.player_game_completed and t.narratron_game_completed
+                        for t in game_turns
+                    )
+                    or not any(not t.recorder_completed for t in game_turns)
+                ):
                     continue
             target_id = owner.turn_id if owner is not None else members[0].turn_id
             logger.info("[StoryEngine] Catching up recorder at init time for turn %s", target_id)
@@ -690,47 +787,138 @@ class StoryEngine:
                     turn.action_logged = True
                     self.turn_journal.save(turn)
                     self.append_story_log_entry({"type": "user_action", "action": turn.action})
-            # Establish every committed game outcome before interpreting speech.
-            if self.game_module.game_state is None and self.canvas_manager.game is not None:
-                logger.debug("[StoryEngine] Attaching canvas_manager.game to game_module in _run_batch")
-                self.game_module.game_state = self.canvas_manager.game
+            # Establish every player game outcome before Responder narrates.
+            self._sync_game_state()
             for turn in turns:
-                if turn.ingress != "game_action" or turn.game_completed or turn.recorder_completed:
+                if (
+                    turn.ingress != "game_action"
+                    or turn.player_game_completed
+                    or turn.recorder_completed
+                    or turn.response is not None
+                ):
                     if turn.ingress == "game_action":
                         logger.debug(
-                            "[StoryEngine] Skipping control_game for already-progressed game turn %s (game_completed=%s, recorder_completed=%s)",
+                            "[StoryEngine] Skipping PlayerGameModule for already-progressed UI turn %s (player_game_completed=%s, recorder_completed=%s)",
                             turn.turn_id,
-                            turn.game_completed,
+                            turn.player_game_completed,
                             turn.recorder_completed,
                         )
                     continue
                 self._require_earlier_cycles_completed(turns)
                 event = self._recording_event(turn)
                 logger.info(
-                    "[StoryEngine] Running control_game for turn %s (pos=%d, event_id=%s, action=%s)",
+                    "[StoryEngine] Running PlayerGameModule for UI turn %s (pos=%d, event_id=%s, action=%s)",
                     turn.turn_id,
                     turn.position,
                     event.event_id,
                     turn.game_payload.get("action"),
                 )
-                outcome = self.game_module.control_game(event)
-                decision = self.recording_journal.game_control_decision(event.event_id)
+                outcome = self.player_game_module.evaluate_ui_action(event)
+                decision = self.recording_journal.game_control_decision(event.event_id, stage="player_game")
                 assert decision is not None
-                turn.game_completed = True
+                turn.player_game_completed = True
                 turn.narration_reason = decision.reason
                 turn.responder_skipped = outcome.narration_request is None
-                turn.narrative_brief = outcome.narration_request.brief if outcome.narration_request is not None else None
+                turn.narrative_brief = (
+                    outcome.narration_request.brief if outcome.narration_request is not None else None
+                )
                 self.turn_journal.save(turn)
                 logger.info(
-                    "[StoryEngine] control_game finished for turn %s (narratron_receipts=%d, responder_skipped=%s, reason=%r)",
+                    "[StoryEngine] PlayerGameModule finished for UI turn %s (responder_skipped=%s, reason=%r)",
                     turn.turn_id,
-                    len(outcome.narratron_receipts),
                     turn.responder_skipped,
                     turn.narration_reason,
                 )
 
             spoken = [turn for turn in turns if turn.ingress == "communicated_action"]
+            if spoken:
+                spoken_owner = spoken[0]
+                if (
+                    not spoken_owner.player_game_completed
+                    and not spoken_owner.recorder_completed
+                    and spoken_owner.response is None
+                ):
+                    self._require_earlier_cycles_completed(turns)
+                    pg_event = self._player_game_event(spoken, spoken_owner)
+                    if (
+                        self.player_game_module.game_state is not None
+                        and self.player_game_module.game_state.program is not None
+                    ):
+                        self.player_game_module.recover_game_receipts(pg_event)
+                    has_pg_decision = (
+                        self.recording_journal.game_control_decision(
+                            pg_event.event_id, stage="player_game"
+                        )
+                        is not None
+                    )
+                    has_pg_receipts = bool(self.recording_journal.player_receipts(pg_event.event_id))
+                    should_run_player_game = (
+                        has_pg_decision
+                        or has_pg_receipts
+                        or self.player_game_module.should_apply_player_action(pg_event)
+                    )
+                    if should_run_player_game:
+                        logger.info(
+                            "[StoryEngine] Running PlayerGameModule for spoken turn %s (pos=%d, event_id=%s)",
+                            spoken_owner.turn_id,
+                            spoken_owner.position,
+                            pg_event.event_id,
+                        )
+                        pg_outcome = self.player_game_module.resolve_spoken_action(pg_event)
+                        if pg_outcome.narrative_brief and pg_outcome.narrative_brief.strip():
+                            spoken_owner.narrative_brief = pg_outcome.narrative_brief.strip()
+                    spoken_owner.player_game_completed = True
+                    self.turn_journal.save(spoken_owner)
+
             narrated = [turn for turn in turns if turn.ingress == "game_action" and not turn.responder_skipped]
+            if not spoken and not narrated:
+                # Routine UI move(s) skipped Responder; run NarratronGameModule now so a dramatic
+                # counter-move can trigger Responder once (SM2) before recording.
+                for turn in turns:
+                    if turn.ingress != "game_action" or turn.narratron_game_completed or turn.recorder_completed:
+                        continue
+                    self._require_earlier_cycles_completed(turns)
+                    event = self._recording_event(turn)
+                    if (
+                        self.narratron_game_module.game_state is not None
+                        and self.narratron_game_module.game_state.program is not None
+                    ):
+                        self.recording_journal.enqueue(event)
+                        self.narratron_game_module.recover_game_receipts(event)
+                    has_ng_decision = (
+                        self.recording_journal.game_control_decision(
+                            event.event_id, stage="narratron_game"
+                        )
+                        is not None
+                    )
+                    has_ng_receipts = bool(self.recording_journal.narratron_receipts(event.event_id))
+                    should_run_narratron = (
+                        has_ng_decision
+                        or has_ng_receipts
+                        or self.narratron_game_module.should_apply_narratron_action(event)
+                    )
+                    if should_run_narratron:
+                        logger.info(
+                            "[StoryEngine] Running NarratronGameModule (ui_followup) for turn %s (pos=%d, event_id=%s)",
+                            turn.turn_id,
+                            turn.position,
+                            event.event_id,
+                        )
+                        ng_outcome = self.narratron_game_module.resolve_narratron_turn(
+                            event, allow_narration=True
+                        )
+                        if ng_outcome.narration_request is not None:
+                            turn.responder_skipped = False
+                            turn.narrative_brief = ng_outcome.narration_request.brief
+                            ng_decision = self.recording_journal.game_control_decision(
+                                event.event_id, stage="narratron_game"
+                            )
+                            if ng_decision is not None:
+                                turn.narration_reason = ng_decision.reason
+                    turn.narratron_game_completed = True
+                    self.turn_journal.save(turn)
+                narrated = [turn for turn in turns if turn.ingress == "game_action" and not turn.responder_skipped]
+
             owner = spoken[0] if spoken else (narrated[0] if narrated else None)
             logger.debug(
                 "[StoryEngine] Batch role selection: spoken=%d, narrated=%d, owner=%s",
@@ -746,16 +934,31 @@ class StoryEngine:
                     nudges.extend(turn.narrative_brief for turn in narrated if turn.narrative_brief)
                     if spoken and any(turn.ingress == "game_action" for turn in turns):
                         nudges.append("Combine the spoken actions with this cycle's already committed game outcomes. Do not resolve those game actions again.")
+                    brief_parts: list[str] = []
+                    if spoken and owner.narrative_brief and owner.narrative_brief.strip():
+                        brief_parts.append(owner.narrative_brief.strip())
+                    for turn in narrated:
+                        if turn.narrative_brief and turn.narrative_brief.strip():
+                            brief_parts.append(turn.narrative_brief.strip())
+                    game_brief = "\n".join(brief_parts)
                     logger.debug(
-                        "[StoryEngine] Resolving responder action for owner=%s (game_entry=%s, nudges=%d)",
+                        "[StoryEngine] Resolving responder action for owner=%s (game_entry=%s, nudges=%d, has_game_brief=%s)",
                         owner.turn_id,
                         not spoken,
                         len(nudges),
+                        bool(game_brief),
                     )
-                    result = self.response_module._resolve_user_action(
-                        action, nudge="\n".join(nudges), publish=False,
-                        game_entry=not spoken, stage_id=owner.turn_id,
-                    )
+                    if game_brief:
+                        result = self.response_module._resolve_user_action(
+                            action, nudge="\n".join(nudges), publish=False,
+                            game_entry=not spoken, stage_id=owner.turn_id,
+                            game_brief=game_brief,
+                        )
+                    else:
+                        result = self.response_module._resolve_user_action(
+                            action, nudge="\n".join(nudges), publish=False,
+                            game_entry=not spoken, stage_id=owner.turn_id,
+                        )
                     if result.get("error"):
                         logger.warning(
                             "[StoryEngine] Responder returned error for owner=%s: %s",

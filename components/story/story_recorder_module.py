@@ -207,10 +207,16 @@ class StoryRecorderModule:
                 self._active_story_response,
                 ensure_ascii=False,
             )
-        receipts = self.journal.narratron_receipts(event.event_id)
-        if receipts:
+        player_receipts = self.journal.player_receipts(event.event_id)
+        if player_receipts:
+            prompt += "\n# Committed Player Game Receipts\n" + json.dumps(
+                [receipt.model_dump(mode="json") for receipt in player_receipts],
+                ensure_ascii=False,
+            )
+        narratron_receipts = self.journal.narratron_receipts(event.event_id)
+        if narratron_receipts:
             prompt += "\n# Committed Narratron Game Receipts\n" + json.dumps(
-                [receipt.model_dump(mode="json") for receipt in receipts],
+                [receipt.model_dump(mode="json") for receipt in narratron_receipts],
                 ensure_ascii=False,
             )
         context: str | None = None
@@ -415,10 +421,10 @@ class StoryRecorderModule:
 
     def _complete_game_recording(self, event: RecordingEvent) -> tuple[CommittedGameReceipt, ...]:
         """Publish receipts already reconciled by this event's recording invocation."""
-        receipts = tuple(self.journal.narratron_receipts(event.event_id))
+        receipts = tuple(self.journal.game_receipts(event.event_id))
         if receipts:
             logger.debug(
-                "[StoryRecorderModule] Completing %d Narratron game receipt(s) for event %s",
+                "[StoryRecorderModule] Completing %d committed game receipt(s) for event %s",
                 len(receipts),
                 event.event_id,
             )
@@ -431,8 +437,8 @@ class StoryRecorderModule:
                     event.event_id,
                 )
                 self.journal.commit(receipt.event_id, self.notepad.snapshot())
-        if self.journal.game_control_decision(event.event_id) is not None:
-            logger.debug("[StoryRecorderModule] Completing game control decision for event %s", event.event_id)
+        if self.journal.has_game_control_decisions(event.event_id):
+            logger.debug("[StoryRecorderModule] Completing game control decisions for event %s", event.event_id)
             self.journal.complete_game_control(event.event_id)
         return receipts
 
@@ -566,11 +572,13 @@ class StoryRecorderModule:
                 self._apply_reference_updates(event, story_response)
                 return recorded
             pending = self.journal.pending()
-            if not pending or pending[0].event_id != event.event_id:
+            child_ids = {receipt.event_id for receipt in self.journal.game_receipts(event.event_id)}
+            blocking_pending = [item for item in pending if item.event_id not in child_ids]
+            if not blocking_pending or blocking_pending[0].event_id != event.event_id:
                 logger.error(
                     "[StoryRecorderModule] Cannot record %s: oldest pending event is %s (pending_count=%d)",
                     event.event_id,
-                    pending[0].event_id if pending else None,
+                    blocking_pending[0].event_id if blocking_pending else None,
                     len(pending),
                 )
                 raise ValueError("An earlier event still requires recording.")
