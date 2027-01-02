@@ -1,19 +1,43 @@
 """Unit tests for payment endpoints (mock flow and real flow routing)."""
 
+import hashlib
+import hmac
+import json
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 import unittest
 from unittest.mock import MagicMock, patch
 from absl.testing import flagsaver
 from fastapi.testclient import TestClient
+import stripe
 
 from testing.base import BaseTestCase
 from api_server import app
 from api_server.payments import _is_mock_payment_mode
 import api_server.payments as payments
 import object_registry
+
+
+type _JsonScalar = str | int | float | bool | None
+type _JsonValue = _JsonScalar | dict[str, "_JsonValue"] | list["_JsonValue"]
+
+
+def _stripe_session(values: dict[str, _JsonValue]) -> stripe.checkout.Session:
+    return stripe.checkout.Session.construct_from(values, key="sk_test_example")
+
+
+def _stripe_event(values: dict[str, _JsonValue]) -> stripe.Event:
+    return stripe.Event.construct_from(values, key="sk_test_example")
+
+
+def _signed_webhook_headers(payload: bytes, secret: str) -> dict[str, str]:
+    timestamp = int(time.time())
+    signed_payload = f"{timestamp}.".encode("utf-8") + payload
+    signature = hmac.new(secret.encode("utf-8"), signed_payload, hashlib.sha256).hexdigest()
+    return {"stripe-signature": f"t={timestamp},v1={signature}"}
 
 
 class TestPaymentsFlow(BaseTestCase):
@@ -108,10 +132,13 @@ class TestPaymentsFlow(BaseTestCase):
         user = login.json()["user"]
         object_registry.FLAGS.allow_mock_payments = False
         object_registry.FLAGS.testing_use_local = False
-        session = MagicMock(
-            id="cs_test_native", url="https://checkout.stripe.com/c/pay/cs_test_native",
-            amount_total=1800, currency="usd",
-        )
+        session = _stripe_session({
+            "id": "cs_test_native",
+            "object": "checkout.session",
+            "url": "https://checkout.stripe.com/c/pay/cs_test_native",
+            "amount_total": 1800,
+            "currency": "usd",
+        })
         with (
             patch.dict(os.environ, {
                 "STRIPE_SECRET_KEY": "sk_test_example",
@@ -119,7 +146,7 @@ class TestPaymentsFlow(BaseTestCase):
                 "PUBLIC_BASE_URL": "https://narratron.example",
             }),
             patch("api_server.payments.stripe.checkout.Session.create", return_value=session) as create,
-            patch("api_server.payments.stripe.checkout.Session.retrieve", return_value=session),
+            patch("api_server.payments.stripe.checkout.Session.retrieve", side_effect=lambda _sid: session),
         ):
             catalog = native.get("/api/payments/packages", headers=headers)
             self.assertEqual(catalog.json(), [
@@ -147,19 +174,42 @@ class TestPaymentsFlow(BaseTestCase):
                 self.assertIn('href="narratron://checkout"', returned.text)
             self.assertEqual(object_registry.db.get_user_by_id(user["id"])["credits"], user["credits"])
 
-            session.metadata = params["metadata"]
-            session.mode = "payment"
-            session.status = "open"
-            session.payment_status = "unpaid"
+            session = _stripe_session({
+                "id": "cs_test_native",
+                "object": "checkout.session",
+                "url": "https://checkout.stripe.com/c/pay/cs_test_native",
+                "amount_total": 1800,
+                "currency": "usd",
+                "metadata": params["metadata"],
+                "mode": "payment",
+                "status": "open",
+                "payment_status": "unpaid",
+            })
             verify_url = f"/api/payments/verify-session?session_id={session.id}"
             self.assertEqual(native.get(verify_url, headers=headers).json()["status"], "pending")
-            session.payment_status = "paid"
+            session = _stripe_session({
+                "id": "cs_test_native",
+                "object": "checkout.session",
+                "url": "https://checkout.stripe.com/c/pay/cs_test_native",
+                "amount_total": 1800,
+                "currency": "usd",
+                "metadata": params["metadata"],
+                "mode": "payment",
+                "status": "complete",
+                "payment_status": "paid",
+            })
             settled = native.get(verify_url, headers=headers).json()
             self.assertTrue(settled["verified"])
             self.assertEqual(settled["user"]["credits"], user["credits"] + 400)
             self.assertEqual(native.get(verify_url, headers=headers).json()["credits_added"], 0)
 
-            session.amount_total = 1900
+            create.return_value = _stripe_session({
+                "id": "cs_test_native",
+                "object": "checkout.session",
+                "url": "https://checkout.stripe.com/c/pay/cs_test_native",
+                "amount_total": 1900,
+                "currency": "usd",
+            })
             mispriced = native.post(
                 "/api/payments/buy-credits",
                 json={"package_id": "pro", "checkout_source": "ios"},
@@ -214,11 +264,15 @@ class TestPaymentsFlow(BaseTestCase):
         object_registry.FLAGS.testing_use_local = False
         user = self.client.get("/api/auth/me").json()["user"]
         starting_credits = user["credits"]
-        checkout_session = MagicMock(
-            payment_status="paid",
-            mode="payment", currency="usd", amount_total=500,
-            metadata={"user_id": str(user["id"]), "package_id": "starter", "credits_to_add": "100", "usd_amount": "5"},
-        )
+        checkout_session = _stripe_session({
+            "id": "cs_verify_test_123",
+            "object": "checkout.session",
+            "payment_status": "paid",
+            "mode": "payment",
+            "currency": "usd",
+            "amount_total": 500,
+            "metadata": {"user_id": str(user["id"]), "package_id": "starter", "credits_to_add": "100", "usd_amount": "5"},
+        })
         with patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_example"}), \
              patch("api_server.payments.stripe.checkout.Session.retrieve", return_value=checkout_session):
             first = self.client.get("/api/payments/verify-session?session_id=cs_verify_test_123")
@@ -229,6 +283,43 @@ class TestPaymentsFlow(BaseTestCase):
         self.assertEqual(first.json()["credits_added"], 100.0)
         self.assertEqual(second.json()["credits_added"], 0.0)
         self.assertEqual(object_registry.db.get_user_by_id(user["id"])["credits"], starting_credits + 100.0)
+
+    def test_signed_stripe_webhook_credits_user_with_real_sdk_event(self) -> None:
+        """Signed webhooks constructed by stripe-python (StripeObject/Session) settle credits."""
+        object_registry.FLAGS.allow_mock_payments = False
+        object_registry.FLAGS.testing_use_local = False
+        user = self.client.get("/api/auth/me").json()["user"]
+        starting_credits = user["credits"]
+        webhook_secret = "whsec_test_real_sdk_event"
+        event_payload = json.dumps({
+            "id": "evt_live_sdk_123",
+            "object": "event",
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "id": "cs_live_webhook_sdk_123",
+                    "object": "checkout.session",
+                    "payment_status": "paid",
+                    "mode": "payment",
+                    "currency": "usd",
+                    "amount_total": 1800,
+                    "metadata": {
+                        "user_id": str(user["id"]),
+                        "package_id": "pro",
+                        "credits_to_add": "400.0",
+                        "usd_amount": "18.0",
+                    },
+                }
+            },
+        }).encode("utf-8")
+        headers = _signed_webhook_headers(event_payload, webhook_secret)
+        with patch.dict(os.environ, {"STRIPE_WEBHOOK_SECRET": webhook_secret}):
+            first = self.client.post("/api/payments/webhook", content=event_payload, headers=headers)
+            duplicate = self.client.post("/api/payments/webhook", content=event_payload, headers=headers)
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(object_registry.db.get_user_by_id(user["id"])["credits"], starting_credits + 400.0)
 
     def test_fixed_packages_and_default_use_configured_prices(self) -> None:
         object_registry.FLAGS.allow_mock_payments = False
@@ -279,16 +370,16 @@ class TestPaymentsFlow(BaseTestCase):
             {"metadata": {"user_id": str(user["id"]), "package_id": "custom", "credits_to_add": "100", "usd_amount": "5"}},
             {"metadata": {"user_id": str(user["id"]), "credits_to_add": "100", "usd_amount": "5"}},
         ):
-            session_data = {
-                "id": "cs_invalid", "payment_status": "paid", "mode": "payment",
+            session_data: dict[str, _JsonValue] = {
+                "id": "cs_invalid", "object": "checkout.session", "payment_status": "paid", "mode": "payment",
                 "currency": "usd", "amount_total": 500,
                 "metadata": {"user_id": str(user["id"]), "package_id": "starter", "credits_to_add": "100", "usd_amount": "5"},
             }
             session_data.update(changes)
             with self.subTest(changes=changes), \
                  patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_example"}), \
-                 patch("api_server.payments.stripe.checkout.Session.retrieve", return_value=MagicMock(**session_data)), \
-                 patch("api_server.payments.stripe.Webhook.construct_event", return_value={"type": "checkout.session.completed", "data": {"object": session_data}}), \
+                 patch("api_server.payments.stripe.checkout.Session.retrieve", return_value=_stripe_session(session_data)), \
+                 patch("api_server.payments.stripe.Webhook.construct_event", return_value=_stripe_event({"id": "evt_invalid", "object": "event", "type": "checkout.session.completed", "data": {"object": session_data}})), \
                  patch("object_registry.db.add_stripe_session_credits") as add:
                 response = self.client.get("/api/payments/verify-session?session_id=cs_invalid")
                 self.assertEqual(response.status_code, 400)

@@ -293,11 +293,14 @@ def verify_stripe_session(session_id: str, request: Request) -> dict:
 
     stripe.api_key = stripe_key
     try:
-        session = stripe.checkout.Session.retrieve(session_id)
-        if session.payment_status == "paid":
+        session = stripe.checkout.Session.retrieve(session_id).to_dict()
+        if session.get("payment_status") == "paid":
             meta_user_id, credits_to_add, usd_amount = _settled_checkout_credits(
-                session.metadata or {}, session.amount_total, session.currency,
-                session.payment_status, session.mode,
+                session.get("metadata") or {},
+                session.get("amount_total") or 0,
+                session.get("currency") or "",
+                session["payment_status"],
+                session.get("mode") or "",
             )
 
             if meta_user_id == user["id"] and credits_to_add > 0:
@@ -307,12 +310,13 @@ def verify_stripe_session(session_id: str, request: Request) -> dict:
                 auth_session_cache.invalidate_user(user["id"])
                 return {"status": "ok", "verified": True, "credits_added": credits_to_add, **result}
             raise HTTPException(status_code=403, detail="Checkout belongs to another user.")
-        if session.status == "expired":
+        if session.get("status") == "expired":
             return {"status": "expired", "verified": False, "detail": "Checkout expired."}
         return {"status": "pending", "verified": False, "detail": "Payment not completed."}
     except HTTPException:
         raise
     except Exception as e:
+        logger.warning("Failed to verify Stripe session %s: %s", session_id, e)
         raise HTTPException(status_code=400, detail=f"Failed to verify Stripe session: {e}")
 
 
@@ -356,7 +360,7 @@ async def stripe_webhook(request: Request) -> dict:
         if not webhook_secret or not sig_header:
             raise HTTPException(status_code=400, detail="Stripe webhook signature is required.")
         try:
-            event = stripe.Webhook.construct_event(payload, sig_header, webhook_secret)
+            event = stripe.Webhook.construct_event(payload, sig_header, webhook_secret).to_dict()
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Webhook signature error: {e}")
 
@@ -367,8 +371,11 @@ async def stripe_webhook(request: Request) -> dict:
             return {"status": "ok"}
         try:
             user_id, credits_to_add, usd_amount = _settled_checkout_credits(
-                data_obj.get("metadata", {}), data_obj.get("amount_total", 0),
-                data_obj.get("currency", ""), data_obj["payment_status"], data_obj.get("mode", ""),
+                data_obj.get("metadata") or {},
+                data_obj.get("amount_total") or 0,
+                data_obj.get("currency") or "",
+                data_obj["payment_status"],
+                data_obj.get("mode") or "",
             )
             session_id = data_obj["id"]
             if not session_id:
@@ -382,6 +389,7 @@ async def stripe_webhook(request: Request) -> dict:
             )
             auth_session_cache.invalidate_user(user_id)
         except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+            logger.warning("Invalid settled checkout purchase in webhook: %s", error)
             raise HTTPException(status_code=400, detail="Invalid settled checkout purchase.") from error
 
     return {"status": "ok"}
