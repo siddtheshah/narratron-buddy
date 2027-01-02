@@ -321,6 +321,63 @@ class TestPaymentsFlow(BaseTestCase):
         self.assertEqual(duplicate.status_code, 200)
         self.assertEqual(object_registry.db.get_user_by_id(user["id"])["credits"], starting_credits + 400.0)
 
+    def test_settlement_allows_tax_above_matching_subtotal(self) -> None:
+        """Checkout sessions with Stripe Tax (amount_total > amount_subtotal == package price) settle."""
+        object_registry.FLAGS.allow_mock_payments = False
+        object_registry.FLAGS.testing_use_local = False
+        user = self.client.get("/api/auth/me").json()["user"]
+        starting_credits = user["credits"]
+        webhook_secret = "whsec_test_tax_settlement"
+
+        taxed_verify_session = _stripe_session({
+            "id": "cs_live_tax_verify_1",
+            "object": "checkout.session",
+            "payment_status": "paid",
+            "mode": "payment",
+            "currency": "usd",
+            "amount_subtotal": 500,
+            "amount_total": 545,
+            "metadata": {
+                "user_id": str(user["id"]),
+                "package_id": "starter",
+                "credits_to_add": "100.0",
+                "usd_amount": "5.0",
+            },
+        })
+        with patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test_example"}), \
+             patch("api_server.payments.stripe.checkout.Session.retrieve", return_value=taxed_verify_session):
+            verify_res = self.client.get("/api/payments/verify-session?session_id=cs_live_tax_verify_1")
+        self.assertEqual(verify_res.status_code, 200)
+        self.assertEqual(verify_res.json()["credits_added"], 100.0)
+
+        taxed_webhook_payload = json.dumps({
+            "id": "evt_live_tax_2",
+            "object": "event",
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "id": "cs_live_tax_webhook_2",
+                    "object": "checkout.session",
+                    "payment_status": "paid",
+                    "mode": "payment",
+                    "currency": "usd",
+                    "amount_subtotal": 1800,
+                    "amount_total": 1959,
+                    "metadata": {
+                        "user_id": str(user["id"]),
+                        "package_id": "pro",
+                        "credits_to_add": "400.0",
+                        "usd_amount": "18.0",
+                    },
+                }
+            },
+        }).encode("utf-8")
+        headers = _signed_webhook_headers(taxed_webhook_payload, webhook_secret)
+        with patch.dict(os.environ, {"STRIPE_WEBHOOK_SECRET": webhook_secret}):
+            webhook_res = self.client.post("/api/payments/webhook", content=taxed_webhook_payload, headers=headers)
+        self.assertEqual(webhook_res.status_code, 200)
+        self.assertEqual(object_registry.db.get_user_by_id(user["id"])["credits"], starting_credits + 500.0)
+
     def test_fixed_packages_and_default_use_configured_prices(self) -> None:
         object_registry.FLAGS.allow_mock_payments = False
         object_registry.FLAGS.testing_use_local = False
@@ -364,7 +421,10 @@ class TestPaymentsFlow(BaseTestCase):
         object_registry.FLAGS.testing_use_local = False
         user = self.client.get("/api/auth/me").json()["user"]
         for changes in (
-            {"amount_total": 50}, {"currency": "eur"}, {"mode": "subscription"},
+            {"amount_total": 50},
+            {"amount_subtotal": 500, "amount_total": 450},
+            {"amount_subtotal": 400, "amount_total": 545},
+            {"currency": "eur"}, {"mode": "subscription"},
             {"metadata": {"user_id": str(user["id"]), "package_id": "starter", "credits_to_add": "1000000", "usd_amount": "5"}},
             {"metadata": {"user_id": str(user["id"]), "package_id": "ultra", "credits_to_add": "1000", "usd_amount": "1.25"}},
             {"metadata": {"user_id": str(user["id"]), "package_id": "custom", "credits_to_add": "100", "usd_amount": "5"}},

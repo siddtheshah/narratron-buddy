@@ -91,12 +91,17 @@ def _usd_cents(amount: Decimal) -> int:
 def _settled_checkout_credits(
     metadata: dict[str, str], amount_total: int, currency: str,
     payment_status: str, mode: str,
+    amount_subtotal: Optional[int] = None,
 ) -> tuple[int, float, float]:
     """Recompute the entitlement and check the actual paid currency and amount."""
     if payment_status != "paid" or mode != "payment" or currency != "usd":
         raise ValueError("Checkout must be a paid USD payment.")
     amount = Decimal(metadata.get("usd_amount", "0"))
-    if amount_total != _usd_cents(amount):
+    expected_cents = _usd_cents(amount)
+    if amount_subtotal is not None:
+        if amount_subtotal != expected_cents or amount_total < expected_cents:
+            raise ValueError("Settled payment amount does not match the purchase.")
+    elif amount_total != expected_cents:
         raise ValueError("Settled payment amount does not match the purchase.")
     package_id = metadata.get("package_id", "")
     if package_id not in CREDIT_PACKAGES:
@@ -219,8 +224,17 @@ def buy_credits(req: BuyCreditsRequest, request: Request) -> dict:
                 cancel_url=cancel_url,
                 **({"origin_context": "mobile_app", "adaptive_pricing": {"enabled": False}} if mobile_checkout else {}),
             )
-            if mobile_checkout and (session.amount_total != amount_cents or session.currency != "usd"):
-                raise ValueError(f"Stripe Price {price_id} does not match the {package_id} bundle.")
+            if mobile_checkout:
+                session_dict = session.to_dict()
+                subtotal = session_dict.get("amount_subtotal")
+                total = session_dict.get("amount_total")
+                price_matches = (
+                    subtotal == amount_cents and (total is None or total >= amount_cents)
+                    if subtotal is not None
+                    else total == amount_cents
+                )
+                if not price_matches or session_dict.get("currency") != "usd":
+                    raise ValueError(f"Stripe Price {price_id} does not match the {package_id} bundle.")
             return {
                 "status": "ok",
                 "mode": "stripe_checkout",
@@ -301,6 +315,7 @@ def verify_stripe_session(session_id: str, request: Request) -> dict:
                 session.get("currency") or "",
                 session["payment_status"],
                 session.get("mode") or "",
+                amount_subtotal=session.get("amount_subtotal"),
             )
 
             if meta_user_id == user["id"] and credits_to_add > 0:
@@ -376,6 +391,7 @@ async def stripe_webhook(request: Request) -> dict:
                 data_obj.get("currency") or "",
                 data_obj["payment_status"],
                 data_obj.get("mode") or "",
+                amount_subtotal=data_obj.get("amount_subtotal"),
             )
             session_id = data_obj["id"]
             if not session_id:
